@@ -37,18 +37,18 @@ Built for photographers who come home from a trip with a few thousand frames and
 
 ## Why Photo Curator
 
-A long shoot leaves you with thousands of near-identical frames, blurred misfires, and a handful of genuine keepers buried in the middle. Going through them by hand is slow and easy to get wrong. Photo Curator does the first ruthless pass for you — in seconds per hundred photos — and **leaves every decision reversible**. Nothing is deleted or moved until you say so, and your files never leave your computer.
+A long shoot leaves you with thousands of near-identical frames, blurred misfires, and a handful of genuine keepers buried in the middle. Going through them by hand is slow and easy to get wrong. Photo Curator does the first ruthless pass for you — in seconds per hundred photos — and **leaves every decision reversible**. Your photo folder is only ever read: nothing in it is moved, changed or deleted, and your files never leave your computer.
 
 ## 🆕 What's new in v7.0 — HEIC / iPhone photos
 
 Photo Curator now reads **HEIC/HEIF** straight from an iPhone import — no conversion step, no detour through Photos:
 
-- **Formats** — `.heic`, `.heif` and `.hif` (iPhone and Android stills, plus Canon/Sony HEIF), decoded by [`pillow-heif`](https://pypi.org/project/pillow-heif/) (libheif). EXIF — date, lens, GPS, orientation — comes through exactly as it does for JPEG, so the map view and burst timing work unchanged.
+- **Formats** — `.heic`, `.heif` and `.hif` (iPhone and Android stills, plus Canon/Sony HEIF), decoded by [`pillow-heif`](https://pypi.org/project/pillow-heif/) (libheif). EXIF — date, lens, GPS, orientation — comes through exactly as it does for JPEG, so burst timing works unchanged.
 - **A HEIC filter chip** in Cull sits next to *All types · RAW only · JPG only*, and every HEIC card carries a teal **HEIC** tag.
-- **Browser-safe display** — only Safari renders HEIC natively, so the full-size view is served as a transcoded JPEG (cached, same as RAW previews). Your `.heic` files are never modified, and exports always copy the untouched original.
+- **Browser-safe display** — only Safari renders HEIC natively, so the full-size view is served as a transcoded JPEG (cached, same as RAW previews). Your `.heic` files are never modified.
 - **Mixed folders just work** — a card or folder holding JPEG + HEIC + RAW is culled, deduped and ranked in one pass, and every card is tagged with its real format (HEIC, CR2, PNG, TIFF…).
 
-**Full format list:** JPEG · PNG · HEIC / HEIF / HIF · TIFF · BMP · WebP · every RAW format LibRaw reads. PNG, TIFF and BMP carry no EXIF, so those frames get no capture time or map pin — dedup falls back to hash-only clustering for them, everything else works the same.
+**Full format list:** JPEG · PNG · HEIC / HEIF / HIF · TIFF · BMP · WebP · every RAW format LibRaw reads. PNG, TIFF and BMP carry no EXIF, so those frames get no capture time or location — dedup falls back to hash-only clustering for them, everything else works the same.
 - Bundled in the offline packages. Running from source? It's in `requirements.txt`; without it the app keeps working and says so in the sidebar.
 
 ## RAW support (since v6.0)
@@ -60,18 +60,18 @@ Photo Curator also curates your **RAW files** alongside JPEGs:
 - **Shoot RAW+JPG?** Two tools keep pairs under control:
   - **Cull filter chips** — view **All types · RAW only · JPG only**; every card carries a **RAW** (purple) or **JPG** (gray) tag. The filter carries into Dedup and Rank, and the app tells you when only one format continues.
   - **RAW+JPG pair setting** (Dedup panel) — collapse same-frame pairs (`IMG_0001.CR2` + `IMG_0001.JPG`) to one file before deduping: keep both, keep RAW, or keep JPG. Applies in Rank too, so no more duplicate keepers.
-- **Originals stay originals** — exports always copy the untouched RAW file, never a converted preview.
+- **Originals stay originals** — the *Original files* export copies the untouched RAW file, never a converted preview.
 - Powered by [`rawpy`](https://pypi.org/project/rawpy/) (LibRaw). It's in `requirements.txt`; without it the app keeps working JPEG-only and says so in the sidebar.
 
 ## Photo Curator Features
 
 ## 1. Cull
-- **1 · Cull** — flags out-of-focus shots using a *contrast-normalized* sharpness measure, so genuinely soft frames are caught while low-contrast-but-sharp shots (haze, night, big skies) are kept. Sorts into **Sharp / Soft (recoverable) / Blurry**, with a one-click tier toggle on the badge of every photo. Filter by **RAW / JPG** when you shoot both. Blurry shots move to `Blurred/` only when you press **Move blurry** — review first, move second.
+- **1 · Cull** — flags out-of-focus shots using a *contrast-normalized* sharpness measure, so genuinely soft frames are caught while low-contrast-but-sharp shots (haze, night, big skies) are kept. Sorts into **Sharp / Soft (recoverable) / Blurry**, with a one-click tier toggle on the badge of every photo. Filter by **RAW / JPG** when you shoot both. **Blurry is only a label**: Dedup and Rank leave those photos out, and the files stay where they are. Tiers you set by hand are remembered when Cull runs again.
 
 <div align="center"><img width="800" height="450" alt="PhotoCuratorv3 4-ezgif com-video-to-gif-converter" src="https://github.com/user-attachments/assets/aa7b4452-f6ba-497c-8ed6-b31748a7e068" /></div>
 
 ## 2. Dedup
-- **2 · Dedup** — global perceptual-hash clustering collapses burst sequences to a single frame. EXIF capture-time tightens burst detection, ORB feature-matching prevents distinct scenes from being wrongly merged, and the **sharpest** frame of each group is kept and labelled **"Best of N"** (so you can see how many near-duplicates it stood in for). Frames with no near-duplicate are labelled **"Original"**. The **RAW+JPG pairs** setting collapses same-frame format pairs before clustering. Matching is vectorized and signatures are cached, so big cards stay fast.
+- **2 · Dedup** — global perceptual-hash clustering collapses burst sequences to a single frame. EXIF capture-time tightens burst detection, ORB feature-matching prevents distinct scenes from being wrongly merged, and the **sharpest** frame of each group goes on to Rank, labelled **"Best of N"** (so you can see how many near-duplicates it stood in for). Frames with no near-duplicate are labelled **"Original"**. The **RAW+JPG pairs** setting collapses same-frame format pairs before clustering. Matching is vectorized and signatures are cached, so big cards stay fast.
 
 <img width="2157" height="963" alt="Dedup-Japan" src="https://github.com/user-attachments/assets/a7a7eb2d-f68e-4ec0-9b0b-efc50769c0b2" />
 
@@ -88,24 +88,36 @@ Photo Curator also curates your **RAW files** alongside JPEGs:
 
 <img width="2139" height="954" alt="Rank radar" src="https://github.com/user-attachments/assets/2499032b-35da-4823-8d01-0efee29c7b58" />
 
-## 📱 Phone Background selector - (new since v3.5)
-- *(new since v3.5)* — being in the TOP N already vouches for a photo's quality, so a single tap marks any top shot as a phone wallpaper. Each ranked card and the lightbox get a **📱 toggle** (press **B** in the lightbox), a **Phone BG** filter chip shows just the ones you picked, and **Export Phone BG** writes a `PhoneBG/` folder with two subfolders: `Original/` (full-res copies) and `Wallpaper_19.5x9/` (each photo center-cropped and resized to **1290×2796, 19.5:9**). That ratio is pixel-perfect on iPhones and, because phones zoom wallpapers to fill, covers nearly all Android (20:9) too — one universal crop, no device picker.
+## 4. Export
+Once a folder is ranked, the **Export** panel of the Rank step turns your **TOP N** into files:
 
-<div align="center"><img width="75%" alt="Phones-PhotoCurator-BG" src="https://github.com/user-attachments/assets/f6652bbd-575c-4500-9234-c78b7601e085" /></div>
+1. Choose a **Profile**.
+2. Choose an **Output folder** with **Browse…**, or paste a path. It must exist and lie outside your photo folder.
+3. Press **Export TOP photos**. You can go on working while it runs, or press **Stop export**.
+
+| Profile | What you get |
+|---------|--------------|
+| **WhatsApp HD** (default) | JPEGs of at most 4096 pixels on the longest side, at quality 88 with full colour detail (4:4:4), converted to sRGB. Location, camera details, comments and all other metadata are removed. Smaller photos are not enlarged. |
+| **Original files** | Exact copies in their original format, RAW and HEIC included. ⚠️ They keep the GPS location and all other metadata. |
+
+Every export goes to a new folder, such as `Christmas - WhatsApp HD` and then `Christmas - WhatsApp HD 2`, so earlier exports are never touched. File names start with the rank: `001_IMG_1234.jpg`. When it is done, the panel shows where the photos are and names any that failed, with the reason. The browser remembers your profile and output folder.
+
+**Known limits of WhatsApp HD**
+
+- WhatsApp compresses photos again when it sends them, so choose **HD** there too.
+- Photos that mark Adobe RGB only in their EXIF, without an embedded colour profile, are treated as sRGB and can look dull. Some cameras do this. The same goes for HEIC files that describe their colours without a profile.
+- HDR photos are exported as their standard version, without the HDR layer.
+- A RAW file whose embedded preview is too small is developed from the sensor data. It can look different from the camera's own JPEG, and the result says so.
 
 ## 📍 Photo EXIF & Location Data - (new since v3.7)
 
-(new since v3.7) — full photo context in one glance. The lightbox Details panel now shows EXIF info (camera, lens, aperture, shutter, ISO), date & time, and an interactive map view with exact coordinates showing where each shot was taken — for RAW files too, read from the camera's embedded preview. Browse by place with the 📍 Location filter chip. Perfect for travel curation — instantly map your top-ranked images and remember where you captured each golden moment.
-
-<div align="center">
-<img width="1626" height="950" alt="Screenshot 2026-06-01 at 12 44 07" src="https://github.com/user-attachments/assets/a1b0dc08-fd82-4c4f-844a-9e65e6f8bc3f" />
-</div>
+(new since v3.7) — full photo context in one glance. The lightbox Details panel shows EXIF info (camera, lens, aperture, shutter, ISO), date & time, and the exact GPS coordinates as plain text — for RAW files too, read from the camera's embedded preview. There is no map, because a map service would learn where your photos were taken.
 
 ## ⚡️God Mode
 
-- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing on your ranked TOP N. It produces the ranking *without moving any files*, so you still review and move rejects yourself.
+- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing on your ranked TOP N. Then review the result and [export](#4-export) it.
 
-- **Built for big libraries** — live preview (newest first) with pagination for huge sets, per-stage progress with elapsed time and **ETA**, EXIF-orientation-correct thumbnails, light/dark theme, a lightbox with arrow-key review, and optional auto-move of rejects into `Blurred/`, `Duplicates/`, and `TOP_N/` subfolders.
+- **Built for big libraries** — live preview (newest first) with pagination for huge sets, per-stage progress with elapsed time and **ETA**, EXIF-orientation-correct thumbnails, light/dark theme, and a lightbox with arrow-key review.
 
 <img width="2151" height="953" alt="Library view" src="https://github.com/user-attachments/assets/d42867cb-1b99-4966-8e5e-1693e97a1c25" />
 
@@ -163,7 +175,15 @@ Then open <http://127.0.0.1:5014> (note 50 mm, F1.4 in the port) in your browser
 
 A typical pass on a full card is **Cull → Dedup → Rank** in order — each step feeds its survivors to the next, so ranking only scores the photos worth scoring.
 
-In a hurry? Press **⚡ God Mode** to run all three automatically and jump straight to your ranked TOP N. Either way, **no files are deleted or moved until you explicitly choose to** — every stage is review-first.
+In a hurry? Press **⚡ God Mode** to run all three automatically and jump straight to your ranked TOP N. Either way, **your photo folder is never changed** — every decision is a label that you can undo.
+
+When the ranking looks right, choose an export profile and an output folder in the Rank step and press **Export TOP photos**. See [Export](#4-export).
+
+### Your photo folder is read-only
+
+Photo Curator never creates, changes, moves or deletes anything in the folder you pick. Its thumbnails, caches and settings live elsewhere, so it refuses a folder that contains them, such as your whole home folder. Pick a more specific one.
+
+**Coming from an earlier version?** Earlier versions moved photos into `Blurred/` and `Duplicates/` inside your photo folder, and wrote exports to `TOP_N/` and `PhoneBG/` there. Those folders stay as they are, and Photo Curator doesn't look inside them. To include the moved photos again, drag them back into the photo folder with Finder or Explorer. If a photo with the same name is already there, keep both: they may be different photos.
 
 ## How it works
 
@@ -171,14 +191,14 @@ In a hurry? Press **⚡ God Mode** to run all three automatically and jump strai
 
 | Step | Metric | Notes |
 |------|--------|-------|
-| RAW decode | Embedded JPEG preview via `rawpy`/LibRaw (fallback: half-size demosaic) | ~50× faster than developing the sensor data; EXIF/GPS/orientation preserved. Exports copy the original RAW. |
-| GPS map | MapLibre (bundled, no CDN) over [OpenFreeMap](https://openfreemap.org/) vector tiles | Shown in the lightbox for geotagged photos. OpenStreetMap's own tile servers refuse app traffic under their tile usage policy, so the map uses OpenFreeMap. One map instance is reused across photos. |
-| HEIC decode | `pillow-heif`/libheif, registered as a Pillow plugin | EXIF/GPS/orientation preserved. OpenCV can't read HEIF, so analysis routes through Pillow; the browser gets a cached JPEG transcode. Exports copy the original `.heic`. |
+| RAW decode | Embedded JPEG preview via `rawpy`/LibRaw (fallback: half-size demosaic) | ~50× faster than developing the sensor data; EXIF/GPS/orientation preserved. Exports develop the RAW at full size when the preview is too small. |
+| HEIC decode | `pillow-heif`/libheif, registered as a Pillow plugin | EXIF/GPS/orientation preserved. OpenCV can't read HEIF, so analysis routes through Pillow; the browser gets a cached JPEG transcode. |
 | Cull | `var(Laplacian) / var(image)` on a 1024px copy | Resolution-independent; normalizes out contrast so haze ≠ blur. Threshold is adjustable. |
 | Dedup | 192-bit perceptual hash (avg + dual difference hash) + ORB confirm | Global clustering; EXIF-timed bursts get a relaxed bar; keeps the sharpest frame. RAW+JPG pairs can pre-collapse to one. |
 | Rank | Weighted focus / lighting / contrast / color / composition | Per-photo radar + TOP-N average profile. |
+| Export | Pillow, with LittleCMS for colours | Upright, converted to sRGB, resized with Lanczos, 4:4:4. Each file is read back before it gets its final name. |
 
-Thumbnails are cached under your system temp dir, so the first pass over a folder is the only slow one.
+Thumbnails, Dedup signatures and the tiers you set by hand are kept under your system temp dir, so the first pass over a folder is the only slow one.
 
 ## Platform notes
 

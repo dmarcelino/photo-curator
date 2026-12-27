@@ -6,35 +6,30 @@ v3 combines v2's proven Cull and Dedup steps with the advanced, magazine-style
 Ranking Studio:
 
   1 · CULL   contrast-normalized sharpness (haze/night/low-contrast shots are
-             kept; only true blur is flagged). Per-photo Sharp/Blurry override
-             that physically moves files in/out of Blurred/.
+             kept; only true blur is flagged). Per-photo Sharp/Blurry override.
   2 · DEDUP  global perceptual-hash clustering (FastBatchDeduplicator) — burst
-             sequences collapse to their sharpest frame; optional auto-move of
-             duplicates to Duplicates/.
+             sequences collapse to their sharpest frame.
   3 · RANK   the advanced engine (photo_ranking_v3) with LIVE weight sliders,
              per-photo radar + sub-score breakdown, and non-destructive
              Remove/Restore from both the grid and the lightbox.
 
 Steps feed each other: Rank uses Dedup survivors if present, else Cull
-survivors, else the whole folder.
+survivors, else the whole folder. "Blurry" and "duplicate" are only labels: the
+photo folder is never written to.
 
 Pure cv2 / numpy / Pillow + Flask. Fully offline. Port 5001.
 """
 
 import os
-import io
-import re
 import json
 import time
-import shutil
-import filecmp
 import hashlib
 import logging
 import tempfile
 import threading
 import subprocess
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from urllib.parse import quote
 
 import cv2
@@ -47,7 +42,7 @@ from raw_loader import (RAW_EXTS, HAS_RAWPY, is_raw,
                         open_image_pil, imread_bgr, imread_gray)
 from photo_ranking_v3 import AdvancedPhotoAnalyzer
 from photo_dedup_batch import FastBatchDeduplicator
-from photo_file_organizer import PhotoOrganizer, free_path
+from photo_export import PROFILES, export_photos, is_inside, output_problem
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -90,14 +85,9 @@ def _security_headers(resp):
     resp.headers['Referrer-Policy'] = 'no-referrer'
     resp.headers.setdefault(
         'Content-Security-Policy',
-        # img-src allows https: for the Ko-fi badge. The GPS map is MapLibre
-        # (served from /vendor, so script-src stays 'self') drawing vector
-        # tiles fetched from OpenFreeMap — hence connect-src, and worker-src
-        # for MapLibre's tile-decoding worker.
-        "default-src 'self'; img-src 'self' data: blob: https:; "
-        "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-        f"connect-src 'self' {MAP_TILES_ORIGIN}; "
-        "worker-src 'self' blob:; child-src 'self' blob:")
+        # Everything comes from the app itself: the page makes no external requests.
+        "default-src 'self'; img-src 'self' data: blob:; "
+        "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
     return resp
 
 IMG_EXTS = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}
@@ -121,18 +111,6 @@ else:
     logger.warning("    pip install pillow-heif")
     logger.warning("then restart Photo Curator.")
     logger.warning("=" * 64)
-# The GPS map. OpenStreetMap's own tile servers refuse app traffic (their tile
-# usage policy forbids it, and they answer with an "Access blocked" tile), so
-# the map is MapLibre + OpenFreeMap, which is built for exactly this.
-MAP_TILES_ORIGIN = 'https://tiles.openfreemap.org'
-MAP_STYLE_LIGHT = MAP_TILES_ORIGIN + '/styles/positron'
-MAP_STYLE_DARK = MAP_TILES_ORIGIN + '/styles/dark'
-# MapLibre is vendored (see vendor/) so the app pulls no script off a CDN.
-VENDOR_DIR = Path(__file__).resolve().parent / 'vendor'
-VENDOR_FILES = {'maplibre-gl-csp.js': 'text/javascript',
-                'maplibre-gl-csp-worker.js': 'text/javascript',
-                'maplibre-gl.css': 'text/css'}
-
 RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
 THUMB_DIR = Path(tempfile.gettempdir()) / 'photocurator_thumbs'
 THUMB_DIR.mkdir(parents=True, exist_ok=True)
@@ -206,11 +184,11 @@ state = {
     'weights': dict(DEFAULT_WEIGHTS),
     'topn': 50,
     'excluded': set(),
-    'phone_bg': set(),   # paths flagged "suitable as phone wallpaper"
-    'auto': {'cull': False, 'dedup': False},
+    'marks': {},         # tiers set by hand: {folder file: {photo key: tier}}
     'cull':  {**_blank(), 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': []},
     'dedup': {**_blank(), 'groups': 0, 'kept_paths': []},
     'rank':  {**_blank(), 'scores': [], 'total': 0, 'analyzed': 0},
+    'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
 }
 
 
@@ -242,8 +220,8 @@ def collapse_raw_jpg_pairs(paths, prefer):
 
 
 def still_there(paths):
-    """The photos that are still on disk. Some may have been moved since an
-    earlier step listed them, for example to Duplicates/."""
+    """The photos that are still on disk. The user may have moved or deleted
+    some since an earlier step listed them."""
     return [Path(p) for p in paths if Path(p).is_file()]
 
 
@@ -288,6 +266,15 @@ def list_images(folder):
                   and not f.name.startswith('.'))
 
 
+def folder_problem(folder):
+    """Why this folder can't be used as a photo folder, or None. The app would
+    write into it if its own cache or settings were in there."""
+    if folder and any(is_inside(own, folder) for own in (THUMB_DIR, RECENTS_FILE)):
+        return ('Photo Curator keeps its own settings or cache in this folder, and it '
+                'never writes to a photo folder. Please choose a more specific folder.')
+    return None
+
+
 def _thumb_cache_path(image_path):
     p = Path(image_path)
     try:
@@ -298,6 +285,63 @@ def _thumb_cache_path(image_path):
     # thumbnail logic changes (v2 = EXIF orientation applied).
     key = hashlib.md5(f"{image_path}:{mtime}:v2".encode()).hexdigest()
     return THUMB_DIR / f"{key}.jpg"
+
+
+def _signature_cache_path(folder):
+    """Where Dedup keeps the signatures of a photo folder between runs."""
+    key = hashlib.md5(os.path.realpath(folder).encode()).hexdigest()
+    return THUMB_DIR / f"signatures_{key}.json"
+
+
+_marks_lock = threading.Lock()
+
+
+def _marks_path(folder):
+    """Where the tiers that the user set by hand in a photo folder are kept."""
+    key = hashlib.md5(os.path.realpath(folder).encode()).hexdigest()
+    return THUMB_DIR / f"marks_{key}.json"
+
+
+def _mark_key(path):
+    """Identifies this version of a photo: another file with the same name is
+    another photo. None if the file is gone."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return f"{Path(path).name}|{info.st_mtime_ns}|{info.st_size}"
+
+
+def manual_marks(folder):
+    """{photo key: tier} of the tiers set by hand in this folder."""
+    file = _marks_path(folder)
+    with _marks_lock:
+        if file.name not in state['marks']:
+            marks = {}
+            try:
+                if file.exists():
+                    marks = {k: t for k, t in json.loads(file.read_text(encoding='utf-8')).items()
+                             if t in ('sharp', 'soft', 'blurry')}
+            except Exception as e:
+                logger.warning(f"could not read the manual marks: {e}")
+            state['marks'][file.name] = marks
+        return state['marks'][file.name]
+
+
+def remember_mark(folder, path, tier):
+    """Keep a tier set by hand, for later Cull runs."""
+    key = _mark_key(path)
+    if key is None:
+        return
+    marks, file = manual_marks(folder), _marks_path(folder)
+    with _marks_lock:
+        marks[key] = tier
+        try:
+            partial = file.with_suffix('.part')
+            partial.write_text(json.dumps(marks), encoding='utf-8')
+            os.replace(partial, file)
+        except OSError as e:      # still remembered until the app stops
+            logger.warning(f"could not save the manual marks: {e}")
 
 
 def make_thumb_file(image_path, size=300):
@@ -466,7 +510,9 @@ def detect_sd_cards(volumes_root=None):
     return found
 
 
-def native_folder_dialog(prompt="Select a folder"):
+def native_folder_dialog(prompt="Select a folder", allow_new=False):
+    """Ask for a folder with the system's own dialog; None if cancelled. With
+    `allow_new`, the user can also create one (macOS always allows it)."""
     try:
         if os.name == 'nt':
             ps = (
@@ -475,7 +521,7 @@ def native_folder_dialog(prompt="Select a folder"):
                 "Add-Type -AssemblyName System.Windows.Forms;"
                 "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
                 f"$d.Description = '{prompt}';"
-                "$d.ShowNewFolderButton = $false;"
+                f"$d.ShowNewFolderButton = ${'true' if allow_new else 'false'};"
                 "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }"
             )
             out = subprocess.run(
@@ -601,7 +647,8 @@ def run_cull(folder, strictness, adaptive, rescue_on):
     try:
         images = list_images(folder)
         total = len(images) or 1
-        items = []   # {name, path, region_s, q}
+        items = []   # {name, path, key, region_s, q}
+        marks = manual_marks(folder)
         unread = []  # names of files that couldn't be decoded
 
         def thresholds():
@@ -627,6 +674,8 @@ def run_cull(folder, strictness, adaptive, rescue_on):
             for it in items:
                 tier, star = classify_sharpness(it['region_s'], it['q'],
                                                 blur_lo, sharp_hi, q_rescue, rescue_on)
+                if it['key'] in marks:      # the user decided
+                    tier, star = marks[it['key']], False
                 if tier == 'sharp':
                     sharp += 1
                 elif tier == 'soft':
@@ -668,10 +717,14 @@ def run_cull(folder, strictness, adaptive, rescue_on):
             return (f" · couldn't read {len(unread)} file{'s' if len(unread) > 1 else ''}: "
                     f"{', '.join(unread[:3])}{more}")
 
+        def _by_hand():
+            n = sum(it['key'] in marks for it in items)
+            return f" · {n} marked by hand" if n else ''
+
         for idx, p in enumerate(images):
             if s.get('cancel'):
                 classify_all()
-                s['status'] = (f"Stopped at {idx}/{total} · {_tiers(idx)}{_unread()} · "
+                s['status'] = (f"Stopped at {idx}/{total} · {_tiers(idx)}{_by_hand()}{_unread()} · "
                                f"elapsed {_fmt(time.time()-t0)}")
                 return
             done = idx + 1
@@ -687,20 +740,16 @@ def run_cull(folder, strictness, adaptive, rescue_on):
                 unread.append(p.name)
                 continue
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-            items.append({'name': p.name, 'path': str(p),
+            items.append({'name': p.name, 'path': str(p), 'key': _mark_key(p),
                           'region_s': region_sharpness(gray),
                           'q': quick_quality(bgr, gray)})
             if idx % 5 == 0 or idx == len(images) - 1:
                 classify_all()
         classify_all()
 
-        # Blurry photos are NOT moved automatically — they stay in place so you
-        # can review them first, then move them with the "Move blurry → Blurred/"
-        # button (mirrors the TOP-N export flow).
         s['progress'] = 100
         s['complete'] = True   # full pass finished — survivors are safe to chain
-        s['status'] = (f"Done in {_fmt(time.time()-t0)} · {_tiers(total)}{_unread()}"
-                       + (" · review, then Move blurry → Blurred/" if s['blurry'] else ""))
+        s['status'] = (f"Done in {_fmt(time.time()-t0)} · {_tiers(total)}{_by_hand()}{_unread()}")
     except Exception as e:
         logger.error(f"cull failed: {e}", exc_info=True)
         s['status'] = f"Error: {e}"
@@ -713,50 +762,6 @@ def _outdate_dedup(folder):
     was based on the old ones. Also reaches a Dedup that is still running."""
     if state['dedup'].get('src_folder') == str(folder):
         state['dedup']['outdated'] = True
-
-
-def _cull_photo(path):
-    """The Cull entry for a photo, or None. Also accepts the path the photo had
-    when it was culled, which an open page may still hold after a move."""
-    s = state['cull']
-    photos = s['photos']
-    folder = Path(s.get('src_folder') or '')
-    return (next((p for p in photos if p['path'] == path), None)
-            or next((p for p in photos if str(folder / p['name']) == path), None))
-
-
-def _relocate_for_status(photo, now_kept):
-    """Keep disk in sync: kept (Sharp/Soft) live in the folder, Blurry go to
-    Blurred/. Soft is treated as kept — never auto-moved.
-    Returns the photo's path afterwards."""
-    path = photo['path']
-    # The culled folder: state['folder'] changes as soon as the user browses.
-    folder = state['cull'].get('src_folder')
-    if not folder or not Path(folder).is_dir():
-        return path
-    folder = Path(folder)
-    blurred = folder / "Blurred"
-    name = photo['name']   # as culled, whatever the file is called in Blurred/
-    cur = Path(path)
-    if not cur.exists():
-        return path        # never guess: another photo may have the same name
-    if now_kept:
-        target = folder
-    else:
-        if not (state['auto']['cull'] or blurred.is_dir()):
-            return str(cur)
-        target = blurred
-    if cur.parent == target:
-        return str(cur)
-    try:
-        target.mkdir(parents=True, exist_ok=True)
-        dst = free_path(target / name)
-        shutil.move(str(cur), str(dst))
-        logger.info(f"Moved {name} → {target.name}/ (status change)")
-        return str(dst)
-    except Exception as e:
-        logger.warning(f"relocate fail {name}: {e}")
-        return str(cur)
 
 
 # --------------------------------------------------------------------------- #
@@ -772,8 +777,8 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
         # folder. A stopped/partial cull (or a cull of a different folder) must
         # not silently shrink Dedup's input — fall back to the whole folder.
         cull = state['cull']
-        chain_ok = (cull.get('complete') and cull.get('sharp_paths')
-                    and cull.get('src_folder') == str(folder))
+        # A finished one counts even if it left nothing: all blurry means none.
+        chain_ok = cull.get('complete') and cull.get('src_folder') == str(folder)
         if chain_ok:
             paths = still_there(cull['sharp_paths'])
             logger.info(f"Dedup: chaining {len(paths)} Cull survivors")
@@ -801,10 +806,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
             return
         dd = FastBatchDeduplicator(threshold=threshold)
         # Persist perceptual signatures so a repeat run on this folder is fast.
-        try:
-            dd.enable_disk_cache(Path(paths[0]).parent / '.dedup_sig_cache.json')
-        except Exception:
-            pass
+        dd.enable_disk_cache(_signature_cache_path(folder))
         dd.reset()
         total = len(paths)
 
@@ -873,21 +875,8 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
         removed = total - len(kept)
         took = _fmt(time.time() - t0)
         pct_uniq = (len(kept) / total * 100) if total else 0
-        if state['auto']['dedup'] and removed:
-            try:
-                org = PhotoOrganizer(folder)
-                kept_set = set(kept)
-                dups = [str(p) for p in paths if str(p) not in kept_set]
-                r = org.move_duplicate_photos(dups)
-                s['status'] = (f"Done in {took} · {len(kept)} unique of {total} "
-                               f"({pct_uniq:.0f}%) · moved {r.get('moved', 0)} → Duplicates/")
-            except Exception as e:
-                logger.warning(f"dedup auto-move failed: {e}")
-                s['status'] = (f"Done in {took} · {len(kept)} unique of {total} "
-                               f"({pct_uniq:.0f}%) · {removed} dupes")
-        else:
-            s['status'] = (f"Done in {took} · {len(kept)} unique of {total} "
-                           f"({pct_uniq:.0f}%) · {removed} dupes")
+        s['status'] = (f"Done in {took} · {len(kept)} unique of {total} "
+                       f"({pct_uniq:.0f}%) · {removed} dupes")
         s['progress'] = 100
     except Exception as e:
         logger.error(f"dedup failed: {e}", exc_info=True)
@@ -917,7 +906,6 @@ def build_topn(weights=None, topn=None):
         out.append({
             'name': s.filename, 'path': s.path, 'thumb': thumb_url(s.path),
             'rank': rank, 'score': f"{ov:.1f}",
-            'phonebg': s.path in state['phone_bg'],
             'scores': {'composition': round(s.composition), 'technical': round(s.technical),
                        'sharpness': round(s.sharpness), 'color': round(s.color),
                        'aesthetic': round(s.aesthetic)},
@@ -945,7 +933,7 @@ def run_rank(folder, ftype='all', pair='both'):
         if dedup_ok and not dd.get('outdated'):
             paths = still_there(dd['kept_paths'])
             chain = 'dedup survivors'
-        elif cull.get('complete') and cull.get('sharp_paths') and cull.get('src_folder') == str(folder):
+        elif cull.get('complete') and cull.get('src_folder') == str(folder):
             paths = still_there(cull['sharp_paths'])
             chain = 'sharp photos'
         else:
@@ -1027,7 +1015,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .viewport{display:flex;height:calc(100vh - 58px)}
   .sidebar{width:300px;flex:0 0 300px;background:var(--panel);border-right:1px solid var(--border);padding:16px;overflow:hidden;display:flex;flex-direction:column}
   /* Scrollable region holds folder + settings + stats; the action footer below
-     is pinned so Start / Export / Move blurry stay above the fold. */
+     is pinned so Start / Export stay above the fold. */
   .sidebar-scroll{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-right:4px}
   .sidebar-actions{flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding-top:10px;margin-top:6px;border-top:1px solid var(--border)}
   #shortcuts{display:flex;flex-direction:column}
@@ -1042,11 +1030,6 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .btn:hover{filter:brightness(1.07)}
   .btn.stopping{background:var(--bad)}
   .btn-ghost{width:100%;padding:9px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text);cursor:pointer;font-weight:500}
-  /* Muted Start when a contextual primary action (e.g. Move blurry) takes over */
-  .btn.secondary{background:var(--panel2);color:var(--muted);border:1px solid var(--border)}
-  .btn.secondary:hover{filter:none;border-color:var(--accent)}
-  /* Emphasised contextual call-to-action */
-  .btn.cta{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 30%,transparent)}
   .btn.god{background:linear-gradient(90deg,#f59e0b,#d946ef);font-weight:700}
   .btn.god.stopping{background:var(--bad)}
   .shortcut{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel);cursor:pointer;font-size:13px;margin-top:4px;width:100%;text-align:left}
@@ -1057,6 +1040,10 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .wgroup label{display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:3px}
   .wgroup label b{color:var(--accent)} .wgroup input[type=range]{width:100%}
   .slider-value{font-size:11px;color:var(--muted)}
+  .notice{margin-top:6px;padding:7px 9px;border-left:3px solid var(--warn);border-radius:4px;background:var(--panel);font-size:12px}
+  .notice:empty{display:none}
+  #exportResult{font-size:12px;overflow-wrap:anywhere}
+  #exportResult ul{margin:4px 0 0;padding-left:16px;max-height:160px;overflow-y:auto}
   .check{display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;padding:8px;background:var(--panel2);border-radius:8px}
   .stat-row{display:flex;justify-content:space-between;font-size:13px;padding:3px 0}.stat-row .v{font-weight:700;color:var(--accent)}
   .panel-box{background:var(--panel2);border-radius:10px;padding:12px}
@@ -1094,11 +1081,6 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .badge.good{background:var(--good)} .badge.bad{background:var(--bad)}
   .status-toggle{position:absolute;bottom:34px;right:6px;z-index:6;border:none;border-radius:5px;padding:4px 8px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(0,0,0,.62);color:#fff}
   .status-toggle:hover{background:rgba(0,0,0,.85)}
-  .photo-card.pbg{border-color:#e8632a!important;box-shadow:0 0 0 2px #e8632a}
-  .pbg-toggle{position:absolute;top:6px;right:6px;z-index:7;border:none;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-size:14px;cursor:pointer;background:rgba(0,0,0,.55);color:#fff;backdrop-filter:blur(2px);transition:background .15s,transform .15s}
-  .pbg-toggle:hover{background:rgba(0,0,0,.8);transform:scale(1.08)}
-  .pbg-toggle.on{background:#e8632a;box-shadow:0 1px 5px rgba(232,99,42,.6)}
-  .lb-btn.pbg{background:rgba(232,99,42,.85)} .lb-btn.pbg:hover{background:#e8632a} .lb-btn.pbg.on{background:#e8632a}
   .photo-img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
   .photo-info{padding:6px 8px}.pi-row{display:flex;align-items:center;gap:6px}
   .photo-name{flex:1;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1131,16 +1113,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .exrow{display:grid;grid-template-columns:74px 1fr;gap:10px;align-items:baseline;margin:7px 0;font-size:12px}
   .exrow .lab{opacity:.55;font-size:11px}
   .exrow .val{text-align:right;line-height:1.35;overflow-wrap:break-word}
-  .exrow .val a{color:#60a5fa;text-decoration:none}.exrow .val a:hover{text-decoration:underline}
-  .exmap{display:block;margin:8px 0 4px}
-  .exmap .mapslot{position:relative;width:256px;max-width:100%;height:256px;overflow:hidden;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:var(--panel2)}
-  .exmap .mappin{position:absolute;left:50%;top:50%;width:12px;height:12px;border-radius:50%;background:#ef4444;border:2px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.6);transform:translate(-50%,-50%);pointer-events:none;z-index:2}
-  .exmap .cred{display:block;font-size:9px;opacity:.45;margin-top:3px}
-  .exmap .cred a{color:inherit}
-  .maplibregl-ctrl-attrib,.maplibregl-ctrl-logo{display:none!important}
   .top-right{display:flex;align-items:center;gap:10px}
-  .kofi-btn{display:block;line-height:0;transition:transform .12s}
-  .kofi-btn:hover{transform:translateY(-2px)} .kofi-btn img{display:block;border-radius:8px;box-shadow:0 3px 12px var(--shadow)}
   /* toasts */
   .toast-wrap{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:400;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
   .toast{background:var(--panel);color:var(--text);border:1px solid var(--border);border-left:4px solid var(--accent);
@@ -1157,7 +1130,6 @@ HTML = r'''<!doctype html><html lang="en"><head>
     <div class="step" data-step="rank">3 · Rank</div>
   </div>
   <div class="top-right">
-    <a class="kofi-btn" href='https://ko-fi.com/B3S720JCU6' target='_blank' rel='noopener'><img height='32' style='border:0;height:32px' src='https://storage.ko-fi.com/cdn/kofi6.png?v=6' alt='Buy Me a Coffee at ko-fi.com'></a>
     <button class="theme" id="themeToggle">🌙</button>
   </div>
 </div>
@@ -1174,6 +1146,25 @@ HTML = r'''<!doctype html><html lang="en"><head>
       <div class="sidebar-title" style="margin-top:6px" id="settingsTitle">⚙️ Settings</div>
       <div id="settingsPanel"></div>
 
+      <div id="exportPanel" style="display:none">
+        <div class="sidebar-title" style="margin-bottom:4px">⬇ Export</div>
+        <div class="panel-box">
+          <div class="wgroup"><label for="exportProfile">Profile</label>
+            <select id="exportProfile"></select>
+            <div class="slider-value" id="exportDescription"></div>
+            <div class="notice" id="exportWarning"></div></div>
+          <div class="wgroup"><label for="exportOutput">Output folder</label>
+            <div class="folder-row">
+              <input type="text" id="exportOutput" placeholder="outside your photo folder">
+              <button class="btn" id="exportBrowse">Browse…</button></div>
+            <div class="slider-value">Each export gets a new folder in here</div></div>
+          <div id="exportProgress" style="display:none">
+            <div class="progress-bar" style="background:var(--border)"><div class="progress-fill" id="exportFill"></div></div>
+            <div class="progress-text" id="exportStatus"></div></div>
+          <div id="exportResult"></div>
+        </div>
+      </div>
+
       <div class="panel-box">
         <div class="stat-row" data-steps="cull dedup rank"><span>Images</span><span class="v" id="sImages">0</span></div>
         <div class="stat-row" data-steps="cull"><span>Sharp</span><span class="v" id="sSharp">0</span></div>
@@ -1187,9 +1178,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
 
     <!-- Pinned action footer: always visible regardless of scroll / window height -->
     <div class="sidebar-actions">
-      <button class="btn-ghost" id="exportBtn" style="display:none">⬇ Export TOP photos…</button>
-      <button class="btn-ghost" id="exportPbgBtn" style="display:none">📱 Export Phone BG…</button>
-      <button class="btn-ghost" id="moveBlurryBtn" style="display:none">🗂️ Move blurry → Blurred/</button>
+      <button class="btn-ghost" id="exportBtn" style="display:none">⬇ Export TOP photos</button>
       <button class="btn" id="startBtn">🚀 Start</button>
       <button class="btn god" id="godBtn" title="Run Cull → Dedup → Rank automatically">⚡ God Mode · Run All</button>
     </div>
@@ -1209,7 +1198,6 @@ HTML = r'''<!doctype html><html lang="en"><head>
   <div class="lb-bar">
     <div><div id="lbName">—</div><div style="font-size:12px;opacity:.7" id="lbCount"></div></div>
     <div class="lb-actions">
-      <button class="lb-btn pbg" id="lbPhoneBg" style="display:none">📱 Phone BG</button>
       <button class="lb-btn toggle" id="lbToggle" style="display:none">→ Blurry</button>
       <button class="lb-btn restore" id="lbRestore" style="display:none">↺ Restore all</button>
       <button class="lb-btn remove" id="lbRemove" style="display:none">✕ Remove</button>
@@ -1243,8 +1231,7 @@ let weights={...DEFAULTS};
 /* theme */
 const tt=document.getElementById('themeToggle');
 tt.onclick=()=>{const d=document.documentElement.getAttribute('data-theme')==='dark';
-  document.documentElement.setAttribute('data-theme',d?'light':'dark');tt.textContent=d?'🌙':'☀️';
-  if(exMap){exMapTheme=currentMapStyle();exMap.setStyle(MAP_STYLES[exMapTheme]);}};
+  document.documentElement.setAttribute('data-theme',d?'light':'dark');tt.textContent=d?'🌙':'☀️';};
 
 /* settings panels per step */
 function settingsHTML(step){
@@ -1262,8 +1249,7 @@ function settingsHTML(step){
         <option value="raw">Keep RAW only</option>
         <option value="jpg">Keep JPG only</option>
       </select>
-      <div class="slider-value">Same-name pairs (IMG_0001.CR2 + .JPG) collapse to one before dedup</div></div>
-      <label class="check"><input type="checkbox" id="autoOrg"> Auto-move duplicates → Duplicates/</label>`;
+      <div class="slider-value">Same-name pairs (IMG_0001.CR2 + .JPG) collapse to one before dedup</div></div>`;
   // rank
   return `<div class="sidebar-title" style="margin-bottom:4px">⚖️ Scoring weights</div>
     <div class="panel-box" id="weightPanel"></div>
@@ -1295,8 +1281,6 @@ function renderSettings(){
   if(opt&&val)opt.oninput=()=>{val.textContent=(currentStep==='dedup'||currentStep==='cull')?parseFloat(opt.value).toFixed(2):opt.value;};
   const pm=document.getElementById('pairMode');
   if(pm){pm.value=pairMode;pm.onchange=()=>{pairMode=pm.value;};}
-  const ao=document.getElementById('autoOrg');
-  if(ao)ao.onchange=()=>fetch('/api/set-auto',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({step:currentStep,enabled:ao.checked})}).catch(()=>{});
   if(currentStep==='rank'){renderWeights();
     const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights={...DEFAULTS};renderWeights();scheduleReweight();};}
 }
@@ -1306,9 +1290,7 @@ function activateStep(step){
   currentStep=step;
   document.querySelectorAll('.step').forEach(x=>x.classList.toggle('active',x.dataset.step===step));
   renderSettings();
-  document.getElementById('exportBtn').style.display='none';
-  document.getElementById('exportPbgBtn').style.display='none';
-  {const mb=document.getElementById('moveBlurryBtn');mb.style.display='none';mb.classList.add('btn-ghost');mb.classList.remove('btn','cta');startBtn.classList.remove('secondary');}
+  showExportControls(false);
   document.getElementById('progressWrap').style.display='none';  // clear stale summary
   document.getElementById('gallery').innerHTML=emptyHTML(currentStep);
   lastRankSig='';renderedCount=0;photoIdx=0;lastStep=null;
@@ -1323,7 +1305,7 @@ document.querySelectorAll('.step').forEach(t=>t.onclick=()=>{
 renderSettings();
 
 /* cull filter chips */
-let cullFilter='all', cullType='all', rankFilter='all', pairMode='both', lastFmtSig='';
+let cullFilter='all', cullType='all', pairMode='both', lastFmtSig='';
 function setupFilterBar(){
   const bar=document.getElementById('filterBar');
   if(currentStep==='cull'){
@@ -1345,16 +1327,6 @@ function setupFilterBar(){
     bar.querySelectorAll('.chip[data-t]').forEach(c=>c.onclick=()=>{cullType=c.dataset.t;
       bar.querySelectorAll('.chip[data-t]').forEach(x=>x.classList.toggle('active',x.dataset.t===cullType));
       renderCullStep(photos);});
-    return;
-  }
-  if(currentStep==='rank'){
-    if(!photos.length){bar.style.display='none';return;}
-    bar.style.display='flex';
-    bar.innerHTML=`<button class="chip${rankFilter==='all'?' active':''}" data-f="all">All TOP photos</button>`
-      +`<button class="chip${rankFilter==='pbg'?' active':''}" data-f="pbg">📱 Phone BG (<span id="pbgChipCount">0</span>)</button>`;
-    bar.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{rankFilter=c.dataset.f;
-      bar.querySelectorAll('.chip').forEach(x=>x.classList.toggle('active',x.dataset.f===rankFilter));
-      lastRankSig='';renderRank(photos);});
     return;
   }
   bar.style.display='none';
@@ -1386,6 +1358,7 @@ loadShortcuts();
 setInterval(()=>{if(!document.hidden)loadShortcuts();},8000);  // pick up a card inserted later
 document.getElementById('folderInput').oninput=e=>folder=e.target.value.trim();
 document.getElementById('browseBtn').onclick=()=>fetch('/api/browse',{method:'POST'}).then(r=>r.json()).then(d=>{
+  if(d.error)toast(d.error,'bad');
   if(d.folder){folder=d.folder;document.getElementById('folderInput').value=folder;loadShortcuts();}});
 
 /* start / stop (the same button toggles) */
@@ -1402,9 +1375,8 @@ function startStep(step){
   document.getElementById('gallery').innerHTML='';
   lastRankSig='';renderedCount=0;photoIdx=0;lastStep=step;
   gPage=0;lastGallerySig='';document.getElementById('pager').style.display='none';
-  document.getElementById('exportBtn').style.display='none';
-  document.getElementById('exportPbgBtn').style.display='none';
-  {const mb=document.getElementById('moveBlurryBtn');mb.style.display='none';mb.classList.add('btn-ghost');mb.classList.remove('btn','cta');startBtn.classList.remove('secondary');}setRemoved(0);
+  showExportControls(false);
+  setRemoved(0);
   setStartBtn(true);
   // Settings come from the active step's panel (activateStep switched it first).
   const opt=document.getElementById('opt');
@@ -1419,8 +1391,17 @@ function startStep(step){
       adaptive:ad?ad.checked:true, rescue:rs?rs.checked:true,
       ftype:step==='cull'?'all':cullType,
       pair:step==='cull'?'both':pairMode,
-      topn:parseInt((document.getElementById('topn')||{}).value)||50})});
-  setTimeout(()=>poll(step),200);
+      topn:parseInt((document.getElementById('topn')||{}).value)||50})})
+    .then(r=>r.json()).then(d=>{
+      if(d.error)refuseStep(step,d.error);
+      else setTimeout(()=>poll(step),200);});
+}
+function refuseStep(step,reason){   /* the run never started */
+  toast(reason,'bad');
+  document.getElementById('progressWrap').style.display='none';
+  document.getElementById('gallery').innerHTML=emptyHTML(step);
+  setStartBtn(false);runningStep=null;
+  if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
 }
 function doStart(){
   if(!folder){toast('Pick a folder first','bad');return;}
@@ -1445,15 +1426,11 @@ async function godRun(){
     for(const step of ['cull','dedup','rank']){
       if(godAbort)break;
       activateStep(step);
-      // Lock the auto-move checkbox during a God-mode run (only present on the
-      // Dedup step) so it can't be toggled mid-pipeline.
-      {const ao=document.getElementById('autoOrg'); if(ao)ao.disabled=true;}
       await new Promise(res=>{ godResolve=res; startStep(step); });
     }
     if(!godAbort)toast('✨ God mode complete — your TOP photos are ranked','good');
   } finally {
     godMode=false;setGodBtn(false);startBtn.disabled=false;
-    const ao=document.getElementById('autoOrg'); if(ao)ao.disabled=false;  // re-enable
   }
 }
 godBtn.onclick=()=>{
@@ -1479,15 +1456,7 @@ function poll(step){
       // N (x%) / Soft … / Blurry …") instead of hiding it.
       document.getElementById('progressFill').style.width='100%';
       setStartBtn(false);runningStep=null;
-      if(step==='rank'&&photos.length)document.getElementById('exportBtn').style.display='block';
-      // After Cull, the obvious next action is moving the blurry shots: make
-      // that the primary (blue, emphasised) button and mute Start. Suppressed
-      // during God mode (the pipeline moves straight on to Dedup).
-      if(!godMode&&step==='cull'&&(st.blurry||0)>0){
-        const mb=document.getElementById('moveBlurryBtn');
-        mb.style.display='block';mb.classList.remove('btn-ghost');mb.classList.add('btn','cta');
-        startBtn.classList.add('secondary');
-      }
+      if(step==='rank'&&photos.length)showExportControls(true);
       // God mode: let the orchestrator advance to the next step.
       if(godResolve){const r=godResolve;godResolve=null;r();}}
   });
@@ -1602,9 +1571,7 @@ function updatePager(){
   document.getElementById('pgNext').onclick=()=>{if(gPage<pages-1){gPage++;lastGallerySig='';renderGallery(gItems);window.scrollTo(0,0);}};
 }
 function rankCard(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
-  const on=p.phonebg?' on':'';
-  return `<div class="photo-card kept${p.phonebg?' pbg':''}" data-i="${idx}" data-path="${path}"><div class="rank-num">${p.rank!=null?p.rank:idx+1}</div>
-    <button class="pbg-toggle${on}" data-path="${path}" title="${p.phonebg?'Phone wallpaper ✓ — click to remove':'Set as phone wallpaper'}">📱</button>
+  return `<div class="photo-card kept" data-i="${idx}" data-path="${path}"><div class="rank-num">${p.rank!=null?p.rank:idx+1}</div>
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
     <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span>
       <button class="remove-btn" data-path="${path}" title="Remove from ranking (does not delete the file)">✕ Remove</button></div>
@@ -1612,35 +1579,19 @@ function rankCard(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
 function renderRank(items){
   photos=items;const g=document.getElementById('gallery');
   if(lastStep!==currentStep){g.innerHTML='';lastRankSig='';lastStep=currentStep;}
-  const fbar=document.getElementById('filterBar');
-  if(!items.length){fbar.style.display='none';}
-  else if(fbar.style.display==='none'||!fbar.querySelector('.chip')){setupFilterBar();}
-  const view=(rankFilter==='pbg')?items.filter(p=>p.phonebg):items;
-  const pbgN=items.filter(p=>p.phonebg).length;
-  const pbgChip=document.getElementById('pbgChipCount');if(pbgChip)pbgChip.textContent=pbgN;
-  document.getElementById('exportPbgBtn').style.display=(currentStep==='rank'&&pbgN>0)?'block':'none';
-  if(!view.length){g.innerHTML=(items.length&&rankFilter==='pbg')?'<div class="empty"><div class="icon">📱</div><div>No photos flagged as phone wallpaper yet.<br>Tap the 📱 button on a top photo.</div></div>':EMPTY;lastRankSig='';return;}
-  const sig=rankFilter+'|'+view.map(p=>p.rank+':'+p.path+':'+(p.phonebg?1:0)).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
+  if(!items.length){g.innerHTML=EMPTY;lastRankSig='';return;}
+  const sig=items.map(p=>p.rank+':'+p.path).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
   const emp=g.querySelector('.empty');if(emp)emp.remove();
   const existing={};g.querySelectorAll('.photo-card').forEach(n=>existing[n.dataset.path]=n);
   const frag=document.createDocumentFragment();
-  view.forEach((p,idx)=>{let node=existing[p.path];
-    if(node&&node.classList.contains('pbg')===!!p.phonebg){const rn=node.querySelector('.rank-num');if(rn)rn.textContent=p.rank!=null?p.rank:idx+1;
+  items.forEach((p,idx)=>{let node=existing[p.path];
+    if(node){const rn=node.querySelector('.rank-num');if(rn)rn.textContent=p.rank!=null?p.rank:idx+1;
       const sc=node.querySelector('.photo-score');if(sc)sc.textContent=p.score;node.dataset.i=idx;delete existing[p.path];}
-    else{if(node)node.remove();const w=document.createElement('div');w.innerHTML=rankCard(p,idx);node=w.firstElementChild;}
+    else{const w=document.createElement('div');w.innerHTML=rankCard(p,idx);node=w.firstElementChild;}
     frag.appendChild(node);});
   Object.values(existing).forEach(n=>n.remove());g.appendChild(frag);
-  document.getElementById('sShowing').textContent=view.length;
+  document.getElementById('sShowing').textContent=items.length;
 }
-function togglePhoneBg(path){
-  fetch('/api/toggle-phonebg',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}).then(r=>r.json()).then(d=>{
-    if(d.error){toast(d.error,'bad');return;}
-    const pp=photos.find(x=>x.path===path);if(pp)pp.phonebg=d.phonebg;
-    lastRankSig='';renderRank(photos);
-    if(document.getElementById('lightbox').classList.contains('open')){lbList=(rankFilter==='pbg')?photos.filter(p=>p.phonebg):photos.slice();if(lbIndex>=lbList.length)lbIndex=Math.max(0,lbList.length-1);if(lbList.length)showLb();else closeLb();}
-    toast(d.phonebg?'📱 Added to Phone BG ('+d.count+')':'Removed from Phone BG ('+d.count+')','good');});
-}
-
 /* ---- cull (3-tier, reconciling, filterable) ---- */
 let cullView=[], lastCullSig='';
 const TIER_NAME={sharp:'Sharp',soft:'Soft',blurry:'Blurry'};
@@ -1680,8 +1631,8 @@ function cullSetTier(path,tier){
   fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,tier})}).then(r=>r.json()).then(d=>{
     if(d.error){toast(d.error,'bad');return;}
     document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
-    const pp=photos.find(x=>x.path===path||x.path===d.path);
-    if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;if(d.path)pp.path=d.path;if(d.thumb)pp.thumb=d.thumb;}
+    const pp=photos.find(x=>x.path===path);
+    if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;}
     lastCullSig='';renderCullStep(photos);});
 }
 
@@ -1705,12 +1656,10 @@ function toggleStatus(path,btn,cb){
 /* ---- gallery clicks ---- */
 document.getElementById('gallery').addEventListener('click',e=>{
   const rm=e.target.closest('.remove-btn');if(rm){e.stopPropagation();removePhoto(rm.dataset.path);return;}
-  const pb=e.target.closest('.pbg-toggle');
-  if(pb){e.stopPropagation();togglePhoneBg(pb.dataset.path);return;}
   const tg=e.target.closest('.status-toggle,.badge-tier');
   if(tg){e.stopPropagation();cullSetTier(tg.dataset.path,NEXT_TIER[tg.dataset.tier||'sharp']);return;}
   const c=e.target.closest('.photo-card');if(!c)return;
-  lbList=(currentStep==='cull')?cullView.slice():(currentStep==='rank'&&rankFilter==='pbg')?photos.filter(p=>p.phonebg):photos.slice();
+  lbList=(currentStep==='cull')?cullView.slice():photos.slice();
   openLb(parseInt(c.dataset.i));});
 
 /* ---- lightbox ---- */
@@ -1743,9 +1692,6 @@ function showLb(){
   rs.style.display=(currentStep==='rank'&&removedCount>0)?'inline-block':'none';
   tg.style.display=currentStep==='cull'?'inline-block':'none';
   if(currentStep==='cull')tg.textContent='⇄ '+(TIER_NAME[p.tier]||'Sharp')+' → '+(TIER_NAME[NEXT_TIER[p.tier||'sharp']]);
-  const pbg=document.getElementById('lbPhoneBg');
-  pbg.style.display=currentStep==='rank'?'inline-block':'none';
-  if(currentStep==='rank'){pbg.classList.toggle('on',!!p.phonebg);pbg.textContent=p.phonebg?'📱 Phone BG ✓':'📱 Phone BG';}
   const side=document.getElementById('lbSide');
   if(currentStep==='rank'&&p.scores){
     const metrics=CATS.map(([k,lab])=>({label:lab,value:(p.scores&&p.scores[k])||0}));
@@ -1763,7 +1709,7 @@ function loadExif(path,side){
   const token=path;side.dataset.exifToken=token;
   fetch('/api/exif?path='+encodeURIComponent(path)).then(r=>r.json()).then(e=>{
     if(side.dataset.exifToken!==token)return; // user moved on
-    let rows='',wantMap=null;
+    let rows='';
     if(e.date)rows+=exifRow('Date',esc(e.date));
     if(e.time)rows+=exifRow('Time',esc(e.time.split('+')[0]));
     if(e.camera)rows+=exifRow('Camera',esc(e.camera));
@@ -1771,75 +1717,13 @@ function loadExif(path,side){
     const settings=[e.focal,e.aperture,e.shutter,e.iso].filter(Boolean)
       .map(s=>`<span style="white-space:nowrap">${esc(s)}</span>`).join(' · ');
     if(settings)rows+=exifRow('Settings',settings);
-    if(e.lat!=null&&e.lon!=null){
-      const c=e.lat.toFixed(5)+',&nbsp;'+e.lon.toFixed(5);
-      rows+=exifRow('Location',`<a href="https://www.google.com/maps?q=${e.lat},${e.lon}" target="_blank" style="white-space:nowrap">${c}</a>`);
-      rows+=`<div class="exmap"><div class="mapslot" id="exMapSlot"><span class="mappin"></span></div>`
-        +`<span class="cred"><a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> © `
-        +`<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> · data © `
-        +`<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></span></div>`;
-      wantMap={lat:e.lat,lon:e.lon};
-    }
+    if(e.lat!=null&&e.lon!=null)
+      rows+=exifRow('Location',`<span style="white-space:nowrap">${e.lat.toFixed(5)}, ${e.lon.toFixed(5)}</span>`);
     if(!rows)rows=`<div style="font-size:12px;opacity:.5">No EXIF metadata.</div>`;
     side.insertAdjacentHTML('beforeend',`<h3>Details</h3>${rows}`);
-    if(wantMap)mountExifMap(wantMap.lat,wantMap.lon);
   }).catch(()=>{});
 }
 
-/* GPS map — MapLibre over OpenFreeMap vector tiles.
-   One map instance is built lazily on the first geotagged photo and then
-   re-parented into each new sidebar; creating a WebGL context per photo would
-   hit the browser's context limit within a few dozen frames. */
-const MAP_STYLES={light:{{ map_style_light|tojson }},dark:{{ map_style_dark|tojson }}};
-let exMapEl=null,exMap=null,exMapLoading=null,exMapTheme=null,exMapDead=false;
-function hideExMap(){const s=document.getElementById('exMapSlot');
-  if(s&&s.closest('.exmap'))s.closest('.exmap').style.display='none';}
-function currentMapStyle(){
-  return document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light';}
-function loadMapLibre(){
-  if(window.maplibregl)return Promise.resolve(true);
-  if(exMapLoading)return exMapLoading;
-  exMapLoading=new Promise(res=>{
-    const css=document.createElement('link');
-    css.rel='stylesheet';css.href='/vendor/maplibre-gl.css';
-    document.head.appendChild(css);
-    const js=document.createElement('script');
-    js.src='/vendor/maplibre-gl-csp.js';
-    js.onload=()=>{try{maplibregl.setWorkerUrl('/vendor/maplibre-gl-csp-worker.js');}catch(err){}res(true);};
-    js.onerror=()=>res(false);
-    document.head.appendChild(js);
-  });
-  return exMapLoading;}
-function mountExifMap(lat,lon){
-  const slot=document.getElementById('exMapSlot');
-  if(!slot)return;
-  if(exMapDead){slot.closest('.exmap').style.display='none';return;}
-  loadMapLibre().then(ok=>{
-    const s=document.getElementById('exMapSlot');
-    if(!s)return;                       // user moved on while it loaded
-    if(!ok){exMapDead=true;hideExMap();return;}   // no MapLibre: never retry
-    const theme=currentMapStyle();
-    if(!exMap){
-      exMapEl=document.createElement('div');
-      exMapEl.style.cssText='position:absolute;inset:0';
-      s.insertBefore(exMapEl,s.firstChild);
-      exMapTheme=theme;
-      exMap=new maplibregl.Map({container:exMapEl,style:MAP_STYLES[theme],
-        center:[lon,lat],zoom:13,attributionControl:false,
-        interactive:false,refreshExpiredTiles:false});
-      // No tiles (offline, or the provider is down) means an empty grey box —
-      // hide the block rather than show one. Not latched: the next photo
-      // tries again, so the map comes back on its own once the net does.
-      exMap.on('error',()=>{
-        if(exMap&&exMap.isStyleLoaded&&exMap.isStyleLoaded())return;
-        hideExMap();});
-    }else{
-      if(exMapEl.parentNode!==s)s.insertBefore(exMapEl,s.firstChild);
-      if(theme!==exMapTheme){exMapTheme=theme;exMap.setStyle(MAP_STYLES[theme]);}
-      exMap.jumpTo({center:[lon,lat],zoom:13});
-    }
-    exMap.resize();
-  });}
 document.getElementById('lbClose').onclick=closeLb;
 document.getElementById('lightbox').addEventListener('click',e=>{if(e.target.id==='lightbox')closeLb();});
 document.getElementById('lbPrev').onclick=()=>{lbIndex=(lbIndex-1+lbList.length)%lbList.length;showLb();};
@@ -1855,47 +1739,78 @@ document.getElementById('lbToggle').onclick=()=>{const p=lbList[lbIndex];if(!p)r
   fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p.path,tier:next})}).then(r=>r.json()).then(d=>{
     if(d.error){toast(d.error,'bad');return;}
     document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
-    const pp=photos.find(x=>x.path===p.path||x.path===d.path);
-    if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;if(d.path)pp.path=d.path;if(d.thumb)pp.thumb=d.thumb;}
-    p.tier=d.tier;if(d.path)p.path=d.path;
+    const pp=photos.find(x=>x.path===p.path);
+    if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;}
+    p.tier=d.tier;
     lastCullSig='';renderCullStep(photos);showLb();});};
-document.getElementById('lbPhoneBg').onclick=()=>{const p=lbList[lbIndex];if(p)togglePhoneBg(p.path);};
 document.addEventListener('keydown',e=>{
   if(!document.getElementById('lightbox').classList.contains('open'))return;
   if(e.key==='Escape')closeLb();
   if(e.key==='ArrowLeft')document.getElementById('lbPrev').click();
   if(e.key==='ArrowRight')document.getElementById('lbNext').click();
-  if(currentStep==='rank'&&(e.key==='b'||e.key==='B')){e.preventDefault();const p=lbList[lbIndex];if(p)togglePhoneBg(p.path);}
   if(currentStep==='rank'&&(e.key==='x'||e.key==='X'||e.key==='Delete'||e.key==='Backspace')){e.preventDefault();lbRemoveCurrent();}});
 
-/* export */
-document.getElementById('exportBtn').onclick=function(){
-  this.disabled=true;this.textContent='Exporting…';
-  fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topn:parseInt((document.getElementById('topn')||{}).value)||50})})
-    .then(r=>r.json()).then(d=>{this.disabled=false;this.textContent='⬇ Export TOP photos…';
-      toast(d.error?('Export failed: '+d.error):('✓ Copied '+d.copied+' photos to\n'+d.dest+(d.kept?'\nKept '+d.kept+' other '+(d.kept===1?'file':'files')+' already there':'')), d.error?'bad':'good');});
+/* export: runs in the background on the server, next to any other step */
+const PROFILES={{ profiles|tojson }};
+const exportBtn=document.getElementById('exportBtn'), exportProfile=document.getElementById('exportProfile'),
+  exportOutput=document.getElementById('exportOutput');
+let exporting=false, canExport=false;
+function remembered(key){try{return localStorage.getItem(key)||'';}catch(e){return '';}}
+function remember(key,value){try{localStorage.setItem(key,value);}catch(e){}}
+function showProfile(){
+  const p=PROFILES.find(p=>p.id===exportProfile.value);
+  document.getElementById('exportDescription').textContent=p.description;
+  document.getElementById('exportWarning').textContent=p.warning?'⚠️ '+p.warning:'';
+}
+exportProfile.innerHTML=PROFILES.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+if(PROFILES.some(p=>p.id===remembered('exportProfile')))exportProfile.value=remembered('exportProfile');
+exportOutput.value=remembered('exportOutput');
+exportProfile.onchange=showProfile;showProfile();
+/* The panel belongs to the Rank step; the button needs ranked photos too. */
+function showExportControls(ranked){
+  canExport=ranked;
+  document.getElementById('exportPanel').style.display=(currentStep==='rank'||exporting)?'block':'none';
+  exportBtn.style.display=(canExport||exporting)?'block':'none';
+  exportBtn.textContent=exporting?'■ Stop export':'⬇ Export TOP photos';
+}
+document.getElementById('exportBrowse').onclick=()=>fetch('/api/browse-output',{method:'POST'}).then(r=>r.json())
+  .then(d=>{if(d.folder)exportOutput.value=d.folder;});
+exportBtn.onclick=()=>{
+  if(exporting){exportBtn.disabled=true;exportBtn.textContent='Stopping…';
+    fetch('/api/stop/export',{method:'POST'});return;}
+  const profile=exportProfile.value, output=exportOutput.value.trim();
+  exportBtn.disabled=true;
+  fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({profile,output,topn:parseInt((document.getElementById('topn')||{}).value)||50})})
+    .then(r=>r.json()).then(d=>{
+      exportBtn.disabled=false;
+      if(d.error){toast(d.error,'bad');return;}
+      remember('exportProfile',profile);remember('exportOutput',output);
+      followExport();});
 };
-document.getElementById('exportPbgBtn').onclick=function(){
-  this.disabled=true;this.textContent='Exporting…';
-  fetch('/api/export-phonebg',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})})
-    .then(r=>r.json()).then(d=>{this.disabled=false;this.textContent='📱 Export Phone BG…';
-      if(d.error){toast('Export failed: '+d.error,'bad');return;}
-      if(!d.copied&&!d.cropped){toast(d.note||'Nothing flagged as Phone BG.','bad');return;}
-      toast('✓ '+d.copied+' originals + '+d.cropped+' wallpapers (1290×2796) to\n'+d.dest,'good');});
-};
-document.getElementById('moveBlurryBtn').onclick=function(){
-  const b=document.querySelectorAll('.photo-card[data-tier="blurry"]').length;
-  if(!confirm('Move blurry photos to a Blurred/ subfolder?\n\nThey are moved (not deleted) — you can move them back anytime.'))return;
-  this.disabled=true;this.textContent='Moving…';
-  fetch('/api/move-blurry',{method:'POST'})
-    .then(r=>r.json()).then(d=>{this.disabled=false;this.textContent='🗂️ Move blurry → Blurred/';
-      if(d.error){toast('Move failed: '+d.error,'bad');return;}
-      toast('✓ Moved '+d.moved+' blurry photos to\n'+d.dest,'good');
-      // The moved photos have new paths now.
-      if(currentStep==='cull'&&!isRunning)fetch('/api/progress/cull').then(r=>r.json()).then(c=>{
-        if(currentStep==='cull'&&!isRunning)renderCullStep(c.photos||[]);});
-      this.style.display='none';this.classList.remove('cta');startBtn.classList.remove('secondary');});
-};
+function followExport(){
+  exporting=true;showExportControls(canExport);
+  document.getElementById('exportResult').innerHTML='';
+  document.getElementById('exportProgress').style.display='block';
+  pollExport();
+}
+function pollExport(){
+  fetch('/api/progress/export').then(r=>r.json()).then(d=>{
+    document.getElementById('exportFill').style.width=d.progress+'%';
+    document.getElementById('exportStatus').textContent=d.status;
+    if(d.running){setTimeout(pollExport,300);return;}
+    exporting=false;exportBtn.disabled=false;showExportControls(canExport);
+    showExportResult(d.result);
+    toast(d.status,d.result&&!d.result.failed.length?'good':'bad');});
+}
+function showExportResult(r){
+  const list=(title,items,text)=>items.length?`<div style="margin-top:8px"><b>${title}</b></div><ul>`
+    +items.map(i=>`<li>${esc(i.name)}: ${esc(i[text])}</li>`).join('')+'</ul>':'';
+  document.getElementById('exportResult').innerHTML=r?((r.folder?`<div style="margin-top:6px">Saved in ${esc(r.folder)}</div>`:'')
+    +list('Not exported',r.failed,'reason')+list('Good to know',r.notes,'note')):'';
+}
+/* An export goes on when the page is reloaded. */
+fetch('/api/progress/export').then(r=>r.json()).then(d=>{if(d.running)followExport();});
 </script></body></html>'''
 
 
@@ -1904,8 +1819,7 @@ document.getElementById('moveBlurryBtn').onclick=function(){
 # --------------------------------------------------------------------------- #
 @app.route('/')
 def index():
-    return render_template_string(HTML, map_style_light=MAP_STYLE_LIGHT,
-                                  map_style_dark=MAP_STYLE_DARK)
+    return render_template_string(HTML, profiles=[asdict(p) for p in PROFILES.values()])
 
 
 @app.route('/api/shortcuts')
@@ -1918,25 +1832,20 @@ def api_shortcuts():
 def api_browse():
     folder = native_folder_dialog("Select your photo folder")
     if folder and Path(folder).is_dir():
+        problem = folder_problem(folder)
+        if problem:
+            return jsonify({'folder': None, 'error': problem})
         state['folder'] = folder
         save_recent(folder)
         return jsonify({'folder': folder})
     return jsonify({'folder': None})
 
 
-@app.route('/vendor/<path:name>')
-def vendor_file(name):
-    """Serve the vendored MapLibre build. Whitelisted by name so the route
-    can't be walked out of the vendor directory."""
-    mime = VENDOR_FILES.get(name)
-    if not mime:
-        abort(404)
-    f = VENDOR_DIR / name
-    if not f.is_file():
-        abort(404)
-    resp = send_file(str(f), mimetype=mime)
-    resp.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
-    return resp
+@app.route('/api/browse-output', methods=['POST'])
+def api_browse_output():
+    """Pick the folder that exports go to. Never becomes the photo folder."""
+    return jsonify({'folder': native_folder_dialog("Select where to put your exports",
+                                                   allow_new=True)})
 
 
 @app.route('/api/thumb')
@@ -2084,19 +1993,13 @@ def api_exif():
     return jsonify(extract_exif(str(p)))
 
 
-@app.route('/api/set-auto', methods=['POST'])
-def api_set_auto():
-    data = request.get_json() or {}
-    step = data.get('step')
-    if step in state['auto']:
-        state['auto'][step] = bool(data.get('enabled'))
-    return jsonify({'ok': True})
-
-
 @app.route('/api/run/<step>', methods=['POST'])
 def api_run(step):
     data = request.get_json() or {}
     folder = data.get('folder', '')
+    problem = folder_problem(folder)
+    if problem:
+        return jsonify({'error': problem}), 400
     state['folder'] = folder
     if folder and Path(folder).is_dir():
         save_recent(folder)
@@ -2124,7 +2027,7 @@ def api_run(step):
 @app.route('/api/stop/<step>', methods=['POST'])
 def api_stop(step):
     """Signal a running step to cancel at its next iteration (e.g. wrong folder)."""
-    if step in ('cull', 'dedup', 'rank'):
+    if step in ('cull', 'dedup', 'rank', 'export'):
         state[step]['cancel'] = True
         return jsonify({'ok': True})
     abort(404)
@@ -2146,6 +2049,9 @@ def api_progress(step):
         s = state['rank']
         return jsonify({'running': s['running'], 'progress': s['progress'], 'status': s['status'],
                         'photos': build_topn(), 'stats': {'images': s['total']}})
+    if step == 'export':
+        s = state['export']
+        return jsonify({k: s[k] for k in ('running', 'progress', 'status', 'result')})
     abort(404)
 
 
@@ -2178,206 +2084,99 @@ def api_restore():
 
 @app.route('/api/toggle-status', methods=['POST'])
 def api_toggle_status():
-    """Manually set a photo's tier (client cycles Sharp→Soft→Blurry). Moves the
-    file to/from Blurred/ to match (Soft stays in the folder)."""
+    """Manually set a photo's tier (client cycles Sharp→Soft→Blurry). Only a
+    label, which later Cull runs keep: the file stays where it is."""
     data = request.get_json() or {}
     path = data.get('path', '')
     tier = data.get('tier', 'sharp')
     if tier not in ('sharp', 'soft', 'blurry'):
         tier = 'sharp'
     s = state['cull']
-    photo = _cull_photo(path)
+    photo = next((p for p in s['photos'] if p['path'] == path), None)
     if not photo:
         return jsonify({'error': 'photo not found'}), 404
-    path = photo['path']
     now_kept = tier != 'blurry'
     if now_kept != photo['kept']:
         _outdate_dedup(s.get('src_folder'))
-    new_path = _relocate_for_status(photo, now_kept)
+    remember_mark(s.get('src_folder') or Path(path).parent, path, tier)
     badge, bt = _badge_for(tier, False)
-    photo.update({'path': new_path, 'thumb': thumb_url(new_path), 'tier': tier,
-                  'kept': now_kept, 'rejected': not now_kept,
+    photo.update({'tier': tier, 'kept': now_kept, 'rejected': not now_kept,
                   'badge': badge, 'badgeType': bt})
     sp = s['sharp_paths']
-    for old in (path, new_path):
-        if old in sp:
-            sp.remove(old)
+    if path in sp:
+        sp.remove(path)
     if now_kept:
-        sp.append(new_path)
+        sp.append(path)
     s['sharp'] = sum(1 for p in s['photos'] if p['tier'] == 'sharp')
     s['soft'] = sum(1 for p in s['photos'] if p['tier'] == 'soft')
     s['blurry'] = sum(1 for p in s['photos'] if p['tier'] == 'blurry')
     return jsonify({'ok': True, 'tier': tier, 'kept': now_kept, 'badge': badge,
-                    'badgeType': bt, 'path': new_path, 'thumb': photo['thumb'],
-                    'sharp': s['sharp'], 'soft': s['soft'], 'blurry': s['blurry']})
+                    'badgeType': bt, 'sharp': s['sharp'], 'soft': s['soft'], 'blurry': s['blurry']})
 
 
-@app.route('/api/move-blurry', methods=['POST'])
-def api_move_blurry():
-    """Move the current Blurry-tier photos into a Blurred/ subfolder. Done on
-    demand (after review) rather than automatically during Cull."""
-    folder = state['cull'].get('src_folder')
-    if not folder or not Path(folder).is_dir():
-        return jsonify({'error': 'No valid folder'}), 400
-    blurry = [pp['path'] for pp in state['cull'].get('photos', [])
-              if pp.get('tier') == 'blurry']
-    if not blurry:
-        return jsonify({'ok': True, 'moved': 0, 'dest': str(Path(folder) / 'Blurred')})
+# --------------------------------------------------------------------------- #
+#  EXPORT
+# --------------------------------------------------------------------------- #
+_export_lock = threading.Lock()     # two requests at once must not both start
+
+
+def run_export(paths, photo_folder, output, profile):
+    """Export photos in the background. Works on its own copy of the ranked
+    list, so new weights or another folder don't affect it."""
+    s = state['export']
+
+    def on_progress(done, total, name):
+        s['progress'] = int(done / total * 100)
+        s['status'] = f"Exporting {name} ({done + 1}/{total})"
+
     try:
-        org = PhotoOrganizer(folder)
-        res = org.move_blurry_photos(blurry)
-        for pp in state['cull']['photos']:
-            new_path = res['moves'].get(pp['path'])
-            if new_path:
-                pp.update({'path': new_path, 'thumb': thumb_url(new_path)})
+        result = export_photos(paths, photo_folder, output, profile,
+                               on_progress, lambda: s['cancel'])
+        s['result'] = asdict(result)
+        s['progress'] = 100
+        s['status'] = (f"{'Stopped' if result.stopped else 'Done'} · exported "
+                       f"{result.exported} of {result.total} photos"
+                       + (f" · {len(result.failed)} failed" if result.failed else ''))
     except Exception as e:
-        logger.error(f"move-blurry failed: {e}")
-        return jsonify({'error': str(e)}), 500
-    return jsonify({'ok': True, 'moved': res.get('moved', 0),
-                    'dest': str(Path(folder) / 'Blurred')})
-
-
-def _same_file(a, b):
-    """True if both exist with the same content. Never trusts size and date
-    alone: a tag editor can keep both."""
-    filecmp.clear_cache()
-    return a.is_file() and b.is_file() and filecmp.cmp(a, b, shallow=False)
-
-
-def _is_earlier_export(f, folder, topn):
-    """True if `f` is a copy that an earlier TOP N export made, unchanged, of a
-    photo that is still in the folder. Removing it can't lose anything."""
-    m = re.fullmatch(r'(\d{3,})_(.+)', f.name)
-    if not m or not 1 <= int(m[1]) <= topn or f.is_symlink():
-        return False
-    return any(_same_file(f, d / m[2])
-               for d in (folder, folder / 'Blurred', folder / 'Duplicates'))
+        logger.error(f"export failed: {e}", exc_info=True)
+        s['status'] = f"Error: {getattr(e, 'strerror', None) or e}"
+    finally:
+        s['running'] = False
 
 
 @app.route('/api/export', methods=['POST'])
 def api_export():
+    """Start exporting the TOP N as ranked now, with a profile, to a new folder
+    in the output folder."""
     data = request.get_json() or {}
-    topn = int(data.get('topn', state['topn']))
+    profile = PROFILES.get(data.get('profile'))
+    if not profile:
+        return jsonify({'error': 'Unknown export profile'}), 400
+    try:
+        topn = int(data.get('topn', state['topn']))
+    except (TypeError, ValueError):
+        topn = 0
+    if topn < 1:
+        return jsonify({'error': 'The number of photos must be at least 1'}), 400
     folder = state['rank'].get('src_folder')   # state['folder'] follows Browse
     if not folder or not Path(folder).is_dir():
-        return jsonify({'error': 'No valid folder'}), 400
-    top = build_topn(topn=topn)
-    dest = Path(folder) / f"TOP_{topn}"
-    dest.mkdir(parents=True, exist_ok=True)
-    wanted = {f"{item['rank']:03d}_{Path(item['path']).name}": Path(item['path'])
-              for item in top}
-    # Clear out what earlier exports left. Files the user added or edited stay.
-    done = set()
-    for f in list(dest.iterdir()):
-        try:
-            if f.name in wanted and _same_file(f, wanted[f.name]):
-                done.add(f.name)
-            elif _is_earlier_export(f, Path(folder), topn):
-                f.unlink()
-        except OSError as e:
-            logger.warning(f"export cleanup fail {f}: {e}")
-    for name, src in wanted.items():
-        # What is still there under this name was edited by the user.
-        if name in done or not src.is_file() or os.path.lexists(dest / name):
-            continue
-        try:
-            shutil.copy2(str(src), str(dest / name))
-            done.add(name)
-        except Exception as e:
-            logger.warning(f"export fail {src}: {e}")
-            (dest / name).unlink(missing_ok=True)   # only half a copy
-    kept = sum(1 for f in dest.iterdir()
-               if f.name not in done and not f.name.startswith('.'))
-    return jsonify({'ok': True, 'copied': len(done), 'kept': kept, 'dest': str(dest)})
-
-
-# --------------------------------------------------------------------------- #
-#  Phone Background selector
-#  Flag TOP photos as "suitable as phone wallpaper", then export both the
-#  original and a universal phone-cropped (1290 x 2796, 19.5:9) version.
-#  19.5:9 covers iPhones pixel-perfect and nearly all Android (phones zoom to
-#  fill, so 20:9 screens crop only a hair). One ratio, no device picker.
-# --------------------------------------------------------------------------- #
-WALLPAPER_W, WALLPAPER_H = 1290, 2796  # universal 19.5:9 portrait
-
-
-@app.route('/api/toggle-phonebg', methods=['POST'])
-def api_toggle_phonebg():
-    """Flag / unflag a photo as suitable for a phone wallpaper."""
-    data = request.get_json() or {}
-    path = data.get('path', '')
-    if not path:
-        return jsonify({'error': 'no path'}), 400
-    if path in state['phone_bg']:
-        state['phone_bg'].discard(path)
-        on = False
-    else:
-        state['phone_bg'].add(path)
-        on = True
-    return jsonify({'ok': True, 'phonebg': on, 'count': len(state['phone_bg'])})
-
-
-def crop_to_phone(img, target_w=WALLPAPER_W, target_h=WALLPAPER_H):
-    """Center-crop a PIL image to the phone's aspect ratio, then resize to the
-    native resolution. Honors EXIF orientation first."""
-    img = ImageOps.exif_transpose(img).convert('RGB')
-    w, h = img.size
-    target_ar = target_w / target_h            # ~0.4615 (portrait)
-    src_ar = w / h
-    if src_ar > target_ar:
-        # Source is too wide -> crop the sides (center).
-        new_w = int(round(h * target_ar))
-        left = (w - new_w) // 2
-        box = (left, 0, left + new_w, h)
-    else:
-        # Source is too tall -> crop top/bottom (center).
-        new_h = int(round(w / target_ar))
-        top = (h - new_h) // 2
-        box = (0, top, w, top + new_h)
-    img = img.crop(box)
-    img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
-    return img
-
-
-@app.route('/api/export-phonebg', methods=['POST'])
-def api_export_phonebg():
-    """Export flagged wallpapers: an Original/ full-res copy and a Wallpaper/
-    1290x2796 (universal 19.5:9) center-cropped version, into a PhoneBG/ folder."""
-    folder = state['rank'].get('src_folder')
-    if not folder or not Path(folder).is_dir():
-        return jsonify({'error': 'No valid folder'}), 400
-    # Only export flagged photos that are still in the current TOP N.
-    top = build_topn()
-    flagged = [item for item in top if item['path'] in state['phone_bg']]
-    if not flagged:
-        return jsonify({'ok': True, 'copied': 0, 'cropped': 0,
-                        'dest': str(Path(folder) / 'PhoneBG'),
-                        'note': 'No photos flagged as Phone BG yet.'})
-    dest = Path(folder) / 'PhoneBG'
-    orig_dir = dest / 'Original'
-    crop_dir = dest / 'Wallpaper_19.5x9'
-    orig_dir.mkdir(parents=True, exist_ok=True)
-    crop_dir.mkdir(parents=True, exist_ok=True)
-    copied = cropped = 0
-    for item in flagged:
-        src = Path(item['path'])
-        if not src.is_file():
-            continue
-        stem = f"{item['rank']:03d}_{src.stem}"
-        try:
-            shutil.copy2(str(src), str(orig_dir / f"{stem}{src.suffix}"))
-            copied += 1
-        except Exception as e:
-            logger.warning(f"phonebg original fail {src}: {e}")
-        try:
-            with open_image_pil(src) as im:   # RAW-aware
-                crop_to_phone(im).save(str(crop_dir / f"{stem}.jpg"),
-                                       format='JPEG', quality=92)
-            cropped += 1
-        except Exception as e:
-            logger.warning(f"phonebg crop fail {src}: {e}")
-    return jsonify({'ok': True, 'copied': copied, 'cropped': cropped,
-                    'dest': str(dest)})
+        return jsonify({'error': 'Rank a folder first'}), 400
+    output = str(data.get('output') or '').strip()
+    problem = output_problem(output, folder)
+    if problem:
+        return jsonify({'error': problem}), 400
+    paths = [item['path'] for item in build_topn(topn=topn)]
+    if not paths:
+        return jsonify({'error': 'There are no ranked photos to export'}), 400
+    s = state['export']
+    with _export_lock:
+        if s['running']:
+            return jsonify({'error': 'An export is already running'}), 409
+        s.update({'running': True, 'cancel': False, 'progress': 0,
+                  'status': 'Preparing…', 'result': None})
+    threading.Thread(target=run_export, args=(paths, folder, output, profile),
+                     daemon=True).start()
+    return jsonify({'ok': True})
 
 
 if __name__ == '__main__':

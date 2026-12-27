@@ -15,7 +15,7 @@ Close the Terminal window, or press Ctrl-C in it.
 FORMATS READ:
 JPEG, PNG, HEIC/HEIF/HIF, TIFF, BMP, WebP, and every RAW format LibRaw
 handles. Each photo card is tagged with its format. PNG, TIFF and BMP
-carry no EXIF, so those frames get no capture date or map pin.
+carry no EXIF, so those frames get no capture date or location.
 
 NEW IN v7.0 — HEIC / iPhone PHOTOS:
 - .heic / .heif / .hif files are curated alongside JPEG and RAW —
@@ -24,7 +24,7 @@ NEW IN v7.0 — HEIC / iPhone PHOTOS:
   frames carry a teal HEIC tag.
 - Your browser can't display HEIC (except Safari), so the full-size
   view is served as a transcoded JPEG — the originals are never
-  modified, and exports always copy the untouched .heic.
+  modified.
 - Running from source instead of this bundle? HEIC needs one extra
   library: pip install pillow-heif
   (Without it the app still works and says so in the sidebar.)
@@ -36,10 +36,23 @@ RAW SUPPORT (since v6.0):
   for thumbnails and analysis — EXIF (date, lens, GPS) included.
 - Shooting RAW+JPG? In Cull, use the "All types / RAW only / JPG only"
   filter chips; RAW frames carry a purple RAW tag.
-- Exports always copy your original RAW files, untouched.
 - Running from source instead of this bundle? RAW needs one extra
   library: pip install rawpy
   (Without it the app still works, JPEG-only, and says so in the sidebar.)
+
+EXPORTING:
+- After Rank, choose a profile and an output folder outside your photo
+  folder, then press "Export TOP photos". Each export gets a new folder.
+- WhatsApp HD: JPEGs of at most 4096 pixels, ready to share, without
+  location or other private details.
+- Original files: exact copies. They keep the GPS location and all other
+  metadata.
+
+YOUR PHOTOS ARE NEVER CHANGED:
+- "Blurry" and "duplicate" are only labels. Nothing in your photo folder is
+  moved, changed or deleted.
+- Earlier versions moved photos into the subfolders Blurred and Duplicates.
+  To include those again, drag them back into the photo folder.
 
 NOTES:
 - 100% offline and local. Nothing is uploaded.

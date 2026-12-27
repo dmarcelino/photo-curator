@@ -1,6 +1,7 @@
 """Only the app's own page may use the server, and only for chosen folders."""
 
 import json
+import re
 
 import pytest
 from helpers import save, scene
@@ -41,10 +42,10 @@ def test_host(client, app, host, status):
     ('https://evil.example', 403), ('http://localhost.evil.example', 403), ('null', 403),
 ])
 def test_origin(client, app, origin, status):
-    response = client.post('/api/set-auto', json={'step': 'dedup', 'enabled': True},
-                           headers={'Origin': origin})
+    before = app.state['topn']
+    response = client.post('/api/weights', json={'topn': before + 1}, headers={'Origin': origin})
     assert response.status_code == status
-    assert app.state['auto']['dedup'] is (status == 200)
+    assert app.state['topn'] == before + (status == 200)
 
 
 def test_photos_in_the_chosen_folder_are_served(client, folder):
@@ -93,15 +94,26 @@ def test_missing_paths_are_refused(client, folder):
     assert statuses(client, folder / 'gone.jpg') == {404}
 
 
-def test_vendor_serves_only_the_map_files(client, app):
-    for name in app.VENDOR_FILES:
-        assert client.get(f'/vendor/{name}').status_code == 200
-    for name in ('maplibre-gl-LICENSE.txt', '../photo_curator.py', '%2e%2e/photo_curator.py'):
-        assert client.get(f'/vendor/{name}').status_code == 404
-
-
 def test_security_headers(client):
     headers = client.get('/').headers
     assert headers['X-Content-Type-Options'] == 'nosniff'
     assert headers['X-Frame-Options'] == 'DENY'
-    assert "default-src 'self'" in headers['Content-Security-Policy']
+
+
+# --------------------------------------------------------------------- offline
+
+def test_the_security_policy_allows_only_the_app_itself(client):
+    policy = client.get('/').headers['Content-Security-Policy']
+    directives = dict(d.strip().split(' ', 1) for d in policy.split(';'))
+    assert directives == {'default-src': "'self'", 'img-src': "'self' data: blob:",
+                          'style-src': "'self' 'unsafe-inline'",
+                          'script-src': "'self' 'unsafe-inline'"}
+
+
+def test_the_page_contains_no_external_url(client):
+    page = client.get('/').get_data(as_text=True)
+    assert re.findall(r'(?:https?|wss?):|["\'(`]//', page) == []
+
+
+def test_the_map_files_are_gone(client):
+    assert client.get('/vendor/map.js').status_code == 404

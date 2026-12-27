@@ -20,6 +20,7 @@ None / exceptions per file).
 """
 import io
 import logging
+import os
 from pathlib import Path
 
 import cv2
@@ -42,6 +43,11 @@ try:
 except ImportError:          # pragma: no cover
     pillow_heif = None
     HAS_HEIF = False
+
+# Pillow refuses images above twice this size, as a guard against files from
+# strangers. Its default is too low for 200-megapixel phones; this matches
+# OpenCV's limit, so every step reads the same photos.
+Image.MAX_IMAGE_PIXELS = 2 ** 29
 
 # Extensions handled by LibRaw. Kept lowercase; callers compare with .lower().
 RAW_EXTS = {'.cr2', '.cr3', '.crw',          # Canon
@@ -105,6 +111,53 @@ def _demosaic_rgb(path, half=True):
         return None
 
 
+# EXIF orientation for each of LibRaw's flip values (the same table LibRaw uses).
+_FLIP_TO_EXIF = (1, 2, 4, 3, 5, 8, 6, 7)
+
+
+def _preview_for_export(raw):
+    """The embedded JPEG preview of an open RAW file, decoded and with its
+    orientation in the EXIF, or None."""
+    try:
+        thumb = raw.extract_thumb()
+        if thumb.format != rawpy.ThumbFormat.JPEG:
+            return None
+        img = Image.open(io.BytesIO(thumb.data))
+        img.load()
+    except Exception as e:
+        logger.debug(f"raw preview not usable: {e}")
+        return None
+    exif, sizes = img.getexif(), raw.sizes
+    if exif.get(0x0112) is None:
+        # For a quarter turn, the shape tells if the camera has already done it.
+        turned = (img.width - img.height) * (sizes.width - sizes.height) < 0
+        if not (sizes.flip & 4 and turned):
+            exif[0x0112] = _FLIP_TO_EXIF[sizes.flip & 7]
+    return img
+
+
+def open_raw_for_export(path, long_edge):
+    """(image, developed) of a RAW file, for an export of at most `long_edge`
+    pixels. Slower than open_image_pil(), but with all the detail that size
+    needs: the embedded preview if it is large enough, else the RAW data
+    developed at full size. Raises OSError on failure."""
+    if not HAS_RAWPY:
+        raise OSError("rawpy is not installed, so RAW files can't be read")
+    os.stat(path)     # says it better than LibRaw if the file is gone
+    try:
+        with rawpy.imread(str(path)) as raw:
+            # LibRaw often counts a few more pixels than the camera's own JPEG
+            # has, hence the 2% margin.
+            wanted = 0.98 * min(long_edge, max(raw.sizes.width, raw.sizes.height))
+            preview = _preview_for_export(raw)
+            if preview is not None and max(preview.size) >= wanted:
+                return preview, False
+            # Already upright, and in sRGB.
+            return Image.fromarray(raw.postprocess(use_camera_wb=True, output_bps=8)), True
+    except rawpy.LibRawError as e:
+        raise OSError("the file is damaged or not a supported RAW photo") from e
+
+
 def open_image_pil(path):
     """RAW-aware replacement for PIL Image.open().
 
@@ -116,7 +169,13 @@ def open_image_pil(path):
     if is_heif(path) and not HAS_HEIF:
         raise OSError(f"pillow-heif not installed — cannot open HEIC file {path}")
     if not is_raw(path):
-        return Image.open(path)   # pillow-heif has registered .heic by now
+        img = Image.open(path)   # pillow-heif has registered .heic by now
+        if img.format == 'TIFF':
+            # Given a path, Pillow maps some uncompressed files into memory, and
+            # scrambles those with a quarter turn in their EXIF.
+            img.close()
+            img = Image.open(io.BytesIO(Path(path).read_bytes()))
+        return img
     if not HAS_RAWPY:
         raise OSError(f"rawpy not installed — cannot open RAW file {path}")
     data = _embedded_jpeg(path)

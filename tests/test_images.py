@@ -113,8 +113,6 @@ def test_rotation_is_applied_everywhere(tmp_path, client, app):
     assert is_orange(thumb.getpixel((75, 20))) and not is_orange(thumb.getpixel((75, 280)))
     bgr = raw_loader.imread_bgr(str(path))
     assert bgr.shape[:2] == (400, 200) and is_orange(bgr[20, 100][::-1])
-    wallpaper = app.crop_to_phone(Image.open(path))
-    assert is_orange(wallpaper.getpixel((645, 100)))
 
 
 def test_a_changed_photo_gets_a_new_thumbnail(tmp_path, app):
@@ -123,21 +121,6 @@ def test_a_changed_photo_gets_a_new_thumbnail(tmp_path, app):
     assert app.make_thumb_file(str(path)) == first
     os.utime(path, (1, 1))
     assert app.make_thumb_file(str(path)) != first
-
-
-@pytest.mark.parametrize('size', [(4000, 3000), (3000, 4000), (1000, 4000), (500, 500)])
-def test_wallpaper_is_a_centred_crop(app, size):
-    img = Image.new('RGB', size, 'black')
-    w, h = size
-    ImageDraw.Draw(img).rectangle((w * .45, h * .45, w * .55, h * .55), fill=ORANGE)
-    wallpaper = app.crop_to_phone(img)
-    assert wallpaper.size == (1290, 2796)
-    assert is_orange(wallpaper.getpixel((645, 1398)))
-    mask = np.abs(np.asarray(wallpaper, dtype=int) - ORANGE).max(axis=2) < 60
-    ys, xs = np.nonzero(mask)
-    assert abs(xs.mean() - 645) < 6 and abs(ys.mean() - 1398) < 6
-    # Not stretched: the marker keeps its proportions.
-    assert (np.ptp(xs) / np.ptp(ys)) == pytest.approx(w / h, rel=0.05)
 
 
 # ------------------------------------------------------------------- sharpness
