@@ -151,7 +151,7 @@ class FastBatchDeduplicator:
             except Exception:
                 pass
         try:
-            from raw_loader import open_image_pil
+            from .images import open_image_pil
             img = open_image_pil(image_path).convert('L')   # RAW-aware
             # average hash: 8x8
             a = np.asarray(img.resize((8, 8), Image.BILINEAR), dtype=np.float32)
@@ -191,7 +191,7 @@ class FastBatchDeduplicator:
             return self._ts_cache[image_path]
         result = None
         try:
-            from raw_loader import open_image_pil
+            from .images import open_image_pil
             img = open_image_pil(image_path)   # RAW-aware (EXIF from preview)
             # 0x8769 = the Exif sub-IFD, 0x9003 = DateTimeOriginal
             val = img.getexif().get_ifd(0x8769).get(0x9003)
@@ -221,7 +221,7 @@ class FastBatchDeduplicator:
             return cached
         result = (0, None)
         try:
-            from raw_loader import imread_gray
+            from .images import imread_gray
             img = imread_gray(path)   # RAW-aware
             if img is not None:
                 h = img.shape[0]

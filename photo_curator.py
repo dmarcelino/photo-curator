@@ -9,7 +9,7 @@ Ranking Studio:
              kept; only true blur is flagged). Per-photo Sharp/Blurry override.
   2 · DEDUP  global perceptual-hash clustering (FastBatchDeduplicator) — burst
              sequences collapse to their sharpest frame.
-  3 · RANK   the advanced engine (photo_ranking_v3) with LIVE weight sliders,
+  3 · RANK   the advanced engine (curator.ranking) with LIVE weight sliders,
              per-photo radar + sub-score breakdown, and non-destructive
              Remove/Restore from both the grid and the lightbox.
 
@@ -37,12 +37,12 @@ import numpy as np
 from flask import Flask, render_template_string, request, jsonify, send_file, abort
 from PIL import Image, ImageOps
 
-from raw_loader import (RAW_EXTS, HAS_RAWPY, is_raw,
+from curator.images import (RAW_EXTS, HAS_RAWPY, is_raw,
                         HEIF_EXTS, HAS_HEIF, is_heif, needs_jpeg_preview,
                         open_image_pil, imread_bgr, imread_gray)
-from photo_ranking_v3 import AdvancedPhotoAnalyzer
-from photo_dedup_batch import FastBatchDeduplicator
-from photo_export import PROFILES, export_photos, is_inside, output_problem
+from curator.ranking import AdvancedPhotoAnalyzer
+from curator.dedup import FastBatchDeduplicator
+from curator.export import PROFILES, export_photos, is_inside, output_problem
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

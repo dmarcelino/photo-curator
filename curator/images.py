@@ -1,4 +1,4 @@
-"""raw_loader.py — RAW + HEIC photo support for Photo Curator (v7.0).
+"""images.py — RAW + HEIC photo support for Photo Curator (v7.0).
 
 Decodes camera RAW files (Canon CR2/CR3, Nikon NEF, Sony ARW, DNG, ...)
 via rawpy/LibRaw.

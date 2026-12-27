@@ -10,7 +10,7 @@ from helpers import RAW_SAMPLE, blurred, raw_photo, save, scene
 from PIL import Image, ImageDraw
 from PIL.TiffImagePlugin import IFDRational
 
-import raw_loader
+from curator import images
 
 FORMATS = ('jpg', 'jpeg', 'png', 'tif', 'tiff', 'bmp', 'webp', 'heic', 'heif', 'hif')
 ORANGE = (230, 120, 20)
@@ -32,10 +32,10 @@ def served(client, app, path, route='/api/image'):
 @pytest.mark.parametrize('ext', FORMATS)
 def test_every_format_decodes_with_the_right_colours(tmp_path, ext):
     path = save(tmp_path / f'photo.{ext}', Image.new('RGB', (400, 300), ORANGE))
-    assert is_orange(raw_loader.open_image_pil(path).convert('RGB').getpixel((200, 150)))
-    bgr = raw_loader.imread_bgr(str(path))
+    assert is_orange(images.open_image_pil(path).convert('RGB').getpixel((200, 150)))
+    bgr = images.imread_bgr(str(path))
     assert is_orange(bgr[bgr.shape[0] // 2, bgr.shape[1] // 2][::-1])
-    assert raw_loader.imread_gray(str(path)).shape == bgr.shape[:2]
+    assert images.imread_gray(str(path)).shape == bgr.shape[:2]
 
 
 @pytest.mark.parametrize('ext', ('jpg', 'heic', 'rw2'))
@@ -48,17 +48,17 @@ def test_accented_folder_and_file_names(tmp_path, cull, dedup, rank, ext):
 
 
 def test_raw_uses_the_embedded_preview():
-    img = raw_loader.open_image_pil(RAW_SAMPLE)
+    img = images.open_image_pil(RAW_SAMPLE)
     assert (img.format, img.size) == ('JPEG', (1920, 1920))
-    assert raw_loader.imread_bgr(RAW_SAMPLE).shape == (960, 960, 3)
+    assert images.imread_bgr(RAW_SAMPLE).shape == (960, 960, 3)
 
 
 def test_raw_without_a_preview_is_developed(monkeypatch):
-    preview = np.asarray(raw_loader.open_image_pil(RAW_SAMPLE).convert('RGB').resize((32, 32)))
-    monkeypatch.setattr(raw_loader, '_embedded_jpeg', lambda path: None)
-    img = raw_loader.open_image_pil(RAW_SAMPLE)
+    preview = np.asarray(images.open_image_pil(RAW_SAMPLE).convert('RGB').resize((32, 32)))
+    monkeypatch.setattr(images, '_embedded_jpeg', lambda path: None)
+    img = images.open_image_pil(RAW_SAMPLE)
     assert img.width == img.height > 500
-    assert raw_loader.imread_bgr(RAW_SAMPLE).shape == (img.height, img.width, 3)
+    assert images.imread_bgr(RAW_SAMPLE).shape == (img.height, img.width, 3)
     # The same picture as the preview, not just any pixels.
     developed = np.asarray(img.resize((32, 32)))
     assert np.corrcoef(preview.ravel(), developed.ravel())[0, 1] > 0.8
@@ -68,19 +68,19 @@ def test_raw_without_a_preview_is_developed(monkeypatch):
 def test_unreadable_files_do_not_raise(tmp_path, app, ext):
     path = tmp_path / f'broken.{ext}'
     path.write_bytes(b'not a photo')
-    assert raw_loader.imread_bgr(str(path)) is None
-    assert raw_loader.imread_gray(str(path)) is None
+    assert images.imread_bgr(str(path)) is None
+    assert images.imread_gray(str(path)) is None
     assert app.make_thumb_file(str(path)) is None
     assert app.extract_exif(str(path)) == {}
     with pytest.raises(OSError):
-        raw_loader.open_image_pil(path)
+        images.open_image_pil(path)
 
 
 def test_empty_and_missing_files_do_not_raise(tmp_path):
     (tmp_path / 'empty.jpg').touch()
     for name in ('empty.jpg', 'missing.jpg'):
-        assert raw_loader.imread_bgr(str(tmp_path / name)) is None
-        assert raw_loader.imread_gray(str(tmp_path / name)) is None
+        assert images.imread_bgr(str(tmp_path / name)) is None
+        assert images.imread_gray(str(tmp_path / name)) is None
 
 
 # ------------------------------------------------------------------ the browser
@@ -111,7 +111,7 @@ def test_rotation_is_applied_everywhere(tmp_path, client, app):
     thumb = Image.open(io.BytesIO(served(client, app, path, '/api/thumb').data))
     assert thumb.size == (150, 300)
     assert is_orange(thumb.getpixel((75, 20))) and not is_orange(thumb.getpixel((75, 280)))
-    bgr = raw_loader.imread_bgr(str(path))
+    bgr = images.imread_bgr(str(path))
     assert bgr.shape[:2] == (400, 200) and is_orange(bgr[20, 100][::-1])
 
 

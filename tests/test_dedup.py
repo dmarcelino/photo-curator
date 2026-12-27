@@ -7,7 +7,7 @@ import pytest
 from helpers import OLD_SIG_CACHE, add_details, blurred, save, scene
 from PIL import Image
 
-from photo_dedup_batch import FastBatchDeduplicator
+from curator.dedup import FastBatchDeduplicator
 
 
 class Score:

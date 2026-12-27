@@ -102,7 +102,7 @@ class AdvancedPhotoAnalyzer:
         """Return (bgr, gray) downscaled to a fixed long edge for consistent,
         resolution-independent metrics. Uses a reduced-resolution decode for
         speed on big Canon JPEGs."""
-        from raw_loader import imread_bgr
+        from .images import imread_bgr
         bgr = imread_bgr(str(image_path))   # RAW-aware (CR2/NEF/ARW/DNG...)
         if bgr is None:
             return None, None
@@ -359,5 +359,5 @@ class AdvancedPhotoAnalyzer:
             return None
 
 
-# Backwards-friendly alias so callers can `from photo_ranking_v3 import PhotoAnalyzer`
+# Backwards-friendly alias so callers can `from curator.ranking import PhotoAnalyzer`
 PhotoAnalyzer = AdvancedPhotoAnalyzer
