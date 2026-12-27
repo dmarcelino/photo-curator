@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from helpers import OLD_SIG_CACHE, add_details, blurred, save, scene
+from helpers import add_details, blurred, save, scene
 from PIL import Image
 
 from curator.dedup import FastBatchDeduplicator, signature_and_date

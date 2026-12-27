@@ -35,8 +35,8 @@
 - [x] 5.1 Let Cull use the pipeline, and move manual marks to the database. Verify that the tests from 1.1 and all mark tests pass, and with new tests for a renamed photo and a copy
 - [x] 5.2 Let Dedup use the pipeline and remove the signature file. Verify that the tests from 1.1 and the chaining tests in `tests/test_pipeline.py` pass
 - [x] 5.3 Let Rank use the pipeline and score every photo, those that can be selected first. Verify with tests that blurry and similar photos get scores but don't appear in the TOP N, and that stopping during the second part leaves the TOP N complete
-- [ ] 5.4 Show problems with the saved data on the page. Verify with tests for damaged data, a newer format and a folder without write permission, and in the browser for one of them
-- [ ] 5.5 Run God Mode, a manual mark, a restart and God Mode again in the browser. Verify that the second run is fast, the mark is kept, and the page looks and works as before
+- [x] 5.4 Show problems with the saved data on the page. Verify with tests for damaged data, a newer format and a folder without write permission, and in the browser for one of them
+- [x] 5.5 Run God Mode, a manual mark, a restart and God Mode again in the browser. Verify that the second run is fast, the mark is kept, and the page looks and works as before
 - [x] 5.6 Remove code that nothing uses any more, such as the JSON signature cache and the unused group adapters in the Dedup module. Verify that the full test suite passes
 
 ## 6. Command line

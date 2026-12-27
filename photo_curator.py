@@ -1114,7 +1114,7 @@ function startStep(step){
   runningStep=step;
   document.getElementById('progressWrap').style.display='block';
   document.getElementById('gallery').innerHTML='';
-  lastRankSig='';renderedCount=0;photoIdx=0;lastStep=step;
+  lastRankSig='';lastCullSig='';renderedCount=0;photoIdx=0;lastStep=step;
   gPage=0;lastGallerySig='';document.getElementById('pager').style.display='none';
   showExportControls(false);
   setRemoved(0);
