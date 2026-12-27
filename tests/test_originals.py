@@ -1,10 +1,14 @@
 """The photo folder is only ever read: no step, failure or mistaken click may
 change anything in it."""
 
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from helpers import OLD_SIG_CACHE, blurred, raw_photo, save, scene, snapshot
 
-from curator import images
+from curator import cli, export as exporting, images
 from curator.ranking import AdvancedPhotoAnalyzer
 
 
@@ -98,6 +102,46 @@ def test_what_earlier_versions_left_stays(folder, output, cull, dedup, rank, exp
     dedup(folder)
     assert len(rank(folder)) == 4
     assert export(output)['exported'] == 4
+    assert snapshot(folder) == before
+
+
+# ---------------------------------------------------------------- the command line
+
+@pytest.mark.parametrize('profile', ['whatsapp-hd', 'originals'])
+def test_the_command_line(folder, output, profile):
+    """In a process of its own, as users run it."""
+    before = snapshot(folder)
+    result = subprocess.run(
+        [sys.executable, '-m', 'curator', 'run', str(folder), '--output', str(output),
+         '--profile', profile], cwd=Path(cli.__file__).parent.parent, capture_output=True)
+    assert result.returncode == 0 and len(list(output.glob('*/*'))) == 4
+    assert snapshot(folder) == before
+
+
+@pytest.mark.parametrize('module, reader', [
+    (images, 'imread_bgr'), (images, 'imread_gray'), (exporting, '_write_jpeg')])
+def test_an_interrupted_command(folder, output, monkeypatch, module, reader):
+    read = getattr(module, reader)
+
+    def interrupt_then_read(*args):
+        interrupts[0].asked = True
+        return read(*args)
+    interrupts, create = [], cli._Interrupt
+    monkeypatch.setattr(cli, '_Interrupt', lambda: interrupts.append(create()) or interrupts[0])
+    monkeypatch.setattr(module, reader, interrupt_then_read)
+    before = snapshot(folder)
+    assert cli.main(['run', str(folder), '--output', str(output)]) == 130
+    assert snapshot(folder) == before
+
+
+def test_a_failed_command(folder, output, monkeypatch):
+    def fail(*args):
+        raise OSError(28, 'No space left on device')
+    monkeypatch.setattr(exporting, '_write_jpeg', fail)
+    (folder / 'broken.jpg').write_bytes(b'not a photo')
+    before = snapshot(folder)
+    assert cli.main(['run', str(folder), '--output', str(output)]) == 1
+    assert cli.main(['run', str(folder), '--output', str(folder)]) == 2
     assert snapshot(folder) == before
 
 

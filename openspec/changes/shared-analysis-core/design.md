@@ -131,11 +131,11 @@ Borderline comparisons need ORB features, so grouping gets a function that suppl
 
 ### 9. The page keeps its three steps
 
-The workers in `photo_curator.py` become short functions that call a step of the pipeline and copy progress and results into `state`. Routes and answers stay the same, so the page's script doesn't change.
+The workers in `photo_curator.py` become short functions that call a step of the pipeline and copy progress and results into `state`. Routes and answers stay the same, so the page's script doesn't change, except for one line: a repeated Cull now ends before the page asks for its progress, and the page then took the empty gallery for one that was already drawn.
 
 The rules for which results a step may use also stay: only a completed Cull or Dedup of the same folder, in the same session, and Dedup must be newer than the last change of a tier. After a restart the user goes through the steps again, which is fast because nothing is measured again. The command line always runs all three.
 
-Rank scores the photos that can be selected first and the others after that. The page shows the TOP N as soon as it is final, while the progress bar continues.
+Rank scores the photos that can be selected first and the others after that. The page shows the TOP N as soon as it is final, while the progress bar continues. The second pass of the grouping is part of this last stage, so it doesn't delay the TOP N either.
 
 ### 10. Settings are one dataclass with the defaults
 
@@ -167,7 +167,7 @@ If SQLite reports that the file isn't a database or is corrupt, the app renames 
 - **[Moving a photo folder loses its manual marks]** Measurements follow the content, but marks belong to a file in a folder. → Documented. Marks could follow the folder later if this happens in practice.
 - **[The database is on a network drive]** Write-ahead logging doesn't work reliably there. → The usual data folders are local. The documentation of `PHOTOCURATOR_DATA` says that the folder must be too.
 - **[The data contains names of folders and photos]** → Only the current user can open the folder, and `SECURITY.md` says what it contains and how to delete it.
-- **[The database only grows]** → About 1 KB per photo, and about 10 KB more for photos with ORB features. 50,000 photos stay well under 1 GB. No cleanup for now.
+- **[The database only grows]** → About 2 KB per photo, and about 10 KB more for photos with ORB features. 50,000 photos stay well under 1 GB. No cleanup for now.
 
 ## Migration Plan
 
@@ -186,3 +186,8 @@ python tests/benchmark.py <folder for the photos> --app <folder with the version
 | Version | Cull | Dedup | Rank | TOP N final after | Everything done after |
 |---|---|---|---|---|---|
 | Before this change (`9557a2f`) | 5.6 s | 6.7 s | 4.9 s | 17.3 s | 17.3 s |
+| Before this change, timed again together with the next two | 5.5 s | 6.5 s | 4.8 s | 16.9 s | 16.9 s |
+| After this change, first run | 5.6 s | 6.5 s | 8.3 s | 17.0 s | 20.5 s |
+| After this change, second run | 0.0 s | 0.0 s | 0.0 s | 0.1 s | 0.1 s |
+
+The TOP N is final as early as before: 0.1 s later than the old version timed at the same moment, and 0.3 s earlier than its first measurement. The 3.5 s after that go to scoring and grouping the 82 photos that were left out. The saved data takes 480 KB for the 250 photos.

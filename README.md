@@ -30,6 +30,7 @@ Built for photographers who come home from a trip with a few thousand frames and
 - [Install](#install)
 - [Run](#run)
 - [Workflow](#workflow)
+- [Command line](#command-line)
 - [How it works](#how-it-works)
 - [Platform notes](#platform-notes)
 - [Support the project](#-support-the-project)
@@ -185,6 +186,34 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 
 **Coming from an earlier version?** Earlier versions moved photos into `Blurred/` and `Duplicates/` inside your photo folder, and wrote exports to `TOP_N/` and `PhoneBG/` there. Those folders stay as they are, and Photo Curator doesn't look inside them. To include the moved photos again, drag them back into the photo folder with Finder or Explorer. If a photo with the same name is already there, keep both: they may be different photos.
 
+## Command line
+
+If you [run from source](#%EF%B8%8F-run-from-source), you can also do all of this without the browser, for example from a script. `run` does the same as God Mode, with the same defaults, and uses the tiers that you set by hand on the page. Without `--output` it only lists the best photos:
+
+```bash
+python3 -m curator run ~/Pictures/Christmas
+python3 -m curator run ~/Pictures/Christmas --output ~/Desktop
+python3 -m curator run ~/Pictures/Christmas --top 20 --type jpg --weight sharpness=30 --weight color=5
+python3 -m curator run ~/Pictures/Christmas --output ~/Desktop --profile originals --json > result.json
+python3 -m curator run --help
+```
+
+Press Ctrl-C to stop. The same command then continues where it stopped. With `--json`, the standard output is one JSON document with the settings, the decision for every photo and the export; progress and messages go to the standard error output.
+
+To check whether RAW and HEIC photos can be read and the [data folder](#where-your-data-is) can be used:
+
+```bash
+python3 -m curator doctor
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Everything succeeded |
+| 1 | Failed, or there was nothing to select |
+| 2 | Wrong option, photo folder or output folder; nothing was done |
+| 3 | Finished, but some photos could not be read or exported |
+| 130 | Stopped with Ctrl-C |
+
 ## How it works
 
 <img width="2752" height="1536" alt="Pipeline diagram" src="https://github.com/user-attachments/assets/4dba8472-c45a-42d6-aa04-070f9843c639" />
@@ -210,7 +239,7 @@ Photo Curator keeps what it measured, the tiers you set by hand and a record of 
 | Windows | `%LOCALAPPDATA%\Photo Curator` |
 | Linux | `$XDG_DATA_HOME/photo-curator`, usually `~/.local/share/photo-curator` |
 
-- It has the names of your photos and folders, and numbers about each photo, but no copies of photos. Expect about 1 KB per photo, and about 10 KB more for photos that are hard to tell apart.
+- It has the names of your photos and folders, and numbers about each photo, but no copies of photos. Expect about 2 KB per photo, and about 10 KB more for photos that are hard to tell apart.
 - Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand survive renaming a photo within its folder, but **not moving the folder**.
 - To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand are gone, and every photo is measured again.
 - If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.

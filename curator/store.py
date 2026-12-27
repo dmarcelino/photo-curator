@@ -352,6 +352,11 @@ class Store:
                     self._db.execute('ROLLBACK')
                 raise
 
+    def check_writable(self):
+        """Raises StoreError if nothing can be saved."""
+        with self._transaction() as db:
+            db.execute(f'PRAGMA user_version = {len(UPGRADES)}')      # as it is
+
     # ------------------------------------------------------------------ photos
     def photos(self, folder, paths):
         """The photos at `paths`, all those in `folder`, with their identity if

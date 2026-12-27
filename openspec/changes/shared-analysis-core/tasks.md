@@ -41,17 +41,17 @@
 
 ## 6. Command line
 
-- [ ] 6.1 Add `run` with its options and a readable list. Verify with tests that its result equals God Mode's for the same folder, that its defaults equal those in the page's HTML, and that wrong options are refused before anything is measured
-- [ ] 6.2 Add the export to `run`. Verify with tests for a normal export, the default profile and an output folder inside the photo folder
-- [ ] 6.3 Add `--json`, the exit codes and escaping of control characters. Verify with tests for each exit code, and that the standard output is valid JSON also with warnings and unusual file names
-- [ ] 6.4 Handle Ctrl-C. Verify with tests that interrupt a real process during measuring and during the export, and that the next run continues
-- [ ] 6.5 Save a record for every run. Verify with tests for a finished, a failed and an interrupted run
-- [ ] 6.6 Add `doctor`. Verify with tests for a working setup, missing RAW support and a data folder that can't be used
-- [ ] 6.7 Describe both commands in `README.md` with examples, and verify that each example runs as written
+- [x] 6.1 Add `run` with its options and a readable list. Verify with tests that its result equals God Mode's for the same folder, that its defaults equal those in the page's HTML, and that wrong options are refused before anything is measured
+- [x] 6.2 Add the export to `run`. Verify with tests for a normal export, the default profile and an output folder inside the photo folder
+- [x] 6.3 Add `--json`, the exit codes and escaping of control characters. Verify with tests for each exit code, and that the standard output is valid JSON also with warnings and unusual file names
+- [x] 6.4 Handle Ctrl-C. Verify with tests that interrupt a real process during measuring and during the export, and that the next run continues
+- [x] 6.5 Save a record for every run. Verify with tests for a finished, a failed and an interrupted run
+- [x] 6.6 Add `doctor`. Verify with tests for a working setup, missing RAW support and a data folder that can't be used
+- [x] 6.7 Describe both commands in `README.md` with examples, and verify that each example runs as written
 
 ## 7. Integration checks
 
-- [ ] 7.1 Extend `packaging/smoke_test.py` with a run of the command line on the same photos, using the bundle's own Python. Verify that it passes for the Mac bundle on Python 3.9, and that it selects the same photos as the page
-- [ ] 7.2 Extend `tests/test_originals.py` with the command line, for a finished, an interrupted and a failed run. Verify that the photo folder is unchanged in each
-- [ ] 7.3 Repeat the measurement from 1.2 for a first and a second run, and record both in `design.md`. Verify that the time until the TOP N is final is at most 10% longer than before, or explain the difference there
+- [x] 7.1 Extend `packaging/smoke_test.py` with a run of the command line on the same photos, using the bundle's own Python. Verify that it passes for the Mac bundle on Python 3.9, and that it selects the same photos as the page
+- [x] 7.2 Extend `tests/test_originals.py` with the command line, for a finished, an interrupted and a failed run. Verify that the photo folder is unchanged in each
+- [x] 7.3 Repeat the measurement from 1.2 for a first and a second run, and record both in `design.md`. Verify that the time until the TOP N is final is at most 10% longer than before, or explain the difference there
 - [ ] 7.4 Verify that the full test suite and the bundle smoke tests pass on macOS, Windows and Linux in GitHub Actions
