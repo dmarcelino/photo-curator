@@ -68,6 +68,40 @@ def test_move_blurry_never_overwrites(folder, cull, client):
     assert sorted(after.values()) == sorted(before.values())
 
 
+@pytest.fixture
+def browse_elsewhere(app, client, monkeypatch, tmp_path_factory):
+    """Pick another folder with Browse, without starting a run."""
+    def browse():
+        other = tmp_path_factory.mktemp('other')
+        monkeypatch.setattr(app, 'native_folder_dialog', lambda prompt: str(other))
+        assert client.post('/api/browse').json == {'folder': str(other)}
+        return other
+    return browse
+
+
+def test_move_blurry_uses_the_culled_folder(folder, cull, client, browse_elsewhere):
+    cull(folder)
+    other = browse_elsewhere()
+    result = client.post('/api/move-blurry').json
+    assert result == {'ok': True, 'moved': 1, 'dest': str(folder / 'Blurred')}
+    assert (folder / 'Blurred' / 'blurry.jpg').exists()
+    assert snapshot(other) == {}
+
+
+def test_tier_changes_stay_in_the_culled_folder(folder, cull, client, browse_elsewhere):
+    before = snapshot(folder)
+    cull(folder)
+    client.post('/api/move-blurry')
+    other = browse_elsewhere()
+    (other / 'Blurred').mkdir()
+    moved = set_tier(client, folder / 'a.jpg', 'blurry')['path']
+    assert moved == str(folder / 'Blurred' / 'a.jpg')
+    set_tier(client, moved, 'sharp')
+    set_tier(client, folder / 'blurry.jpg', 'soft')
+    assert snapshot(folder) == before
+    assert snapshot(other) == {}
+
+
 def test_move_blurry_without_a_folder(client):
     assert client.post('/api/move-blurry').status_code == 400
 

@@ -692,7 +692,8 @@ def run_cull(folder, strictness, adaptive, rescue_on):
 def _relocate_for_status(path, now_kept):
     """Keep disk in sync: kept (Sharp/Soft) live in the folder, Blurry go to
     Blurred/. Soft is treated as kept — never auto-moved."""
-    folder = state.get('folder')
+    # The culled folder: state['folder'] changes as soon as the user browses.
+    folder = state['cull'].get('src_folder')
     if not folder or not Path(folder).is_dir():
         return path
     folder = Path(folder)
@@ -2178,7 +2179,7 @@ def api_toggle_status():
 def api_move_blurry():
     """Move the current Blurry-tier photos into a Blurred/ subfolder. Done on
     demand (after review) rather than automatically during Cull."""
-    folder = state.get('folder')
+    folder = state['cull'].get('src_folder')
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'No valid folder'}), 400
     blurry = [pp['path'] for pp in state['cull'].get('photos', [])
