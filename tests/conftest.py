@@ -1,0 +1,60 @@
+import copy
+
+import pytest
+
+import photo_curator
+
+_INITIAL_STATE = copy.deepcopy(photo_curator.state)
+
+
+@pytest.fixture(autouse=True)
+def app(tmp_path_factory, monkeypatch):
+    """The app with fresh state, kept away from the real home and temp folders."""
+    private = tmp_path_factory.mktemp('app')
+    thumbs = private / 'thumbs'
+    thumbs.mkdir()
+    monkeypatch.setattr(photo_curator, 'RECENTS_FILE', private / 'recents.json')
+    monkeypatch.setattr(photo_curator, 'THUMB_DIR', thumbs)
+    monkeypatch.setattr(photo_curator, 'state', copy.deepcopy(_INITIAL_STATE))
+    return photo_curator
+
+
+@pytest.fixture
+def client(app):
+    client = app.app.test_client()
+    client.environ_base['HTTP_HOST'] = f'127.0.0.1:{app.PORT}'
+    return client
+
+
+@pytest.fixture
+def cull(app):
+    """Run Cull on a folder, the way the page does with its default settings."""
+    def run(folder, strictness=1.0, adaptive=True, rescue=False):
+        app.state['folder'] = str(folder)
+        app.run_cull(str(folder), strictness, adaptive, rescue)
+        assert not app.state['cull']['status'].startswith('Error')
+        return {p['name']: p['tier'] for p in app.state['cull']['photos']}
+    return run
+
+
+@pytest.fixture
+def dedup(app):
+    """Run Dedup on a folder and return the names of the photos it keeps."""
+    def run(folder, threshold=0.8, **options):
+        app.state['folder'] = str(folder)
+        app.run_dedup(str(folder), threshold, **options)
+        assert not app.state['dedup']['status'].startswith('Error')
+        return [p.replace('\\', '/').rsplit('/', 1)[-1]
+                for p in app.state['dedup']['kept_paths']]
+    return run
+
+
+@pytest.fixture
+def rank(app):
+    """Run Rank on a folder and return the names of the photos it scores."""
+    def run(folder, **options):
+        app.state['folder'] = str(folder)
+        app.run_rank(str(folder), **options)
+        assert not app.state['rank']['status'].startswith('Error')
+        return [s.filename for s in app.state['rank']['scores']]
+    return run

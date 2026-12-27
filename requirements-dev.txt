@@ -1,0 +1,5 @@
+# Everything needed to run the tests:
+#   pip install -r requirements-dev.txt -c packaging/constraints.txt
+#   pytest
+-r requirements.txt
+pytest==8.4.2   # the last pytest for Python 3.9
