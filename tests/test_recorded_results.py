@@ -7,6 +7,9 @@ recorded values only if that is the purpose of a change."""
 import pytest
 from helpers import blurred, raw_photo, save, scene
 
+from curator.pipeline import Settings, run
+from curator.store import open_store
+
 
 def reframed(seed, shift):
     """The scene as shot again with the camera moved a little."""
@@ -62,3 +65,20 @@ def test_the_standard_result(recorded_folder, cull, dedup, rank, client, app):
     top = client.get('/api/progress/rank').json['photos']
     assert [p['name'] for p in top] == [name for name, _ in TOP]
     assert [float(p['score']) for p in top] == pytest.approx([s for _, s in TOP], abs=0.2)
+
+
+def test_the_steps_without_the_page_give_the_same(recorded_folder):
+    with open_store() as store:
+        result = run(store, str(recorded_folder), Settings(), lambda *progress: None)
+    assert {tier: {n for n, t in result.tiers.items() if t == tier} for tier in TIERS} == TIERS
+    assert [d.name for d in result.selected()] == [name for name, _ in TOP]
+
+    can_be_selected = TIERS['sharp'] | TIERS['soft']
+    groups = {}
+    for name, best in result.groups.items():
+        if name in can_be_selected:
+            groups.setdefault(best, set()).add(name)
+    assert [(best, len(names)) for best, names in groups.items()] == GROUPS
+    assert groups['burst2.jpg'] == {'burst1.jpg', 'burst2.jpg', 'burst3.jpg'}
+    assert groups['sharp2.jpg'] == {'sharp2.jpg', 'similar2.png'}
+    assert result.groups['blurry3.jpg'] == 'sharp1.jpg'

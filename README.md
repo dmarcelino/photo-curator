@@ -66,12 +66,12 @@ Photo Curator also curates your **RAW files** alongside JPEGs:
 ## Photo Curator Features
 
 ## 1. Cull
-- **1 · Cull** — flags out-of-focus shots using a *contrast-normalized* sharpness measure, so genuinely soft frames are caught while low-contrast-but-sharp shots (haze, night, big skies) are kept. Sorts into **Sharp / Soft (recoverable) / Blurry**, with a one-click tier toggle on the badge of every photo. Filter by **RAW / JPG** when you shoot both. **Blurry is only a label**: Dedup and Rank leave those photos out, and the files stay where they are. Tiers you set by hand are remembered when Cull runs again.
+- **1 · Cull** — flags out-of-focus shots using a *contrast-normalized* sharpness measure, so genuinely soft frames are caught while low-contrast-but-sharp shots (haze, night, big skies) are kept. Sorts into **Sharp / Soft (recoverable) / Blurry**, with a one-click tier toggle on the badge of every photo. Filter by **RAW / JPG** when you shoot both. **Blurry is only a label**: Dedup and Rank leave those photos out, and the files stay where they are. Tiers you set by hand are remembered, also after a restart or when you rename the photo.
 
 <div align="center"><img width="800" height="450" alt="PhotoCuratorv3 4-ezgif com-video-to-gif-converter" src="https://github.com/user-attachments/assets/aa7b4452-f6ba-497c-8ed6-b31748a7e068" /></div>
 
 ## 2. Dedup
-- **2 · Dedup** — global perceptual-hash clustering collapses burst sequences to a single frame. EXIF capture-time tightens burst detection, ORB feature-matching prevents distinct scenes from being wrongly merged, and the **sharpest** frame of each group goes on to Rank, labelled **"Best of N"** (so you can see how many near-duplicates it stood in for). Frames with no near-duplicate are labelled **"Original"**. The **RAW+JPG pairs** setting collapses same-frame format pairs before clustering. Matching is vectorized and signatures are cached, so big cards stay fast.
+- **2 · Dedup** — global perceptual-hash clustering collapses burst sequences to a single frame. EXIF capture-time tightens burst detection, ORB feature-matching prevents distinct scenes from being wrongly merged, and the **sharpest** frame of each group goes on to Rank, labelled **"Best of N"** (so you can see how many near-duplicates it stood in for). Frames with no near-duplicate are labelled **"Original"**. The **RAW+JPG pairs** setting collapses same-frame format pairs before clustering. Matching is vectorized and every photo is measured only once, so big cards stay fast.
 
 <img width="2157" height="963" alt="Dedup-Japan" src="https://github.com/user-attachments/assets/a7a7eb2d-f68e-4ec0-9b0b-efc50769c0b2" />
 
@@ -173,7 +173,7 @@ Then open <http://127.0.0.1:5014> (note 50 mm, F1.4 in the port) in your browser
 
 ## Workflow
 
-A typical pass on a full card is **Cull → Dedup → Rank** in order — each step feeds its survivors to the next, so ranking only scores the photos worth scoring.
+A typical pass on a full card is **Cull → Dedup → Rank** in order — each step feeds its survivors to the next, so your TOP N has no blurry photos and only the best one of similar photos. Rank scores those first. Once your TOP N is final, it also scores the photos that were left out, so that they are known if you change your mind; you can stop it then without losing the ranking.
 
 In a hurry? Press **⚡ God Mode** to run all three automatically and jump straight to your ranked TOP N. Either way, **your photo folder is never changed** — every decision is a label that you can undo.
 
@@ -181,7 +181,7 @@ When the ranking looks right, choose an export profile and an output folder in t
 
 ### Your photo folder is read-only
 
-Photo Curator never creates, changes, moves or deletes anything in the folder you pick. Its thumbnails, caches and settings live elsewhere, so it refuses a folder that contains them, such as your whole home folder. Pick a more specific one.
+Photo Curator never creates, changes, moves or deletes anything in the folder you pick. Its [data](#where-your-data-is), thumbnails and settings live elsewhere, so it refuses a folder that contains them, such as your whole home folder. Pick a more specific one.
 
 **Coming from an earlier version?** Earlier versions moved photos into `Blurred/` and `Duplicates/` inside your photo folder, and wrote exports to `TOP_N/` and `PhoneBG/` there. Those folders stay as they are, and Photo Curator doesn't look inside them. To include the moved photos again, drag them back into the photo folder with Finder or Explorer. If a photo with the same name is already there, keep both: they may be different photos.
 
@@ -198,7 +198,25 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 | Rank | Weighted focus / lighting / contrast / color / composition | Per-photo radar + TOP-N average profile. |
 | Export | Pillow, with LittleCMS for colours | Upright, converted to sRGB, resized with Lanczos, 4:4:4. Each file is read back before it gets its final name. |
 
-Thumbnails, Dedup signatures and the tiers you set by hand are kept under your system temp dir, so the first pass over a folder is the only slow one.
+Every photo is measured once. Another run, also with other settings or after a restart, reuses the results, and so does a run that was stopped halfway. Only new and edited photos are measured again.
+
+### Where your data is
+
+Photo Curator keeps what it measured, the tiers you set by hand and a record of every [command line](#command-line) run in one private folder on your computer:
+
+| System | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/Photo Curator` |
+| Windows | `%LOCALAPPDATA%\Photo Curator` |
+| Linux | `$XDG_DATA_HOME/photo-curator`, usually `~/.local/share/photo-curator` |
+
+- It has the names of your photos and folders, and numbers about each photo, but no copies of photos. Expect about 1 KB per photo, and about 10 KB more for photos that are hard to tell apart.
+- Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand survive renaming a photo within its folder, but **not moving the folder**.
+- To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand are gone, and every photo is measured again.
+- If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.
+- To use another folder, set the environment variable `PHOTOCURATOR_DATA` before you start Photo Curator. It must be on a local disk, not on a network drive, and outside your photo folder.
+
+Thumbnails and previews are in your system's temporary folder, because they are quick to make again. The list of recent folders is in `.photo_curator_recents.json` in your home folder.
 
 ## Platform notes
 

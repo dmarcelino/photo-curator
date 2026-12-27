@@ -69,16 +69,17 @@ def port_open():
 
 def start(folder, shim, home, log):
     (launcher,) = [folder / name for name in LAUNCHERS if (folder / name).exists()]
+    # A data folder and a home of its own keep the test out of the user's.
+    env = dict(os.environ, PHOTOCURATOR_DATA=str(home / 'data'))
     if os.name == 'nt':
         # The .bat needs a real console: `timeout` refuses redirected input.
-        return subprocess.Popen(['cmd', '/c', str(launcher)],
+        return subprocess.Popen(['cmd', '/c', str(launcher)], env=env,
                                 creationflags=subprocess.CREATE_NEW_CONSOLE)
     # Stand-ins, so the test doesn't open a browser.
     for name in ('open', 'xdg-open'):
         (shim / name).write_text('#!/bin/sh\n')
         (shim / name).chmod(0o755)
-    # A home of its own keeps the test out of the user's recent folders.
-    env = dict(os.environ, PATH=f'{shim}{os.pathsep}{os.environ["PATH"]}', HOME=str(home))
+    env.update(PATH=f'{shim}{os.pathsep}{os.environ["PATH"]}', HOME=str(home))
     env.setdefault('TERM', 'xterm')
     return subprocess.Popen([str(launcher)], env=env, stdin=subprocess.DEVNULL,
                             stdout=log, stderr=log, start_new_session=True)

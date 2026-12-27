@@ -10,34 +10,34 @@
 
 ## 2. Saved data
 
-- [ ] 2.1 Add the data folder with `PHOTOCURATOR_DATA`, and point the tests and the smoke test to a folder of their own. Verify with tests for the path on each system, the permissions, and that a full test run creates nothing in the real data folder
-- [ ] 2.2 Add the database with its tables, format version and upgrades. Verify with tests for a new file, an upgrade that keeps marks, a newer format that is refused and stays unchanged, and a folder without write permission
-- [ ] 2.3 Set damaged data aside and start anew. Verify with tests for a file that is no database and a cut-off database that the old file is kept, and that a full disk doesn't cause this
-- [ ] 2.4 Add photo identities and matching of renamed photos. Verify with tests for a renamed, a replaced, a copied and a touched photo, a moved folder, and two RAW files that differ only in their preview
-- [ ] 2.5 Refuse a photo folder that contains the data folder, before anything is created. Verify with tests for the usual place and for `PHOTOCURATOR_DATA` inside the photo folder
-- [ ] 2.6 Describe the data folder, its content and how to delete it in `README.md` and `SECURITY.md`. Verify that no text still says that signatures or marks are in the temporary folder
+- [x] 2.1 Add the data folder with `PHOTOCURATOR_DATA`, and point the tests and the smoke test to a folder of their own. Verify with tests for the path on each system, the permissions, and that a full test run creates nothing in the real data folder
+- [x] 2.2 Add the database with its tables, format version and upgrades. Verify with tests for a new file, an upgrade that keeps marks, a newer format that is refused and stays unchanged, and a folder without write permission
+- [x] 2.3 Set damaged data aside and start anew. Verify with tests for a file that is no database and a cut-off database that the old file is kept, and that a full disk doesn't cause this
+- [x] 2.4 Add photo identities and matching of renamed photos. Verify with tests for a renamed, a replaced, a copied and a touched photo, a moved folder, and two RAW files that differ only in their preview
+- [x] 2.5 Refuse a photo folder that contains the data folder, before anything is created. Verify with tests for the usual place and for `PHOTOCURATOR_DATA` inside the photo folder
+- [x] 2.6 Describe the data folder, its content and how to delete it in `README.md` and `SECURITY.md`. Verify that no text still says that signatures or marks are in the temporary folder
 
 ## 3. Measuring
 
-- [ ] 3.1 Add measuring with reuse for `cull`, `dedup`, `orb` and `rank`, saved per photo. Verify with tests that a second run decodes nothing, that raising one version repeats only that step, and that an unreadable photo is tried again
-- [ ] 3.2 Save nothing for a photo that changes while it is measured, and report it. Verify with a test that replaces a photo during measuring
+- [x] 3.1 Add measuring with reuse for `cull`, `dedup`, `orb` and `rank`, saved per photo. Verify with tests that a second run decodes nothing, that raising one version repeats only that step, and that an unreadable photo is tried again
+- [x] 3.2 Save nothing for a photo that changes while it is measured, and report it. Verify with a test that replaces a photo during measuring
 - [ ] 3.3 Add a test with fixed expected values for each step, whose message says to raise the version. Verify that it fails when a formula is changed on purpose, and that it passes on macOS, Windows and Linux
-- [ ] 3.4 Verify with a test that two processes that measure the same folder at the same time both finish, with the same values as one process alone
+- [x] 3.4 Verify with a test that two processes that measure the same folder at the same time both finish, with the same values as one process alone
 
 ## 4. Deciding
 
-- [ ] 4.1 Add the settings dataclass and calculate tiers from saved values. Verify with tests that another strictness decodes nothing and that manual marks win over measured tiers
-- [ ] 4.2 Add grouping in two passes. Verify with tests for a blurry photo similar to a sharp one, a blurry photo between two sharp ones, and that the groups of selectable photos equal those from 1.1
-- [ ] 4.3 Add the selection with a reason for every photo. Verify with a test for each reason, and that every photo of the folder has exactly one
+- [x] 4.1 Add the settings dataclass and calculate tiers from saved values. Verify with tests that another strictness decodes nothing and that manual marks win over measured tiers
+- [x] 4.2 Add grouping in two passes. Verify with tests for a blurry photo similar to a sharp one, a blurry photo between two sharp ones, and that the groups of selectable photos equal those from 1.1
+- [x] 4.3 Add the selection with a reason for every photo. Verify with a test for each reason, and that every photo of the folder has exactly one
 
 ## 5. The page
 
-- [ ] 5.1 Let Cull use the pipeline, and move manual marks to the database. Verify that the tests from 1.1 and all mark tests pass, and with new tests for a renamed photo and a copy
-- [ ] 5.2 Let Dedup use the pipeline and remove the signature file. Verify that the tests from 1.1 and the chaining tests in `tests/test_pipeline.py` pass
-- [ ] 5.3 Let Rank use the pipeline and score every photo, those that can be selected first. Verify with tests that blurry and similar photos get scores but don't appear in the TOP N, and that stopping during the second part leaves the TOP N complete
+- [x] 5.1 Let Cull use the pipeline, and move manual marks to the database. Verify that the tests from 1.1 and all mark tests pass, and with new tests for a renamed photo and a copy
+- [x] 5.2 Let Dedup use the pipeline and remove the signature file. Verify that the tests from 1.1 and the chaining tests in `tests/test_pipeline.py` pass
+- [x] 5.3 Let Rank use the pipeline and score every photo, those that can be selected first. Verify with tests that blurry and similar photos get scores but don't appear in the TOP N, and that stopping during the second part leaves the TOP N complete
 - [ ] 5.4 Show problems with the saved data on the page. Verify with tests for damaged data, a newer format and a folder without write permission, and in the browser for one of them
 - [ ] 5.5 Run God Mode, a manual mark, a restart and God Mode again in the browser. Verify that the second run is fast, the mark is kept, and the page looks and works as before
-- [ ] 5.6 Remove code that nothing uses any more, such as the JSON signature cache and the unused group adapters in the Dedup module. Verify that the full test suite passes
+- [x] 5.6 Remove code that nothing uses any more, such as the JSON signature cache and the unused group adapters in the Dedup module. Verify that the full test suite passes
 
 ## 6. Command line
 

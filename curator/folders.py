@@ -42,12 +42,6 @@ def collapse_raw_jpg_pairs(paths, prefer):
     return [p for p in paths if str(p) in keep], collapsed
 
 
-def still_there(paths):
-    """The photos that are still on disk. The user may have moved or deleted
-    some since an earlier step listed them."""
-    return [Path(p) for p in paths if Path(p).is_file()]
-
-
 def fmt_of(path):
     """Display format of a file: 'CR2', 'NEF', 'JPG', ... ('.jpeg' -> 'JPG')."""
     ext = Path(str(path)).suffix.lstrip('.').upper()

@@ -97,11 +97,6 @@ def orb_features(path):
 # --------------------------------------------------------------------------- #
 #  Comparing photos
 # --------------------------------------------------------------------------- #
-def signature_similarity(s1, s2) -> float:
-    """1 - normalized hamming distance"""
-    return 1.0 - float(np.count_nonzero(s1 != s2)) / s1.size
-
-
 @dataclass
 class Cluster:
     best: str                 # the photo that represents the group

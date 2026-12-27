@@ -5,7 +5,7 @@ import pytest
 from helpers import OLD_SIG_CACHE, add_details, blurred, save, scene
 from PIL import Image
 
-from curator.dedup import FastBatchDeduplicator, signature_and_date, signature_similarity
+from curator.dedup import FastBatchDeduplicator, signature_and_date
 
 
 def reframed(shift):
@@ -24,7 +24,7 @@ def lookalikes():
 
 def similarity(folder):
     (a, _), (b, _) = (signature_and_date(p) for p in sorted(folder.glob('*.jpg')))
-    return signature_similarity(a, b)
+    return 1 - np.count_nonzero(a != b) / a.size
 
 
 def test_identical_photos_collapse(tmp_path, dedup):
