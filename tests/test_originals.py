@@ -4,6 +4,9 @@ change anything in it."""
 import pytest
 from helpers import OLD_SIG_CACHE, blurred, raw_photo, save, scene, snapshot
 
+from curator import images
+from curator.ranking import AdvancedPhotoAnalyzer
+
 
 @pytest.fixture
 def folder(tmp_path):
@@ -48,7 +51,7 @@ def test_a_folder_without_write_permission(folder, output, cull, dedup, rank, ex
 @pytest.mark.parametrize('step, reader', [
     ('cull', 'imread_bgr'), ('dedup', 'imread_gray'), ('rank', None)])
 def test_a_stopped_run(folder, request, app, monkeypatch, step, reader):
-    owner, name = (app, reader) if reader else (app.AdvancedPhotoAnalyzer, 'analyze_image')
+    owner, name = (images, reader) if reader else (AdvancedPhotoAnalyzer, 'analyze_image')
     read = getattr(owner, name)
 
     def stop_then_read(*args):

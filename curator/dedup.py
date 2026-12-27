@@ -1,158 +1,63 @@
-#!/usr/bin/env python3
-"""
-Global Perceptual-Hash Deduplicator
-=========================================================================
-Replaces the old batch-local approach. Key properties:
+"""Which photos show the same shot.
 
-  • GLOBAL clustering — every photo is compared against the running set of
-    cluster representatives, not just the other photos in its 20-photo
-    batch. Burst shots that are far apart in the list (or that straddle a
-    batch boundary) are now caught.
-  • Robust signature — combines average-hash + horizontal/vertical
-    difference-hash (192 bits total). Dependency-free (PIL + numpy only);
-    optionally augmented by ORB confirmation on borderline pairs.
-  • EXIF burst awareness — photos taken within `burst_seconds` of each
-    other use a relaxed similarity bar, so a fast burst with subject
-    motion still collapses to one frame.
-  • Keeps the BEST frame per group (highest overall_score, then sharpest),
-    not just the first one encountered.
+  • GLOBAL grouping: every photo is compared with the best photo of every group,
+    so a burst is found however far apart its photos are in the list.
+  • The signature combines an average hash with a horizontal and a vertical
+    difference hash (192 bits in total).
+  • Photos taken within `burst_seconds` of each other need less similarity, so a
+    fast burst with a moving subject still becomes one group.
+  • If the similarity is borderline, ORB features have to confirm it.
+  • The sharpest photo of a group represents it.
 
-Backwards compatible: `deduplicate_batch()` still exists and now simply
-delegates to the global `deduplicate_all()`.
+The functions measure one photo. The class compares what they measured, and
+doesn't open any file itself.
 """
 
-import os
-import json
-import numpy as np
-from pathlib import Path
-from typing import List, Optional, Callable
-from dataclasses import dataclass, field
-from PIL import Image
 import logging
+import time
+from dataclasses import dataclass
+from typing import List, Optional
 
-try:
-    import cv2  # optional, only for borderline ORB confirmation
-    _HAVE_CV2 = True
-except Exception:
-    _HAVE_CV2 = False
+import cv2
+import numpy as np
+from PIL import Image
 
-logging.basicConfig(level=logging.INFO)
+from . import images
+
 logger = logging.getLogger(__name__)
 
 # Lookup table: number of set bits in each byte value 0..255. Used to compute
 # Hamming distance between packed signatures with a single vectorized indexing
-# + sum, instead of a Python loop over clusters.
+# + sum, instead of a Python loop over groups.
 _POPCOUNT = np.array([bin(i).count('1') for i in range(256)], dtype=np.uint16)
 
-
-@dataclass
-class SimilarityGroup:
-    """UI-compatible group: one group per cluster, best frame first."""
-    group_id: int
-    photos: list          # list of {'filename', 'path', 'score'}, best first
-    best_photo: dict
-    similarity_score: float
+_SIGNATURE_BITS = 192
 
 
-@dataclass
-class _Cluster:
-    rep: object                       # PhotoScore kept as representative (best)
-    members: list = field(default_factory=list)
-    sig: object = None                # signature of the representative
-    ts: Optional[float] = None        # EXIF capture time of representative
+# --------------------------------------------------------------------------- #
+#  Measuring one photo
+# --------------------------------------------------------------------------- #
+def signature_and_date(path):
+    """(192-bit perceptual signature: ahash(64) + dhash_h(64) + dhash_v(64),
+    capture date as written in the EXIF data). Either is None if there is none.
 
-
-class FastBatchDeduplicator:
-    """Global perceptual-hash deduplicator (name kept for compatibility)."""
-
-    def __init__(self, threshold=0.80, group_size=10, burst_seconds=3.0,
-                 use_orb_confirm=True, orb_confirm=0.30):
-        # threshold is on a 0..1 similarity scale (1.0 == identical)
-        self.threshold = float(threshold)
-        self.group_size = group_size          # unused; kept for API compat
-        self.burst_seconds = burst_seconds
-        # ORB inlier ratio required to CONFIRM a medium-similarity merge.
-        # Protects distinct scenes that merely share a low-res hash.
-        self.orb_confirm = orb_confirm
-        self.use_orb_confirm = use_orb_confirm and _HAVE_CV2
-        self._orb = cv2.ORB_create(nfeatures=300) if self.use_orb_confirm else None
-        # One reusable matcher instead of constructing a BFMatcher per pair.
-        self._bf = (cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
-                    if self.use_orb_confirm else None)
-        self._sig_cache = {}
-        # In-memory ORB descriptor cache (keyed by path), so a representative's
-        # features are computed at most once even if confirmed repeatedly.
-        self._orb_desc_cache = {}
-        # EXIF capture-time cache: avoids re-opening every image per add_photo.
-        self._ts_cache = {}
-        # Live/incremental clustering state (see add_photo / current_survivors).
-        self.clusters: List[_Cluster] = []
-        # Vectorized matching state, parallel to self.clusters[:self._count]:
-        #   _rep_bits  (cap, pb_len) uint8  — packed 192-bit rep signatures
-        #   _rep_ts    (cap,)        float64 — capture time (nan if unknown)
-        #   _rep_valid (cap,)        bool    — False where the rep had no sig
-        self._rep_bits = None
-        self._rep_ts = None
-        self._rep_valid = None
-        self._count = 0
-        self._pb_len = 24   # 192-bit signature → 24 packed bytes (see reset())
-        # Persistent on-disk signature cache, keyed by path+mtime+size, so
-        # re-running dedup on the same album is near-instant. Disable by
-        # passing disk_cache=None.
-        self._disk_cache_path = None
-        self._disk_cache = {}
-
-    def enable_disk_cache(self, cache_path):
-        """Load (and later persist) signatures from a JSON file on disk."""
-        self._disk_cache_path = Path(cache_path)
+    The date is the REAL one (DateTimeOriginal). Deliberately not the file's
+    date or the EXIF DateTime: those say when the file was copied or last
+    edited, so photos copied or exported together would look like one burst."""
+    try:
+        img = images.open_image_pil(path)
+    except Exception as e:           # each image library raises its own kinds
+        logger.warning(f"Signature failed for {path}: {e}")
+        return None, None
+    with img:
         try:
-            if self._disk_cache_path.exists():
-                with open(self._disk_cache_path) as f:
-                    self._disk_cache = json.load(f)
-                logger.info(f"Loaded {len(self._disk_cache)} cached signatures")
-        except Exception as e:
-            logger.warning(f"Could not load signature cache: {e}")
-            self._disk_cache = {}
-
-    def save_disk_cache(self):
-        if self._disk_cache_path is None:
-            return
-        try:
-            with open(self._disk_cache_path, 'w') as f:
-                json.dump(self._disk_cache, f)
-        except Exception as e:
-            logger.warning(f"Could not save signature cache: {e}")
-
-    @staticmethod
-    def _cache_key(image_path: str):
-        try:
-            st = os.stat(image_path)
-            return f"{image_path}|{int(st.st_mtime)}|{st.st_size}"
+            # 0x8769 = the Exif sub-IFD, 0x9003 = DateTimeOriginal
+            value = img.getexif().get_ifd(0x8769).get(0x9003)
+            date = str(value) if value else None
         except Exception:
-            return None
-
-    # ----------------------------------------------------------------- signatures
-    def _signature(self, image_path: str):
-        """192-bit perceptual signature: ahash(64) + dhash_h(64) + dhash_v(64)."""
-        if image_path in self._sig_cache:
-            return self._sig_cache[image_path]
-        # On-disk cache hit (survives across runs).
-        ckey = self._cache_key(image_path)
-        if ckey is not None and ckey in self._disk_cache:
-            try:
-                v = self._disk_cache[ckey]
-                if isinstance(v, str):     # compact hex format (48 chars)
-                    sig = np.unpackbits(
-                        np.frombuffer(bytes.fromhex(v), np.uint8)).astype(bool)
-                else:                      # legacy list-of-ints format
-                    sig = np.array(v, dtype=bool)
-                self._sig_cache[image_path] = sig
-                return sig
-            except Exception:
-                pass
+            date = None
         try:
-            from .images import open_image_pil
-            img = open_image_pil(image_path).convert('L')   # RAW-aware
+            img = img.convert('L')
             # average hash: 8x8
             a = np.asarray(img.resize((8, 8), Image.BILINEAR), dtype=np.float32)
             ahash = (a > a.mean()).flatten()
@@ -162,189 +67,146 @@ class FastBatchDeduplicator:
             # difference hash vertical: 8x9 -> compare adjacent rows
             dv = np.asarray(img.resize((8, 9), Image.BILINEAR), dtype=np.float32)
             dhash_v = (dv[1:, :] > dv[:-1, :]).flatten()
-            sig = np.concatenate([ahash, dhash_h, dhash_v]).astype(bool)
         except Exception as e:
-            logger.warning(f"Signature failed for {image_path}: {e}")
-            sig = None
-        self._sig_cache[image_path] = sig
-        if ckey is not None and sig is not None:
-            # Hex-packed (24 bytes → 48 chars) — ~13x smaller than the old
-            # list-of-ints JSON and much faster to load/save.
-            self._disk_cache[ckey] = np.packbits(sig).tobytes().hex()
-        return sig
+            logger.warning(f"Signature failed for {path}: {e}")
+            return None, date
+    return np.concatenate([ahash, dhash_h, dhash_v]).astype(bool), date
 
-    @staticmethod
-    def _sig_similarity(s1, s2) -> float:
-        if s1 is None or s2 is None:
-            return 0.0
-        # 1 - normalized hamming distance
-        return 1.0 - float(np.count_nonzero(s1 != s2)) / s1.size
 
-    def _capture_time(self, image_path: str) -> Optional[float]:
-        """REAL EXIF capture time (DateTimeOriginal) as epoch seconds, or None.
+def capture_time(date) -> Optional[float]:
+    """An EXIF date in seconds, or None. Depends on the computer's time zone,
+    so only the text is saved."""
+    try:
+        return time.mktime(time.strptime(date, "%Y:%m:%d %H:%M:%S"))
+    except (TypeError, ValueError, OverflowError):
+        return None
 
-        Deliberately does NOT fall back to file mtime or to EXIF DateTime:
-        those say when the file was copied or last edited, so photos copied or
-        exported together would be wrongly treated as one giant burst. Burst
-        detection must rely only on genuine capture time."""
-        if image_path in self._ts_cache:
-            return self._ts_cache[image_path]
-        result = None
-        try:
-            from .images import open_image_pil
-            img = open_image_pil(image_path)   # RAW-aware (EXIF from preview)
-            # 0x8769 = the Exif sub-IFD, 0x9003 = DateTimeOriginal
-            val = img.getexif().get_ifd(0x8769).get(0x9003)
-            if val:
-                import time as _t
-                result = _t.mktime(_t.strptime(str(val), "%Y:%m:%d %H:%M:%S"))
-        except Exception:
-            result = None
-        self._ts_cache[image_path] = result
-        return result
 
-    def _sort_key_time(self, image_path: str) -> float:
-        """Ordering only (capture time, else mtime). Never used for bursts."""
-        t = self._capture_time(image_path)
-        if t is not None:
-            return t
-        try:
-            return os.path.getmtime(image_path)
-        except Exception:
-            return 0.0
+def orb_features(path):
+    """(number of keypoints, descriptors or None), or None if unreadable."""
+    img = images.imread_gray(path)   # RAW-aware
+    if img is None:
+        return None
+    h = img.shape[0]
+    if h > 480:
+        img = cv2.resize(img, None, fx=480 / h, fy=480 / h)
+    keypoints, descriptors = cv2.ORB_create(nfeatures=300).detectAndCompute(img, None)
+    return len(keypoints), descriptors
 
-    def _orb_descriptors(self, path: str):
-        """ORB keypoint-count + descriptors for an image, cached by path so a
-        representative's features are computed at most once."""
-        cached = self._orb_desc_cache.get(path)
-        if cached is not None:
-            return cached
-        result = (0, None)
-        try:
-            from .images import imread_gray
-            img = imread_gray(path)   # RAW-aware
-            if img is not None:
-                h = img.shape[0]
-                if h > 480:
-                    img = cv2.resize(img, None, fx=480 / h, fy=480 / h)
-                k, d = self._orb.detectAndCompute(img, None)
-                result = (len(k) if k is not None else 0, d)
-        except Exception:
-            result = (0, None)
-        self._orb_desc_cache[path] = result
-        return result
 
-    def _orb_similarity(self, p1: str, p2: str) -> float:
-        """Borderline confirmation only. Returns inlier ratio 0..1.
-        Descriptors are cached per path (see _orb_descriptors)."""
-        if not self.use_orb_confirm:
-            return 0.0
-        try:
-            n1, d1 = self._orb_descriptors(p1)
-            n2, d2 = self._orb_descriptors(p2)
-            if d1 is None or d2 is None or len(d1) == 0 or len(d2) == 0:
-                return 0.0
-            matches = self._bf.match(d1, d2)
-            if not matches:
-                return 0.0
-            good = sum(1 for m in matches if m.distance < 40)
-            return good / max(min(n1, n2), 1)
-        except Exception:
-            return 0.0
+# --------------------------------------------------------------------------- #
+#  Comparing photos
+# --------------------------------------------------------------------------- #
+def signature_similarity(s1, s2) -> float:
+    """1 - normalized hamming distance"""
+    return 1.0 - float(np.count_nonzero(s1 != s2)) / s1.size
 
-    # ----------------------------------------------------------------- scoring
-    @staticmethod
-    def _quality(score) -> float:
-        """Higher == better frame to keep. Ranking-driven: the photo's overall
-        rank score decides the survivor, with sharpness only as a tiebreaker."""
-        overall = getattr(score, 'overall_score', 0.0) or 0.0
-        focus = getattr(score, 'focus', 0.0) or 0.0
-        return overall * 1.0 + focus * 0.05
 
-    # ----------------------------------------------------------------- core
-    def reset(self):
-        """Clear incremental clustering state before a new run."""
-        self.clusters = []
-        self._rep_bits = None
-        self._rep_ts = None
-        self._rep_valid = None
+@dataclass
+class Cluster:
+    best: str                 # the photo that represents the group
+    sharpness: float          # of the best photo
+    members: list             # names, in the order in which they were added
+    left_out: bool            # has only photos that can't be selected
+
+
+class FastBatchDeduplicator:
+    """Groups photos by similarity, one photo at a time."""
+
+    def __init__(self, threshold=0.80, features=lambda name: None, burst_seconds=3.0,
+                 orb_confirm=0.30):
+        # threshold is on a 0..1 similarity scale (1.0 == identical)
+        self.threshold = float(threshold)
+        self.burst_seconds = burst_seconds
+        # Supplies what orb_features() returned for a photo.
+        self.features = features
+        # ORB inlier ratio required to CONFIRM a medium-similarity merge.
+        # Protects distinct scenes that merely share a low-res hash.
+        self.orb_confirm = orb_confirm
+        self._matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
+        self._features = {}          # the best photo of a group is often needed again
+        self.clusters: List[Cluster] = []
+        self.group_of = {}           # name: its Cluster
+        # Vectorized matching state, parallel to self.clusters[:self._count]:
+        #   _rep_bits  (cap, 24) uint8   — packed signatures of the best photos
+        #   _rep_ts    (cap,)    float64 — capture time (nan if unknown)
+        #   _rep_valid (cap,)    bool    — False where there is no signature
+        self._rep_bits = np.zeros((0, _SIGNATURE_BITS // 8), dtype=np.uint8)
+        self._rep_ts = np.zeros(0, dtype=np.float64)
+        self._rep_valid = np.zeros(0, dtype=bool)
         self._count = 0
-        # Signature is a fixed 192-bit vector → 24 packed bytes. Setting this
-        # up front (rather than lazily from the first image) keeps the matching
-        # arrays correctly sized even when the very first photo has no signature
-        # (e.g. a corrupt/non-image file), which previously caused a zero-width
-        # array and a broadcast crash on the next valid photo.
-        self._pb_len = 24
+
+    def _orb_similarity(self, a, b) -> float:
+        """Borderline confirmation only. Returns inlier ratio 0..1."""
+        for name in (a, b):
+            if name not in self._features:
+                self._features[name] = self.features(name) or (0, None)
+        (n1, d1), (n2, d2) = self._features[a], self._features[b]
+        if d1 is None or d2 is None or len(d1) == 0 or len(d2) == 0:
+            return 0.0
+        good = sum(1 for m in self._matcher.match(d1, d2) if m.distance < 40)
+        return good / max(min(n1, n2), 1)
 
     def _ensure_capacity(self):
-        """Grow the parallel rep arrays (amortized doubling) if full."""
-        cap = 0 if self._rep_bits is None else self._rep_bits.shape[0]
+        """Grow the parallel arrays (amortized doubling) if full."""
+        cap = len(self._rep_bits)
         if self._count < cap:
             return
-        new_cap = max(64, cap * 2)
-        nb = np.zeros((new_cap, self._pb_len), dtype=np.uint8)
-        nt = np.full(new_cap, np.nan, dtype=np.float64)
-        nv = np.zeros(new_cap, dtype=bool)
-        if cap:
-            nb[:cap] = self._rep_bits
-            nt[:cap] = self._rep_ts
-            nv[:cap] = self._rep_valid
-        self._rep_bits, self._rep_ts, self._rep_valid = nb, nt, nv
+        more = max(64, cap)
+        self._rep_bits = np.concatenate(
+            [self._rep_bits, np.zeros((more, self._rep_bits.shape[1]), dtype=np.uint8)])
+        self._rep_ts = np.concatenate([self._rep_ts, np.full(more, np.nan)])
+        self._rep_valid = np.concatenate([self._rep_valid, np.zeros(more, dtype=bool)])
 
-    def _new_cluster(self, score, sig, ts, packed):
-        """Append a fresh cluster and its parallel matching row."""
-        i = self._count
-        self._ensure_capacity()
+    def _represent(self, i, packed, ts):
+        """The matching row of group i: that of its best photo."""
+        self._rep_valid[i] = packed is not None
         if packed is not None:
             self._rep_bits[i] = packed
-            self._rep_valid[i] = True
-        else:
-            self._rep_valid[i] = False
         self._rep_ts[i] = ts if ts is not None else np.nan
-        self.clusters.append(_Cluster(rep=score, members=[score],
-                                      sig=sig, ts=ts))
-        self._count += 1
 
-    def add_photo(self, score) -> bool:
-        """Assign ONE photo to the global cluster set (incremental, live).
+    def add_photo(self, name, sharpness, signature, ts, left_out=False) -> bool:
+        """Put ONE photo in a group. Compares it with the best photo of every
+        group at once (one NumPy XOR + popcount), so the time grows about
+        linearly with the number of groups.
 
-        Compares against every existing cluster representative — not a local
-        window — so duplicates are caught no matter how far apart they arrive.
-        The comparison is vectorized (one NumPy XOR + popcount against ALL
-        cluster reps at once), so cost grows ~linearly with cluster count
-        instead of the old Python per-cluster loop.
+        Add the photos that can be selected first. A photo that is `left_out`
+        can join their groups, but never represents one of them.
 
-        Returns True if this photo started a new cluster (i.e. it's currently
-        a unique survivor), False if it was folded into an existing one.
-        """
-        sig = self._signature(score.path)
-        ts = self._capture_time(score.path)   # None unless real EXIF present
+        Returns True if the photo started a new group."""
+        packed = None if signature is None else np.packbits(signature)
+        found = self._find(name, packed, ts)
+        if found is None:
+            self._ensure_capacity()
+            self._represent(self._count, packed, ts)
+            self.clusters.append(Cluster(name, sharpness, [name], left_out))
+            self.group_of[name] = self.clusters[-1]
+            self._count += 1
+            return True
+        c = self.clusters[found]
+        c.members.append(name)
+        self.group_of[name] = c
+        if sharpness > c.sharpness and left_out == c.left_out:
+            c.best, c.sharpness = name, sharpness
+            self._represent(found, packed, ts)
+        return False
+
+    def _find(self, name, packed, ts):
+        """The index of the group that the photo belongs to, or None."""
+        # No groups yet, or this photo has no signature → it can't match.
+        if self._count == 0 or packed is None:
+            return None
         burst_thresh = max(0.62, self.threshold - 0.12)
         # At/above this hash similarity the frames are effectively identical;
         # merge with no further checks. Below it, a merge must be justified.
         hard_merge = max(0.92, self.threshold)
 
-        packed = None
-        if sig is not None:
-            packed = np.packbits(sig)
-            # Defensive: if the packed width ever disagrees with the matching
-            # matrix, don't risk a broadcast error — treat as a new cluster.
-            if packed.shape[0] != self._pb_len:
-                self._new_cluster(score, sig, ts, None)
-                return True
-
-        # No clusters yet, or this photo has no signature → it can't match.
-        if self._count == 0 or packed is None:
-            self._new_cluster(score, sig, ts, packed)
-            return True
-
         n = self._count
-        bits = self._rep_bits[:n]
         # Vectorized Hamming distance: XOR packed bytes, popcount, sum per row.
-        dist = _POPCOUNT[bits ^ packed].sum(axis=1)
-        sims = 1.0 - dist / float(sig.size)
+        dist = _POPCOUNT[self._rep_bits[:n] ^ packed].sum(axis=1)
+        sims = 1.0 - dist / float(_SIGNATURE_BITS)
 
-        # Per-cluster bar: relaxed for EXIF-timed bursts, strict otherwise.
+        # Per-group bar: relaxed for EXIF-timed bursts, strict otherwise.
         if ts is not None:
             time_close = (~np.isnan(self._rep_ts[:n])) & \
                          (np.abs(self._rep_ts[:n] - ts) <= self.burst_seconds)
@@ -352,104 +214,17 @@ class FastBatchDeduplicator:
             time_close = np.zeros(n, dtype=bool)
         bar = np.where(time_close, burst_thresh, self.threshold)
         cand = (sims >= bar) & self._rep_valid[:n]
-
         if not cand.any():
-            self._new_cluster(score, sig, ts, packed)
-            return True
+            return None
 
         # Best candidate by hash similarity.
         cand_idx = np.nonzero(cand)[0]
         best = int(cand_idx[np.argmax(sims[cand_idx])])
-        best_sim = float(sims[best])
-
-        if best_sim >= hard_merge or bool(time_close[best]):
-            merge = True                       # near-identical, or a timed burst
-        elif self.use_orb_confirm:
-            # Medium hash similarity from a non-burst pair is exactly the case
-            # that wrongly dropped beautiful, distinct scenes. Confirm ONLY the
-            # single best candidate with ORB (instead of every candidate).
-            merge = (self._orb_similarity(score.path, self.clusters[best].rep.path)
-                     >= self.orb_confirm)
-        else:
-            merge = True                       # no cv2 available -> old behavior
-
-        if not merge:
-            self._new_cluster(score, sig, ts, packed)
-            return True
-
-        c = self.clusters[best]
-        c.members.append(score)
-        if self._quality(score) > self._quality(c.rep):
-            c.rep = score                      # promote the sharper/better frame
-            c.sig = sig
-            c.ts = ts
-            self._rep_bits[best] = packed
-            self._rep_ts[best] = ts if ts is not None else np.nan
-        return False
-
-    def current_survivors(self) -> List:
-        """One best frame per cluster, in the order clusters were created."""
-        return [c.rep for c in self.clusters]
-
-    def deduplicate_all(self, photo_scores: List,
-                        progress_callback: Optional[Callable] = None) -> List:
-        """Cluster the ENTIRE set globally; return one best frame per cluster."""
-        if not photo_scores:
-            return []
-
-        # Process in capture order so bursts are adjacent (helps the EXIF rule).
-        items = list(photo_scores)
-        try:
-            items.sort(key=lambda s: (self._sort_key_time(s.path), s.path))
-        except Exception:
-            pass
-
-        self.reset()
-        total = len(items)
-        for i, score in enumerate(items):
-            if progress_callback and (i % 5 == 0 or i == total - 1):
-                progress_callback(int(i / total * 100),
-                                  f"Comparing {i + 1}/{total} · "
-                                  f"{len(self.clusters)} unique so far")
-            self.add_photo(score)
-
-        survivors = self.current_survivors()
-        removed = total - len(survivors)
-        logger.info(f"Global dedup: {total} → {len(survivors)} unique "
-                    f"({removed} duplicates removed across {len(self.clusters)} clusters)")
-        self.last_clusters = self.clusters
-        return survivors
-
-    def deduplicate_batch(self, photo_scores: List) -> List:
-        """Backwards-compatible shim — now delegates to the global pass."""
-        return self.deduplicate_all(photo_scores)
-
-    def cluster_similar_photos(self, photo_scores: List,
-                               progress_callback: Optional[Callable] = None
-                               ) -> List[SimilarityGroup]:
-        """UI-compatible adapter. Runs the global dedup, then returns one
-        SimilarityGroup per cluster (best frame first), matching the shape the
-        old SimilarityDetector produced so photo_dedup_ui.py needs no rework."""
-        self.deduplicate_all(photo_scores, progress_callback)
-
-        groups: List[SimilarityGroup] = []
-        for cluster in getattr(self, 'last_clusters', []):
-            members = sorted(
-                cluster.members,
-                key=lambda s: self._quality(s),
-                reverse=True,
-            )
-            photos = [{
-                'filename': getattr(m, 'filename', Path(m.path).name),
-                'path': m.path,
-                'score': round(getattr(m, 'overall_score', 0.0) or 0.0, 1),
-            } for m in members]
-            groups.append(SimilarityGroup(
-                group_id=len(groups),
-                photos=photos,
-                best_photo=photos[0],
-                similarity_score=1.0,
-            ))
-
-        self.save_disk_cache()
-        return groups
+        if sims[best] >= hard_merge or time_close[best]:
+            return best                        # near-identical, or a timed burst
+        # Medium hash similarity from a non-burst pair is exactly the case
+        # that wrongly dropped beautiful, distinct scenes. Confirm ONLY the
+        # single best candidate with ORB (instead of every candidate).
+        if self._orb_similarity(name, self.clusters[best].best) >= self.orb_confirm:
+            return best
+        return None

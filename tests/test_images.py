@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw
 from PIL.TiffImagePlugin import IFDRational
 
 from curator import images
+from curator.decide import classify_sharpness
 from curator.sharpness import region_sharpness, sharpness_score
 
 FORMATS = ('jpg', 'jpeg', 'png', 'tif', 'tiff', 'bmp', 'webp', 'heic', 'heif', 'hif')
@@ -170,8 +171,8 @@ def test_a_sharp_subject_on_a_soft_background_is_sharp(tmp_path, cull):
     (53, 70, True, ('blurry', False)),
     (54, 70, False, ('blurry', False)),
 ])
-def test_tiers(app, sharpness, quality, rescue, expected):
-    assert app.classify_sharpness(sharpness, quality, 90, 230, 70, rescue) == expected
+def test_tiers(sharpness, quality, rescue, expected):
+    assert classify_sharpness(sharpness, quality, 90, 230, 70, rescue) == expected
 
 
 def test_stricter_culling_rejects_more(tmp_path, cull):
