@@ -188,8 +188,9 @@ def _safe_image_path(raw):
         return None
     for root in roots:
         # Match the resolved file against each allowed root. The os.sep guard
-        # prevents '/photos-evil' from matching an allowed '/photos'.
-        if real == root or real.startswith(root + os.sep):
+        # prevents '/photos-evil' from matching an allowed '/photos'. A drive
+        # root ('E:\\') already ends in one, so don't add a second.
+        if real == root or real.startswith(root.rstrip(os.sep) + os.sep):
             return p
     return None
 
@@ -461,6 +462,8 @@ def native_folder_dialog(prompt="Select a folder"):
     try:
         if os.name == 'nt':
             ps = (
+                # Else accented folder names arrive in the console code page.
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
                 "Add-Type -AssemblyName System.Windows.Forms;"
                 "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
                 f"$d.Description = '{prompt}';"
@@ -469,11 +472,11 @@ def native_folder_dialog(prompt="Select a folder"):
             )
             out = subprocess.run(
                 ['powershell', '-NoProfile', '-STA', '-Command', ps],
-                capture_output=True, text=True, timeout=300,
+                capture_output=True, encoding='utf-8-sig', timeout=300,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             path = out.stdout.strip()
             if path:
-                return path.rstrip('\\')
+                return str(Path(path))  # 'E:\\' must keep its backslash
             return None
         script = f'POSIX path of (choose folder with prompt "{prompt}")'
         out = subprocess.run(['osascript', '-e', script],
@@ -1328,8 +1331,8 @@ function sdLabel(p){const parts=p.split(/[\\/]/).filter(Boolean);
 function loadShortcuts(){fetch('/api/shortcuts').then(r=>r.json()).then(d=>{
   let h='';(d.sd||[]).forEach(o=>{const p=(typeof o==='string')?o:o.path;
     const br=(o&&o.brand)?(' · '+o.brand):'';
-    h+=`<button class="shortcut" data-p="${p}"><span class="tag sd">SD${br}</span>${sdLabel(p)}</button>`;});
-  (d.recent||[]).slice(0,4).forEach(p=>h+=`<button class="shortcut" data-p="${p}"><span class="tag recent">RECENT</span>${sdLabel(p)}</button>`);
+    h+=`<button class="shortcut" data-p="${esc(p)}"><span class="tag sd">SD${br}</span>${esc(sdLabel(p))}</button>`;});
+  (d.recent||[]).slice(0,4).forEach(p=>h+=`<button class="shortcut" data-p="${esc(p)}"><span class="tag recent">RECENT</span>${esc(sdLabel(p))}</button>`);
   if(d.rawpy===false)h=`<div style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;`
     +`padding:8px 10px;font-size:11px;line-height:1.5;margin-bottom:6px">⚠️ <b>RAW support off</b> — `
     +`rawpy is not installed, so CR2/NEF/ARW/DNG files are skipped.<br>`
@@ -1716,18 +1719,19 @@ function showLb(){
   }else{side.style.display='block';side.innerHTML=`<h3>${currentStep==='cull'?'Sharpness':'Photo'}</h3><div style="font-size:13px;opacity:.85">${esc(p.name)}</div><div style="font-size:26px;font-weight:700;margin-top:8px">${p.score!=null?p.score:''}</div>`;}
   loadExif(p.path,side);
 }
+/* val is HTML: pass anything read from the photo through esc() first */
 function exifRow(label,val){return `<div class="exrow"><span class="lab">${label}</span><span class="val">${val}</span></div>`;}
 function loadExif(path,side){
   const token=path;side.dataset.exifToken=token;
   fetch('/api/exif?path='+encodeURIComponent(path)).then(r=>r.json()).then(e=>{
     if(side.dataset.exifToken!==token)return; // user moved on
     let rows='',wantMap=null;
-    if(e.date)rows+=exifRow('Date',e.date);
-    if(e.time)rows+=exifRow('Time',(e.time||'').split('+')[0]);
-    if(e.camera)rows+=exifRow('Camera',e.camera);
-    if(e.lens)rows+=exifRow('Lens',e.lens);
+    if(e.date)rows+=exifRow('Date',esc(e.date));
+    if(e.time)rows+=exifRow('Time',esc(e.time.split('+')[0]));
+    if(e.camera)rows+=exifRow('Camera',esc(e.camera));
+    if(e.lens)rows+=exifRow('Lens',esc(e.lens));
     const settings=[e.focal,e.aperture,e.shutter,e.iso].filter(Boolean)
-      .map(s=>`<span style="white-space:nowrap">${s}</span>`).join(' · ');
+      .map(s=>`<span style="white-space:nowrap">${esc(s)}</span>`).join(' · ');
     if(settings)rows+=exifRow('Settings',settings);
     if(e.lat!=null&&e.lon!=null){
       const c=e.lat.toFixed(5)+',&nbsp;'+e.lon.toFixed(5);

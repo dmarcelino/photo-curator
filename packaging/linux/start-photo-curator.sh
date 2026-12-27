@@ -1,7 +1,7 @@
 #!/bin/bash
 # Photo Curator v@VERSION@ — Linux offline launcher (bundled Python, nothing installed).
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT=5014
+PORT="${PHOTOCURATOR_PORT:-5014}"
 URL="http://127.0.0.1:$PORT"
 PY="$DIR/python/bin/python3"
 

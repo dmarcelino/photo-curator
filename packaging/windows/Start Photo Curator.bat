@@ -7,7 +7,7 @@ set "PY=%~dp0python\python.exe"
 set "PYTHONPATH=%~dp0libs"
 set "PYTHONDONTWRITEBYTECODE=1"
 set "PHOTOCURATOR_PORT=5014"
-set "URL=http://127.0.0.1:5014"
+set "URL=http://127.0.0.1:%PHOTOCURATOR_PORT%"
 
 if not exist "%PY%" (
   echo.
@@ -36,7 +36,7 @@ popd
 set /a tries=0
 :wait
 timeout /t 1 /nobreak >nul
-powershell -NoProfile -Command "try { (New-Object Net.Sockets.TcpClient('127.0.0.1',5014)).Close(); exit 0 } catch { exit 1 }" >nul 2>&1
+powershell -NoProfile -Command "try { (New-Object Net.Sockets.TcpClient('127.0.0.1',%PHOTOCURATOR_PORT%)).Close(); exit 0 } catch { exit 1 }" >nul 2>&1
 if %errorlevel%==0 goto ready
 set /a tries+=1
 if %tries% lss 90 goto wait
@@ -59,4 +59,4 @@ echo   To quit: close this window, or press Ctrl-C.
 echo.
 start "" "%URL%"
 echo   --- log ---
-powershell -NoProfile -Command "Get-Content -Path '%LOG%' -Wait -Tail 5"
+powershell -NoProfile -Command "Get-Content -LiteralPath $env:LOG -Wait -Tail 5"

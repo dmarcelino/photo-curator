@@ -45,15 +45,19 @@ server hardening (the app is single-user and loopback-only).
 
 ## Verifying your download
 
-Each release ships a SHA-256 checksum (see `CHECKSUMS.txt`). Verify before
-running:
+Each release has a `CHECKSUMS-bundles.txt` with the SHA-256 checksum of every
+download. Save it next to your download and verify before running:
 
 ```bash
 # macOS
-shasum -a 256 -c CHECKSUMS.txt
+shasum -a 256 --ignore-missing -c CHECKSUMS-bundles.txt
 # Linux
-sha256sum -c CHECKSUMS.txt
+sha256sum --ignore-missing -c CHECKSUMS-bundles.txt
 ```
+
+On Windows, run `Get-FileHash <file>` in PowerShell and compare the result.
+
+`CHECKSUMS.txt` is for the files in this repository, not for release downloads.
 
 If the checksum does not match, do not run the file — re-download from the
 official source.

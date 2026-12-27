@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# If a tag is moved mid-build, only the newest run may fill its release.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: ${{ matrix.target }}
