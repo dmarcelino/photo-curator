@@ -927,7 +927,7 @@ def build_topn(weights=None, topn=None):
 def run_rank(folder, ftype='all', pair='both'):
     s = state['rank']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'scores': [], 'total': 0, 'analyzed': 0})
+              'scores': [], 'total': 0, 'analyzed': 0, 'src_folder': str(folder)})
     state['excluded'] = set()
     try:
         # Prefer a COMPLETED Dedup on this folder, then a COMPLETED Cull on this
@@ -2252,7 +2252,7 @@ def _is_earlier_export(f, folder, topn):
 def api_export():
     data = request.get_json() or {}
     topn = int(data.get('topn', state['topn']))
-    folder = state.get('folder')
+    folder = state['rank'].get('src_folder')   # state['folder'] follows Browse
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'No valid folder'}), 400
     top = build_topn(topn=topn)
@@ -2337,7 +2337,7 @@ def crop_to_phone(img, target_w=WALLPAPER_W, target_h=WALLPAPER_H):
 def api_export_phonebg():
     """Export flagged wallpapers: an Original/ full-res copy and a Wallpaper/
     1290x2796 (universal 19.5:9) center-cropped version, into a PhoneBG/ folder."""
-    folder = state.get('folder')
+    folder = state['rank'].get('src_folder')
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'No valid folder'}), 400
     # Only export flagged photos that are still in the current TOP N.

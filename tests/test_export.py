@@ -19,7 +19,7 @@ def folder(tmp_path, app):
     values = {'a.jpg': dict(sharpness=90, color=10),
               'b.heic': dict(sharpness=50, color=70),
               'raw.rw2': dict(sharpness=70, color=70, composition=50)}
-    app.state['folder'] = str(tmp_path)
+    app.state['rank']['src_folder'] = str(tmp_path)
     app.state['rank']['scores'] = [PhotoScoreV3(name, str(path), **values[name])
                                    for name, path in paths.items()]
     return tmp_path
@@ -153,6 +153,20 @@ def test_earlier_copies_of_a_since_moved_photo_are_replaced(folder, client):
 def test_a_photo_deleted_since_ranking_is_skipped(folder, client):
     (folder / 'raw.rw2').unlink()
     assert export(client, 3)['copied'] == 2
+
+
+def test_exports_go_to_the_ranked_folder(tmp_path, rank, client, app, monkeypatch):
+    ranked, other = tmp_path / 'ranked', tmp_path / 'other'
+    save(ranked / 'a.jpg', scene(1))
+    other.mkdir()
+    rank(ranked)
+    monkeypatch.setattr(app, 'native_folder_dialog', lambda prompt: str(other))
+    client.post('/api/browse')
+    assert export(client, 1)['dest'] == str(ranked / 'TOP_1')
+    client.post('/api/toggle-phonebg', json={'path': str(ranked / 'a.jpg')})
+    result = client.post('/api/export-phonebg', json={}).json
+    assert (result['copied'], result['dest']) == (1, str(ranked / 'PhoneBG'))
+    assert snapshot(other) == {}
 
 
 def test_export_without_a_folder(client):
