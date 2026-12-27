@@ -3,7 +3,7 @@
 ## 1. Safety net and package
 
 - [ ] 1.1 Add a test that records today's tiers, groups and TOP N with scores for a generated folder with sharp, soft, blurry, similar, HEIC and RAW photos. Verify that it passes on the unchanged code on macOS, Windows and Linux
-- [ ] 1.2 Record in `design.md` how long Cull, Dedup and Rank take today for 250 generated 12-megapixel photos, a third of them blurry or similar, together with the command that was used
+- [x] 1.2 Record in `design.md` how long Cull, Dedup and Rank take today for 250 generated 12-megapixel photos, a third of them blurry or similar, together with the command that was used
 - [ ] 1.3 Move `raw_loader.py`, `photo_dedup_batch.py`, `photo_ranking_v3.py` and `photo_export.py` into `curator/` without other changes, and adapt imports. Verify that the full test suite passes and Git shows the files as renamed
 - [ ] 1.4 Move the sharpness functions, listing, file types, pairs and folder checks from `photo_curator.py` into `curator/`. Verify that the full test suite passes, and with a new test that importing any module of the package doesn't load Flask or `photo_curator`
 - [ ] 1.5 Include the package in `packaging/build.py`, and update `CHECKSUMS.txt` for the moved files. Verify that the source and Mac bundles build and pass `packaging/smoke_test.py`

@@ -174,3 +174,15 @@ If SQLite reports that the file isn't a database or is corrupt, the app renames 
 Nothing is converted. Signatures from the temporary folder are measured again. Manual marks in the temporary folder are not taken over, because they come from code that was merged on 2026-12-27 and never released.
 
 Going back to the earlier version needs no steps: it ignores the data folder and measures again.
+
+## Measurements
+
+250 generated photos of 12 megapixels, of which 41 are blurry and 41 similar to another. A Mac with Apple silicon, Python 3.9. Median of three runs that each differed by at most 0.2 s.
+
+```bash
+python tests/benchmark.py <folder for the photos> --app <folder with the version to time>
+```
+
+| Version | Cull | Dedup | Rank | TOP N final after | Everything done after |
+|---|---|---|---|---|---|
+| Before this change (`9557a2f`) | 5.6 s | 6.7 s | 4.9 s | 17.3 s | 17.3 s |

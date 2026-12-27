@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Time Cull, Dedup and Rank on 250 generated 12-megapixel photos, a third of
+them blurry or similar to another. Not a test: pytest doesn't collect it.
+
+    python tests/benchmark.py <folder for the photos> [--app <folder of the app>]
+
+Generates the photos the first time. With --app, another version of the app can
+be timed on the same photos. Its data goes to a new temporary folder; pass
+--data <folder> twice in a row to time a second run.
+"""
+
+import argparse
+import logging
+import os
+import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+COUNT, SIZE = 250, (4000, 3000)
+
+
+def make_photo(job):
+    folder, i = job
+    sys.path.insert(0, str(HERE))
+    from helpers import add_details, blurred, save, scene
+    from PIL import Image
+    kind = i % 6            # 4 and 5: a blurry photo, and one like the photo before
+    seed = i - 5 if kind == 5 else i
+    img = scene(seed, (1000, 750))
+    if kind == 5:
+        img = img.crop((8, 6, 1000, 750))
+    if kind == 4:
+        img = blurred(img, 8)
+    img = img.resize(SIZE, Image.Resampling.BICUBIC)
+    if kind != 4:
+        img = add_details(img, seed + 1000, count=300, largest=200)
+    save(folder / f'{i:03d}.jpg', img)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('photos', type=Path)
+    parser.add_argument('--app', type=Path, default=HERE.parent)
+    parser.add_argument('--data', default=None)
+    args = parser.parse_args()
+
+    args.photos.mkdir(parents=True, exist_ok=True)
+    jobs = [(args.photos, i) for i in range(COUNT) if not (args.photos / f'{i:03d}.jpg').exists()]
+    if jobs:
+        with ProcessPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) // 2)) as pool:
+            list(pool.map(make_photo, jobs))
+
+    os.environ['PHOTOCURATOR_DATA'] = args.data or tempfile.mkdtemp()
+    sys.path.insert(0, str(args.app.resolve()))
+    import photo_curator as app
+    logging.disable(logging.INFO)
+    app.THUMB_DIR = Path(tempfile.mkdtemp())      # earlier versions keep signatures there
+    folder, times = str(args.photos.resolve()), {}
+
+    def timed(step, function, *options):
+        start = time.perf_counter()
+        function(folder, *options)
+        times[step] = time.perf_counter() - start
+        print(f'{step:<6}{times[step]:6.1f} s   {app.state[step]["status"]}')
+
+    timed('cull', app.run_cull, 1.0, True, True)
+    timed('dedup', app.run_dedup, 0.8)
+
+    # The TOP N is final once every photo that can be selected has a score.
+    final, start = [], time.perf_counter()
+
+    def wait_for_top():
+        rank = app.state['rank']
+        while not final:
+            if rank['total'] and len(rank['scores']) == rank['total']:
+                final.append(time.perf_counter() - start)
+            time.sleep(0.005)
+    app.state['rank'].update(total=0, scores=[])
+    waiting = threading.Thread(target=wait_for_top, daemon=True)
+    waiting.start()
+    timed('rank', app.run_rank)
+    waiting.join(timeout=5)
+    print(f'TOP N final after {times["cull"] + times["dedup"] + final[0]:.1f} s, '
+          f'everything done after {sum(times.values()):.1f} s')
+
+
+if __name__ == '__main__':
+    main()
