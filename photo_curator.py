@@ -23,9 +23,11 @@ Pure cv2 / numpy / Pillow + Flask. Fully offline. Port 5001.
 
 import os
 import io
+import re
 import json
 import time
 import shutil
+import filecmp
 import hashlib
 import logging
 import tempfile
@@ -45,7 +47,7 @@ from raw_loader import (RAW_EXTS, HAS_RAWPY, is_raw,
                         open_image_pil, imread_bgr, imread_gray)
 from photo_ranking_v3 import AdvancedPhotoAnalyzer
 from photo_dedup_batch import FastBatchDeduplicator
-from photo_file_organizer import PhotoOrganizer
+from photo_file_organizer import PhotoOrganizer, free_path
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -237,6 +239,12 @@ def collapse_raw_jpg_pairs(paths, prefer):
         else:
             keep.update(map(str, g))
     return [p for p in paths if str(p) in keep], collapsed
+
+
+def still_there(paths):
+    """The photos that are still on disk. Some may have been moved since an
+    earlier step listed them, for example to Duplicates/."""
+    return [Path(p) for p in paths if Path(p).is_file()]
 
 
 def fmt_of(path):
@@ -589,10 +597,12 @@ def run_cull(folder, strictness, adaptive, rescue_on):
               # complete=True only when cull runs to the end; a stopped cull must
               # not feed its partial survivor list into Dedup/Rank.
               'complete': False, 'src_folder': str(folder)})
+    _outdate_dedup(folder)
     try:
         images = list_images(folder)
         total = len(images) or 1
         items = []   # {name, path, region_s, q}
+        unread = []  # names of files that couldn't be decoded
 
         def thresholds():
             if adaptive and items:
@@ -651,10 +661,17 @@ def run_cull(folder, strictness, adaptive, rescue_on):
                     f"Soft {s['soft']} ({s['soft']/k*100:.0f}%) / "
                     f"Blurry {s['blurry']} ({s['blurry']/k*100:.0f}%)")
 
+        def _unread():
+            if not unread:
+                return ''
+            more = f" and {len(unread) - 3} more" if len(unread) > 3 else ''
+            return (f" · couldn't read {len(unread)} file{'s' if len(unread) > 1 else ''}: "
+                    f"{', '.join(unread[:3])}{more}")
+
         for idx, p in enumerate(images):
             if s.get('cancel'):
                 classify_all()
-                s['status'] = (f"Stopped at {idx}/{total} · {_tiers(idx)} · "
+                s['status'] = (f"Stopped at {idx}/{total} · {_tiers(idx)}{_unread()} · "
                                f"elapsed {_fmt(time.time()-t0)}")
                 return
             done = idx + 1
@@ -666,6 +683,8 @@ def run_cull(folder, strictness, adaptive, rescue_on):
                            f"{_tiers(done)} · elapsed {_fmt(elapsed)} · ETA {_fmt(eta)}")
             bgr = imread_bgr(str(p))       # RAW-aware
             if bgr is None:
+                logger.warning(f"Cull: couldn't read {p}")
+                unread.append(p.name)
                 continue
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             items.append({'name': p.name, 'path': str(p),
@@ -680,7 +699,7 @@ def run_cull(folder, strictness, adaptive, rescue_on):
         # button (mirrors the TOP-N export flow).
         s['progress'] = 100
         s['complete'] = True   # full pass finished — survivors are safe to chain
-        s['status'] = (f"Done in {_fmt(time.time()-t0)} · {_tiers(total)}"
+        s['status'] = (f"Done in {_fmt(time.time()-t0)} · {_tiers(total)}{_unread()}"
                        + (" · review, then Move blurry → Blurred/" if s['blurry'] else ""))
     except Exception as e:
         logger.error(f"cull failed: {e}", exc_info=True)
@@ -689,22 +708,38 @@ def run_cull(folder, strictness, adaptive, rescue_on):
         s['running'] = False
 
 
-def _relocate_for_status(path, now_kept):
+def _outdate_dedup(folder):
+    """Cull's keepers in this folder changed, so Rank must not use a Dedup that
+    was based on the old ones. Also reaches a Dedup that is still running."""
+    if state['dedup'].get('src_folder') == str(folder):
+        state['dedup']['outdated'] = True
+
+
+def _cull_photo(path):
+    """The Cull entry for a photo, or None. Also accepts the path the photo had
+    when it was culled, which an open page may still hold after a move."""
+    s = state['cull']
+    photos = s['photos']
+    folder = Path(s.get('src_folder') or '')
+    return (next((p for p in photos if p['path'] == path), None)
+            or next((p for p in photos if str(folder / p['name']) == path), None))
+
+
+def _relocate_for_status(photo, now_kept):
     """Keep disk in sync: kept (Sharp/Soft) live in the folder, Blurry go to
-    Blurred/. Soft is treated as kept — never auto-moved."""
-    folder = state.get('folder')
+    Blurred/. Soft is treated as kept — never auto-moved.
+    Returns the photo's path afterwards."""
+    path = photo['path']
+    # The culled folder: state['folder'] changes as soon as the user browses.
+    folder = state['cull'].get('src_folder')
     if not folder or not Path(folder).is_dir():
         return path
     folder = Path(folder)
     blurred = folder / "Blurred"
-    name = Path(path).name
-    cur = None
-    for cand in (Path(path), folder / name, blurred / name):
-        if cand.exists():
-            cur = cand
-            break
-    if cur is None:
-        return path
+    name = photo['name']   # as culled, whatever the file is called in Blurred/
+    cur = Path(path)
+    if not cur.exists():
+        return path        # never guess: another photo may have the same name
     if now_kept:
         target = folder
     else:
@@ -715,9 +750,7 @@ def _relocate_for_status(path, now_kept):
         return str(cur)
     try:
         target.mkdir(parents=True, exist_ok=True)
-        dst = target / name
-        if dst.exists():
-            dst = target / f"{cur.stem}_{int(time.time())}{cur.suffix}"
+        dst = free_path(target / name)
         shutil.move(str(cur), str(dst))
         logger.info(f"Moved {name} → {target.name}/ (status change)")
         return str(dst)
@@ -733,7 +766,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
     s = state['dedup']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
               'photos': [], 'groups': 0, 'kept_paths': [],
-              'complete': False, 'src_folder': str(folder)})
+              'complete': False, 'outdated': False, 'src_folder': str(folder)})
     try:
         # Chain off Cull's survivors ONLY if Cull finished a full pass on THIS
         # folder. A stopped/partial cull (or a cull of a different folder) must
@@ -742,7 +775,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
         chain_ok = (cull.get('complete') and cull.get('sharp_paths')
                     and cull.get('src_folder') == str(folder))
         if chain_ok:
-            paths = [Path(p) for p in cull['sharp_paths']]
+            paths = still_there(cull['sharp_paths'])
             logger.info(f"Dedup: chaining {len(paths)} Cull survivors")
         else:
             paths = list_images(folder)
@@ -900,21 +933,26 @@ def build_topn(weights=None, topn=None):
 def run_rank(folder, ftype='all', pair='both'):
     s = state['rank']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'scores': [], 'total': 0, 'analyzed': 0})
+              'scores': [], 'total': 0, 'analyzed': 0, 'src_folder': str(folder)})
     state['excluded'] = set()
     try:
         # Prefer a COMPLETED Dedup on this folder, then a COMPLETED Cull on this
-        # folder; otherwise rank the whole folder. Never chain off a partial run.
+        # folder; otherwise rank the whole folder. Never chain off a partial run,
+        # or off a Dedup from before the latest Cull decisions.
         dd, cull = state['dedup'], state['cull']
-        if dd.get('complete') and dd.get('kept_paths') and dd.get('src_folder') == str(folder):
-            paths = [Path(p) for p in dd['kept_paths']]
+        dedup_ok = (dd.get('complete') and dd.get('kept_paths')
+                    and dd.get('src_folder') == str(folder))
+        if dedup_ok and not dd.get('outdated'):
+            paths = still_there(dd['kept_paths'])
             chain = 'dedup survivors'
         elif cull.get('complete') and cull.get('sharp_paths') and cull.get('src_folder') == str(folder):
-            paths = [Path(p) for p in cull['sharp_paths']]
+            paths = still_there(cull['sharp_paths'])
             chain = 'sharp photos'
         else:
             paths = list_images(folder)
             chain = 'all photos'
+        if dedup_ok and dd.get('outdated'):
+            chain += ' · Cull changed, run Dedup again to leave out duplicates'
         # Honor the Cull file-type filter (RAW / JPG / specific format).
         if ftype and ftype != 'all':
             before = len(paths)
@@ -1835,7 +1873,7 @@ document.getElementById('exportBtn').onclick=function(){
   this.disabled=true;this.textContent='Exporting…';
   fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topn:parseInt((document.getElementById('topn')||{}).value)||50})})
     .then(r=>r.json()).then(d=>{this.disabled=false;this.textContent='⬇ Export TOP photos…';
-      toast(d.error?('Export failed: '+d.error):('✓ Copied '+d.copied+' photos to\n'+d.dest), d.error?'bad':'good');});
+      toast(d.error?('Export failed: '+d.error):('✓ Copied '+d.copied+' photos to\n'+d.dest+(d.kept?'\nKept '+d.kept+' other '+(d.kept===1?'file':'files')+' already there':'')), d.error?'bad':'good');});
 };
 document.getElementById('exportPbgBtn').onclick=function(){
   this.disabled=true;this.textContent='Exporting…';
@@ -1853,6 +1891,9 @@ document.getElementById('moveBlurryBtn').onclick=function(){
     .then(r=>r.json()).then(d=>{this.disabled=false;this.textContent='🗂️ Move blurry → Blurred/';
       if(d.error){toast('Move failed: '+d.error,'bad');return;}
       toast('✓ Moved '+d.moved+' blurry photos to\n'+d.dest,'good');
+      // The moved photos have new paths now.
+      if(currentStep==='cull'&&!isRunning)fetch('/api/progress/cull').then(r=>r.json()).then(c=>{
+        if(currentStep==='cull'&&!isRunning)renderCullStep(c.photos||[]);});
       this.style.display='none';this.classList.remove('cta');startBtn.classList.remove('secondary');});
 };
 </script></body></html>'''
@@ -1981,8 +2022,15 @@ def extract_exif(path):
             if not exif:
                 return out
             tags = {TAGS.get(k, k): v for k, v in exif.items()}
-            # Date / time
-            dt = tags.get('DateTimeOriginal') or tags.get('DateTime')
+            # Capture time, lens and shooting settings live in the Exif sub-IFD
+            try:
+                sub = exif.get_ifd(0x8769)
+                subtags = {TAGS.get(k, k): v for k, v in sub.items()}
+            except Exception:
+                subtags = {}
+            # Date / time. DateTime is when the file was last changed, so it's
+            # only the fallback.
+            dt = subtags.get('DateTimeOriginal') or tags.get('DateTime')
             if isinstance(dt, str) and ' ' in dt:
                 d, t = dt.split(' ', 1)
                 out['date'] = d.replace(':', '-')
@@ -1992,19 +2040,10 @@ def extract_exif(path):
             model = (tags.get('Model') or '').strip()
             if make or model:
                 out['camera'] = (make + ' ' + model).strip() if model and not model.startswith(make) else (model or make)
-            lens = tags.get('LensModel')
+            lens = subtags.get('LensModel')
             if lens:
                 out['lens'] = str(lens).strip()
-            # Shooting settings (live in the Exif sub-IFD)
-            try:
-                sub = exif.get_ifd(0x8769)
-                subtags = {TAGS.get(k, k): v for k, v in sub.items()}
-            except Exception:
-                subtags = {}
-            dto = subtags.get('DateTimeOriginal')
-            if isinstance(dto, str) and ' ' in dto and 'date' not in out:
-                d, t = dto.split(' ', 1)
-                out['date'] = d.replace(':', '-'); out['time'] = t
+            # Shooting settings
             fnum = _ratio(subtags.get('FNumber'))
             if fnum:
                 out['aperture'] = 'f/' + (str(int(fnum)) if fnum == int(fnum) else str(round(fnum, 1)))
@@ -2021,10 +2060,6 @@ def extract_exif(path):
             fl = _ratio(subtags.get('FocalLength'))
             if fl:
                 out['focal'] = str(int(round(fl))) + 'mm'
-            if not subtags.get('LensModel') and subtags.get('LensModel') is None and 'lens' not in out:
-                lm = subtags.get('LensModel')
-                if lm:
-                    out['lens'] = str(lm).strip()
             # GPS
             try:
                 gps = exif.get_ifd(0x8825)
@@ -2151,11 +2186,14 @@ def api_toggle_status():
     if tier not in ('sharp', 'soft', 'blurry'):
         tier = 'sharp'
     s = state['cull']
-    photo = next((p for p in s['photos'] if p.get('path') == path), None)
+    photo = _cull_photo(path)
     if not photo:
         return jsonify({'error': 'photo not found'}), 404
+    path = photo['path']
     now_kept = tier != 'blurry'
-    new_path = _relocate_for_status(path, now_kept)
+    if now_kept != photo['kept']:
+        _outdate_dedup(s.get('src_folder'))
+    new_path = _relocate_for_status(photo, now_kept)
     badge, bt = _badge_for(tier, False)
     photo.update({'path': new_path, 'thumb': thumb_url(new_path), 'tier': tier,
                   'kept': now_kept, 'rejected': not now_kept,
@@ -2178,7 +2216,7 @@ def api_toggle_status():
 def api_move_blurry():
     """Move the current Blurry-tier photos into a Blurred/ subfolder. Done on
     demand (after review) rather than automatically during Cull."""
-    folder = state.get('folder')
+    folder = state['cull'].get('src_folder')
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'No valid folder'}), 400
     blurry = [pp['path'] for pp in state['cull'].get('photos', [])
@@ -2188,6 +2226,10 @@ def api_move_blurry():
     try:
         org = PhotoOrganizer(folder)
         res = org.move_blurry_photos(blurry)
+        for pp in state['cull']['photos']:
+            new_path = res['moves'].get(pp['path'])
+            if new_path:
+                pp.update({'path': new_path, 'thumb': thumb_url(new_path)})
     except Exception as e:
         logger.error(f"move-blurry failed: {e}")
         return jsonify({'error': str(e)}), 500
@@ -2195,26 +2237,58 @@ def api_move_blurry():
                     'dest': str(Path(folder) / 'Blurred')})
 
 
+def _same_file(a, b):
+    """True if both exist with the same content. Never trusts size and date
+    alone: a tag editor can keep both."""
+    filecmp.clear_cache()
+    return a.is_file() and b.is_file() and filecmp.cmp(a, b, shallow=False)
+
+
+def _is_earlier_export(f, folder, topn):
+    """True if `f` is a copy that an earlier TOP N export made, unchanged, of a
+    photo that is still in the folder. Removing it can't lose anything."""
+    m = re.fullmatch(r'(\d{3,})_(.+)', f.name)
+    if not m or not 1 <= int(m[1]) <= topn or f.is_symlink():
+        return False
+    return any(_same_file(f, d / m[2])
+               for d in (folder, folder / 'Blurred', folder / 'Duplicates'))
+
+
 @app.route('/api/export', methods=['POST'])
 def api_export():
     data = request.get_json() or {}
     topn = int(data.get('topn', state['topn']))
-    folder = state.get('folder')
+    folder = state['rank'].get('src_folder')   # state['folder'] follows Browse
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'No valid folder'}), 400
     top = build_topn(topn=topn)
     dest = Path(folder) / f"TOP_{topn}"
     dest.mkdir(parents=True, exist_ok=True)
-    copied = 0
-    for item in top:
+    wanted = {f"{item['rank']:03d}_{Path(item['path']).name}": Path(item['path'])
+              for item in top}
+    # Clear out what earlier exports left. Files the user added or edited stay.
+    done = set()
+    for f in list(dest.iterdir()):
         try:
-            src = Path(item['path'])
-            if src.is_file():
-                shutil.copy2(str(src), str(dest / f"{item['rank']:03d}_{src.name}"))
-                copied += 1
+            if f.name in wanted and _same_file(f, wanted[f.name]):
+                done.add(f.name)
+            elif _is_earlier_export(f, Path(folder), topn):
+                f.unlink()
+        except OSError as e:
+            logger.warning(f"export cleanup fail {f}: {e}")
+    for name, src in wanted.items():
+        # What is still there under this name was edited by the user.
+        if name in done or not src.is_file() or os.path.lexists(dest / name):
+            continue
+        try:
+            shutil.copy2(str(src), str(dest / name))
+            done.add(name)
         except Exception as e:
-            logger.warning(f"export fail {item['path']}: {e}")
-    return jsonify({'ok': True, 'copied': copied, 'dest': str(dest)})
+            logger.warning(f"export fail {src}: {e}")
+            (dest / name).unlink(missing_ok=True)   # only half a copy
+    kept = sum(1 for f in dest.iterdir()
+               if f.name not in done and not f.name.startswith('.'))
+    return jsonify({'ok': True, 'copied': len(done), 'kept': kept, 'dest': str(dest)})
 
 
 # --------------------------------------------------------------------------- #
@@ -2269,7 +2343,7 @@ def crop_to_phone(img, target_w=WALLPAPER_W, target_h=WALLPAPER_H):
 def api_export_phonebg():
     """Export flagged wallpapers: an Original/ full-res copy and a Wallpaper/
     1290x2796 (universal 19.5:9) center-cropped version, into a PhoneBG/ folder."""
-    folder = state.get('folder')
+    folder = state['rank'].get('src_folder')
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'No valid folder'}), 400
     # Only export flagged photos that are still in the current TOP N.

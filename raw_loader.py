@@ -131,6 +131,20 @@ def open_image_pil(path):
     return Image.fromarray(rgb)
 
 
+def _imread(path, reduced_flag, full_flag):
+    """cv2.imread(), except that it also opens paths with accents on Windows,
+    where OpenCV can't. A flag of None is skipped. Returns None on failure."""
+    try:
+        data = np.fromfile(str(path), np.uint8)
+        for flag in (reduced_flag, full_flag):
+            img = cv2.imdecode(data, flag) if flag is not None else None
+            if img is not None:
+                return img
+    except (OSError, cv2.error) as e:    # missing, unreadable or empty
+        logger.warning(f"image read failed {path}: {e}")
+    return None
+
+
 def imread_bgr(path, reduced=True):
     """RAW-aware replacement for cv2.imread(..., COLOR). Returns BGR or None.
 
@@ -158,11 +172,8 @@ def imread_bgr(path, reduced=True):
         except Exception as e:
             logger.warning(f"heif decode failed {path}: {e}")
             return None
-    if reduced:
-        bgr = cv2.imread(str(path), cv2.IMREAD_REDUCED_COLOR_2)
-        if bgr is not None:
-            return bgr
-    return cv2.imread(str(path), cv2.IMREAD_COLOR)
+    return _imread(path, cv2.IMREAD_REDUCED_COLOR_2 if reduced else None,
+                   cv2.IMREAD_COLOR)
 
 
 def imread_gray(path, reduced=True):
@@ -170,8 +181,5 @@ def imread_gray(path, reduced=True):
     if is_raw(path) or is_heif(path):
         bgr = imread_bgr(path, reduced=reduced)
         return cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr is not None else None
-    if reduced:
-        gray = cv2.imread(str(path), cv2.IMREAD_REDUCED_GRAYSCALE_2)
-        if gray is not None:
-            return gray
-    return cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    return _imread(path, cv2.IMREAD_REDUCED_GRAYSCALE_2 if reduced else None,
+                   cv2.IMREAD_GRAYSCALE)

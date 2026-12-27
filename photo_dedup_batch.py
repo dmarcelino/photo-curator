@@ -183,24 +183,21 @@ class FastBatchDeduplicator:
     def _capture_time(self, image_path: str) -> Optional[float]:
         """REAL EXIF capture time (DateTimeOriginal) as epoch seconds, or None.
 
-        Deliberately does NOT fall back to file mtime: mtime reflects when the
-        file was copied/written, so copied folders share near-identical mtimes
-        and would be wrongly treated as one giant burst. Burst detection must
-        rely only on genuine capture time."""
+        Deliberately does NOT fall back to file mtime or to EXIF DateTime:
+        those say when the file was copied or last edited, so photos copied or
+        exported together would be wrongly treated as one giant burst. Burst
+        detection must rely only on genuine capture time."""
         if image_path in self._ts_cache:
             return self._ts_cache[image_path]
         result = None
         try:
             from raw_loader import open_image_pil
             img = open_image_pil(image_path)   # RAW-aware (EXIF from preview)
-            exif = img.getexif()
-            # 36867 = DateTimeOriginal, 306 = DateTime
-            for tag in (36867, 306):
-                val = exif.get(tag)
-                if val:
-                    import time as _t
-                    result = _t.mktime(_t.strptime(str(val), "%Y:%m:%d %H:%M:%S"))
-                    break
+            # 0x8769 = the Exif sub-IFD, 0x9003 = DateTimeOriginal
+            val = img.getexif().get_ifd(0x8769).get(0x9003)
+            if val:
+                import time as _t
+                result = _t.mktime(_t.strptime(str(val), "%Y:%m:%d %H:%M:%S"))
         except Exception:
             result = None
         self._ts_cache[image_path] = result

@@ -3,6 +3,8 @@
 import pytest
 from helpers import blurred, save, scene, snapshot
 
+from photo_file_organizer import free_path
+
 SHARP = ('a.jpg', 'b.jpg', 'c.jpg')
 
 
@@ -68,6 +70,40 @@ def test_move_blurry_never_overwrites(folder, cull, client):
     assert sorted(after.values()) == sorted(before.values())
 
 
+@pytest.fixture
+def browse_elsewhere(app, client, monkeypatch, tmp_path_factory):
+    """Pick another folder with Browse, without starting a run."""
+    def browse():
+        other = tmp_path_factory.mktemp('other')
+        monkeypatch.setattr(app, 'native_folder_dialog', lambda prompt: str(other))
+        assert client.post('/api/browse').json == {'folder': str(other)}
+        return other
+    return browse
+
+
+def test_move_blurry_uses_the_culled_folder(folder, cull, client, browse_elsewhere):
+    cull(folder)
+    other = browse_elsewhere()
+    result = client.post('/api/move-blurry').json
+    assert result == {'ok': True, 'moved': 1, 'dest': str(folder / 'Blurred')}
+    assert (folder / 'Blurred' / 'blurry.jpg').exists()
+    assert snapshot(other) == {}
+
+
+def test_tier_changes_stay_in_the_culled_folder(folder, cull, client, browse_elsewhere):
+    before = snapshot(folder)
+    cull(folder)
+    client.post('/api/move-blurry')
+    other = browse_elsewhere()
+    (other / 'Blurred').mkdir()
+    moved = set_tier(client, folder / 'a.jpg', 'blurry')['path']
+    assert moved == str(folder / 'Blurred' / 'a.jpg')
+    set_tier(client, moved, 'sharp')
+    set_tier(client, folder / 'blurry.jpg', 'soft')
+    assert snapshot(folder) == before
+    assert snapshot(other) == {}
+
+
 def test_move_blurry_without_a_folder(client):
     assert client.post('/api/move-blurry').status_code == 400
 
@@ -79,6 +115,52 @@ def test_blurry_and_back_restores_the_same_file(folder, cull, client):
     result = set_tier(client, folder / 'blurry.jpg', 'sharp')
     assert result['path'] == str(folder / 'blurry.jpg')
     assert snapshot(folder) == before
+
+
+def test_unblurring_restores_the_right_photo_after_a_name_clash(folder, cull, client):
+    (folder / 'Blurred').mkdir()
+    (folder / 'Blurred' / 'blurry.jpg').write_bytes(b'from an earlier shoot')
+    before = snapshot(folder)
+    cull(folder)
+    client.post('/api/move-blurry')
+    # The page is told where the photo went...
+    (photo,) = [p for p in client.get('/api/progress/cull').json['photos']
+                if p['name'] == 'blurry.jpg']
+    assert photo['path'] == str(folder / 'Blurred' / 'blurry_2.jpg')
+    assert client.get(photo['thumb']).status_code == 200
+    # ...and the photo gets its own name back.
+    result = set_tier(client, photo['path'], 'soft')
+    assert result['path'] == str(folder / 'blurry.jpg')
+    assert snapshot(folder) == before
+
+
+def test_unblurring_never_overwrites(folder, cull, client):
+    cull(folder)
+    client.post('/api/move-blurry')
+    (folder / 'blurry.jpg').write_bytes(b'copied from the card again')
+    before = snapshot(folder)
+    result = set_tier(client, folder / 'Blurred' / 'blurry.jpg', 'soft')
+    assert result['path'] == str(folder / 'blurry_2.jpg')
+    after = snapshot(folder)
+    assert after['blurry.jpg'] == b'copied from the card again'
+    assert sorted(after.values()) == sorted(before.values())
+
+
+def test_a_photo_moved_by_hand_is_not_swapped_for_another(folder, cull, client):
+    cull(folder)
+    (folder / 'Blurred').mkdir()
+    (folder / 'Blurred' / 'blurry.jpg').write_bytes(b'from an earlier shoot')
+    (folder / 'blurry.jpg').unlink()
+    before = snapshot(folder)
+    set_tier(client, folder / 'blurry.jpg', 'soft')
+    assert snapshot(folder) == before
+
+
+def test_name_clashes_get_the_first_free_number(tmp_path):
+    assert free_path(tmp_path / 'a.jpg') == tmp_path / 'a.jpg'
+    (tmp_path / 'a.jpg').touch()
+    (tmp_path / 'a_2.jpg').touch()
+    assert free_path(tmp_path / 'a.jpg') == tmp_path / 'a_3.jpg'
 
 
 def test_marking_blurry_moves_the_file_once_blurred_exists(folder, cull, client):
@@ -140,6 +222,18 @@ def test_dedup_moves_duplicates_only_with_auto_move_on(folder, dedup, client):
     assert moved in ('a.jpg', 'copy.jpg') and moved not in kept
     assert after[f'Duplicates/{moved}'] == before[moved]
     assert len(after) == len(before)
+
+
+def test_moved_duplicates_do_not_come_back(folder, cull, dedup, rank, client, app):
+    save(folder / 'copy.jpg', scene(0))
+    cull(folder)
+    client.post('/api/set-auto', json={'step': 'dedup', 'enabled': True})
+    kept = dedup(folder)
+    assert len(kept) == 3
+    assert dedup(folder) == kept
+    # Cull still lists the moved duplicate, and Rank falls back on Cull here.
+    set_tier(client, folder / 'b.jpg', 'blurry')
+    assert len(rank(folder)) == app.state['rank']['total'] == 2
 
 
 def test_moving_duplicates_never_overwrites(folder, dedup, client):

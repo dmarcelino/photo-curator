@@ -4,14 +4,23 @@ Photo File Organizer - Moves photos to subfolders based on curator decisions
 Handles: Blurred (blurry), Duplicates, TOP_N folders
 """
 
+import os
 import shutil
 from pathlib import Path
 import logging
 from typing import List, Dict, Callable, Optional
-from datetime import datetime
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+def free_path(path: Path) -> Path:
+    """`path` itself, or the first of name_2.jpg, name_3.jpg, … not in use."""
+    candidate, n = path, 2
+    while os.path.lexists(candidate):
+        candidate = path.with_name(f"{path.stem}_{n}{path.suffix}")
+        n += 1
+    return candidate
 
 
 class PhotoOrganizer:
@@ -31,8 +40,9 @@ class PhotoOrganizer:
     
     def move_blurry_photos(self, blurry_paths: List[str], 
                           progress_cb: Optional[Callable[[int, str], None]] = None) -> Dict:
-        """Move blurry photos to Blurred/ folder"""
-        results = {'moved': 0, 'failed': 0, 'skipped': 0, 'errors': []}
+        """Move blurry photos to Blurred/ folder. `moves` in the result maps
+        each moved photo's old path to its new one."""
+        results = {'moved': 0, 'failed': 0, 'skipped': 0, 'errors': [], 'moves': {}}
         
         if not blurry_paths:
             return results
@@ -52,14 +62,11 @@ class PhotoOrganizer:
                     results['skipped'] += 1
                     continue
 
-                dst = self.rozmazane_dir / src.name
+                dst = free_path(self.rozmazane_dir / src.name)
 
-                # Handle duplicates in destination
-                if dst.exists():
-                    dst = self.rozmazane_dir / f"{src.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}{src.suffix}"
-                
                 if not self.dry_run:
                     shutil.move(str(src), str(dst))
+                    results['moves'][path_str] = str(dst)
                 results['moved'] += 1
                 
                 if progress_cb and (idx + 1) % 5 == 0:
@@ -96,12 +103,8 @@ class PhotoOrganizer:
                     results['skipped'] += 1
                     continue
                 
-                dst = self.duplicates_dir / src.name
-                
-                # Handle duplicates in destination
-                if dst.exists():
-                    dst = self.duplicates_dir / f"{src.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}{src.suffix}"
-                
+                dst = free_path(self.duplicates_dir / src.name)
+
                 if not self.dry_run:
                     shutil.move(str(src), str(dst))
                 results['moved'] += 1

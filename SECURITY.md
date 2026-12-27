@@ -40,7 +40,7 @@ server hardening (the app is single-user and loopback-only).
 | Path traversal / arbitrary read (2) | The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
 | Network exposure (3) | The server binds explicitly to `127.0.0.1`, never `0.0.0.0`. It is unreachable from the network. |
 | Dependency vulnerabilities (4) | Dependencies are pinned to exact versions in `requirements.txt`. Scan them with `pip-audit -r requirements.txt`. |
-| Accidental data loss (5) | Actions are reversible and explicit: nothing is deleted. Blurry photos move to a `Blurred/` subfolder, exports **copy** originals into `TOP_N/` and `PhoneBG/`. Originals are never modified in place. |
+| Accidental data loss (5) | Actions are reversible and explicit: your photos are never deleted. Blurry photos move to a `Blurred/` subfolder, exports **copy** originals into `TOP_N/` and `PhoneBG/`. Exporting a TOP N again removes only the copies an earlier export made, and only while they are identical to a photo still in your folder; files you added or edited there stay. Originals are never modified in place. |
 | Response hardening | Security headers on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Content-Security-Policy. |
 
 ## Verifying your download

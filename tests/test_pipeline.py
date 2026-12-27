@@ -103,6 +103,66 @@ def test_dedup_follows_a_manual_tier_change(folder, cull, dedup, client):
     assert '1.jpg' not in kept and 'blurry.jpg' in kept
 
 
+def test_rank_ignores_a_dedup_older_than_the_cull(folder, cull, dedup, rank, app):
+    cull(folder)
+    dedup(folder)
+    save(folder / 'new.jpg', scene(3))
+    cull(folder)
+    assert rank(folder) == ['1.jpg', '2.jpg', '2copy.jpg', 'new.jpg']
+    assert 'run Dedup again' in app.state['rank']['status']
+    dedup(folder)
+    assert len(rank(folder)) == 3
+    assert 'run Dedup again' not in app.state['rank']['status']
+
+
+def test_rank_ignores_a_dedup_older_than_a_tier_change(folder, cull, dedup, rank, client):
+    cull(folder)
+    dedup(folder)
+    client.post('/api/toggle-status', json={'path': str(folder / '1.jpg'), 'tier': 'blurry'})
+    assert rank(folder) == ['2.jpg', '2copy.jpg']
+
+
+def test_a_tier_change_during_dedup_counts_too(folder, cull, dedup, rank, client, app, monkeypatch):
+    cull(folder)
+    read, path = app.imread_gray, str(folder / '1.jpg')
+
+    def change_tier_then_read(p):
+        client.post('/api/toggle-status', json={'path': path, 'tier': 'blurry'})
+        return read(p)
+    monkeypatch.setattr(app, 'imread_gray', change_tier_then_read)
+    assert '1.jpg' in dedup(folder)
+    assert rank(folder) == ['2.jpg', '2copy.jpg']
+
+
+def test_changes_that_do_not_affect_dedup_keep_it(folder, tmp_path, cull, dedup, rank, client):
+    cull(folder)
+    kept = dedup(folder)
+    client.post('/api/toggle-status', json={'path': str(folder / '1.jpg'), 'tier': 'soft'})
+    save(tmp_path / 'other' / 'x.jpg', scene(5))
+    cull(tmp_path / 'other')
+    assert rank(folder) == kept and len(kept) == 2
+
+
+def test_cull_reports_unreadable_files(folder, cull, dedup, client):
+    (folder / 'broken.jpg').write_bytes(b'not a photo')
+    assert len(cull(folder)) == 4
+    status = client.get('/api/progress/cull').json['status']
+    assert status.startswith('Done') and "couldn't read 1 file: broken.jpg" in status
+    assert (folder / 'broken.jpg').read_bytes() == b'not a photo'
+    assert len(dedup(folder)) == 2
+
+    for i in range(4):
+        (folder / f'broken{i}.jpg').write_bytes(b'not a photo')
+    cull(folder)
+    assert ("couldn't read 5 files: broken.jpg, broken0.jpg, broken1.jpg and 2 more"
+            in client.get('/api/progress/cull').json['status'])
+
+
+def test_cull_mentions_no_unreadable_files_when_there_are_none(folder, cull, app):
+    cull(folder)
+    assert "couldn't read" not in app.state['cull']['status']
+
+
 def test_an_empty_folder(tmp_path, cull, dedup, rank, app):
     assert (cull(tmp_path), dedup(tmp_path), rank(tmp_path)) == ({}, [], [])
     assert app.state['dedup']['status'] == 'No images'

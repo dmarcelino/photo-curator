@@ -38,14 +38,9 @@ def test_every_format_decodes_with_the_right_colours(tmp_path, ext):
     assert raw_loader.imread_gray(str(path)).shape == bgr.shape[:2]
 
 
-# strict: once the bug is fixed this fails, as a reminder to remove the marker.
-SKIPPED_ON_WINDOWS = pytest.mark.xfail(
-    os.name == 'nt', strict=True, raises=AssertionError,
-    reason='known bug, see issue #3: OpenCV cannot open this path, so Cull skips the photo')
-
-
-@pytest.mark.parametrize('ext', (pytest.param('jpg', marks=SKIPPED_ON_WINDOWS), 'heic', 'rw2'))
+@pytest.mark.parametrize('ext', ('jpg', 'heic', 'rw2'))
 def test_accented_folder_and_file_names(tmp_path, cull, dedup, rank, ext):
+    """OpenCV's own file reading can't open these on Windows."""
     path = tmp_path / 'Férias São João 写真' / f'avó.{ext}'
     raw_photo(path) if ext == 'rw2' else save(path, scene(1))
     assert list(cull(path.parent)) == [path.name]
@@ -79,6 +74,13 @@ def test_unreadable_files_do_not_raise(tmp_path, app, ext):
     assert app.extract_exif(str(path)) == {}
     with pytest.raises(OSError):
         raw_loader.open_image_pil(path)
+
+
+def test_empty_and_missing_files_do_not_raise(tmp_path):
+    (tmp_path / 'empty.jpg').touch()
+    for name in ('empty.jpg', 'missing.jpg'):
+        assert raw_loader.imread_bgr(str(tmp_path / name)) is None
+        assert raw_loader.imread_gray(str(tmp_path / name)) is None
 
 
 # ------------------------------------------------------------------ the browser
@@ -221,6 +223,21 @@ def test_camera_details_from_heic_and_raw(tmp_path, app):
     assert app.extract_exif(path) == {
         'date': '2024-06-01', 'time': '12:30:45', 'camera': 'Apple iPhone 15'}
     assert app.extract_exif(RAW_SAMPLE)['camera'] == 'Panasonic DMC-LX7'
+
+
+def test_capture_date_and_lens_come_from_the_camera(tmp_path, app):
+    exif = Image.Exif()
+    exif[0x0132] = '2024:07:01 09:00:00'       # edited a month later
+    exif.get_ifd(0x8769).update({0x9003: '2024:06:01 12:30:45', 0xA434: 'RF50mm F1.8 STM'})
+    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
+        'date': '2024-06-01', 'time': '12:30:45', 'lens': 'RF50mm F1.8 STM'}
+
+
+def test_the_modified_date_is_shown_when_there_is_no_other(tmp_path, app):
+    exif = Image.Exif()
+    exif[0x0132] = '2024:07:01 09:00:00'
+    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
+        'date': '2024-07-01', 'time': '09:00:00'}
 
 
 def test_photos_without_camera_details(tmp_path, app):

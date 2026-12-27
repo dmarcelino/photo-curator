@@ -89,6 +89,22 @@ def test_only_a_burst_gets_the_relaxed_bar(tmp_path, dedup, first, second, kept)
     assert len(dedup(tmp_path)) == kept
 
 
+@pytest.mark.parametrize('first, second, kept', [
+    ('2024:06:01 12:00:00', '2024:06:02 12:00:00', 2),
+    ('2024:06:01 12:00:00', '2024:06:01 12:00:02', 1),
+    (None, None, 2),
+])
+def test_exporting_together_is_not_a_burst(tmp_path, dedup, first, second, kept):
+    """Editors set the modified date to the moment of export."""
+    for name, img, taken in zip('ab', reframed(60), (first, second)):
+        exif = Image.Exif()
+        exif[0x0132] = '2024:07:01 09:00:00'
+        if taken:
+            exif.get_ifd(0x8769)[0x9003] = taken
+        save(tmp_path / f'{name}.jpg', img, exif=exif)
+    assert len(dedup(tmp_path)) == kept
+
+
 def test_threshold_is_respected(tmp_path, dedup):
     for name, img in zip('ab', reframed(60)):
         save(tmp_path / f'{name}.jpg', img)
