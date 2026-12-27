@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 RAW_SAMPLE = Path(__file__).parent / 'data' / 'panasonic-lx7.rw2'
-SIG_CACHE = '.dedup_sig_cache.json'   # Dedup leaves this in the photo folder
+OLD_SIG_CACHE = '.dedup_sig_cache.json'   # earlier versions left this in the photo folder
 
 
 def scene(seed, size=(800, 600)):
@@ -47,7 +47,8 @@ import pillow_heif
 from PIL import Image
 pillow_heif.register_heif_opener()
 img = Image.open(io.BytesIO(sys.stdin.buffer.read()))
-img.save(sys.argv[1], format='HEIF', quality=95, exif=img.getexif())
+# As bytes, or a rotation is not stored the way HEIC does it.
+img.save(sys.argv[1], format='HEIF', quality=95, exif=img.getexif().tobytes())
 """
 
 
@@ -80,11 +81,15 @@ def raw_photo(path):
 
 
 def snapshot(folder):
-    """{relative path: bytes} of every file, minus Dedup's signature cache."""
+    """{relative path: (modified, permissions, content)} of everything in the
+    folder, hidden files and subfolders included, and of the folder itself."""
     folder = Path(folder)
-    return {p.relative_to(folder).as_posix(): p.read_bytes()
-            for p in sorted(folder.rglob('*'))
-            if p.is_file() and p.name != SIG_CACHE}
+    result = {}
+    for p in [folder, *sorted(folder.rglob('*'))]:
+        info = p.lstat()
+        content = p.read_bytes() if p.is_file() else None
+        result[p.relative_to(folder).as_posix()] = (info.st_mtime_ns, info.st_mode, content)
+    return result
 
 
 def names(paths):

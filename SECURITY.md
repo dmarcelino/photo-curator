@@ -2,16 +2,15 @@
 
 Photo Curator is a **100% local** desktop tool. It runs a small Flask server bound
 to `127.0.0.1` and opens a browser tab against it. No data leaves your machine:
-no uploads, no telemetry, no external APIs (the only outbound requests are
-optional OpenFreeMap vector map tiles in the GPS view and a Ko-fi donate badge,
-both loaded by your browser, not the app; the map library itself is bundled, not
-loaded from a CDN).
+no uploads, no telemetry, no external APIs. Neither the app nor its page makes
+any outbound request, and the page's security policy blocks them.
 
 This document describes the threat model and the mitigations in place.
 
 ## Threat model
 
-The app reads, copies, moves, and serves image files from a folder you select.
+The app reads and serves image files from a folder you select, and writes exports
+to another folder you select.
 The realistic threats for a localhost tool are therefore:
 
 1. **A malicious web page reaching the local server.** Any site you visit can
@@ -40,8 +39,9 @@ server hardening (the app is single-user and loopback-only).
 | Path traversal / arbitrary read (2) | The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
 | Network exposure (3) | The server binds explicitly to `127.0.0.1`, never `0.0.0.0`. It is unreachable from the network. |
 | Dependency vulnerabilities (4) | Dependencies are pinned to exact versions in `requirements.txt`. Scan them with `pip-audit -r requirements.txt`. |
-| Accidental data loss (5) | Actions are reversible and explicit: your photos are never deleted. Blurry photos move to a `Blurred/` subfolder, exports **copy** originals into `TOP_N/` and `PhoneBG/`. Exporting a TOP N again removes only the copies an earlier export made, and only while they are identical to a photo still in your folder; files you added or edited there stay. Originals are never modified in place. |
-| Response hardening | Security headers on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Content-Security-Policy. |
+| Accidental data loss (5) | The photo folder is only ever read: the app has no operation that creates, changes, moves or deletes anything in it. "Blurry" and "duplicate" are labels. The app's cache and settings live elsewhere, and a photo folder that contains them is refused. Exports go to a **new** folder in an output folder that must lie outside the photo folder (symbolic links and other spellings of the path are resolved first), so nothing that already exists is overwritten or removed. |
+| Private details in shared photos | The WhatsApp HD profile writes pixels and an sRGB profile only: no GPS location, EXIF, XMP, IPTC, comments or thumbnails. The Original files profile keeps all of it, and the page warns about that. |
+| Response hardening | Security headers on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Content-Security-Policy that allows the local app only. |
 
 ## Verifying your download
 

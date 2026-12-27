@@ -1,0 +1,147 @@
+# photo-export Specification
+
+## Purpose
+
+Lets users turn their selected photos into files for a specific use, such as sharing on WhatsApp, without risk to the originals or to other files.
+
+## Requirements
+
+### Requirement: Export profiles
+The app SHALL export the selected photos with one profile chosen by the user, from a list that includes WhatsApp HD and Original files. WhatsApp HD SHALL be the default.
+
+#### Scenario: First export
+- **WHEN** the user opens the export controls for the first time
+- **THEN** WhatsApp HD is selected, and each profile has a name and a short description
+
+#### Scenario: Unknown profile
+- **WHEN** an export is requested with a profile that does not exist
+- **THEN** the app refuses the export and writes nothing
+
+### Requirement: WhatsApp HD output
+The WhatsApp HD profile SHALL produce JPEG files at quality 88 without colour subsampling (4:4:4), with the longest side at most 4096 pixels and the aspect ratio kept.
+
+#### Scenario: Large photo
+- **WHEN** a 6000 × 4000 photo is exported
+- **THEN** the result is a JPEG of 4096 × 2731 pixels, give or take one pixel for rounding
+
+#### Scenario: Small photo
+- **WHEN** a 1600 × 1200 photo is exported
+- **THEN** the result is 1600 × 1200 pixels and is not enlarged
+
+#### Scenario: Every readable format
+- **WHEN** JPEG, PNG, TIFF, BMP, WebP, HEIC and RAW photos are exported
+- **THEN** each one becomes a JPEG
+
+### Requirement: Upright photos
+The WhatsApp HD profile SHALL apply the camera's rotation or mirroring to the pixels, so that the photo is upright without orientation metadata.
+
+#### Scenario: Rotated phone photo
+- **WHEN** a photo with any of the eight EXIF orientations is exported
+- **THEN** the result is upright and has no orientation tag that would rotate it again
+
+### Requirement: Correct colours
+The WhatsApp HD profile SHALL convert each photo from its embedded colour profile to sRGB and include an sRGB profile in the result. A photo without a usable profile SHALL be treated as sRGB.
+
+#### Scenario: iPhone photo in Display P3
+- **WHEN** a photo with an embedded Display P3 profile is exported
+- **THEN** its colours look the same as in the original, within the range of sRGB
+
+#### Scenario: Damaged colour profile
+- **WHEN** a photo has a colour profile that cannot be read
+- **THEN** the photo is exported as sRGB and the result mentions it
+
+#### Scenario: Transparent image
+- **WHEN** an image with transparent areas is exported
+- **THEN** those areas become white
+
+#### Scenario: 16-bit greyscale image
+- **WHEN** a 16-bit greyscale image is exported
+- **THEN** its tones are scaled to 8 bits and not cut off
+
+### Requirement: Private metadata is removed
+Files made with the WhatsApp HD profile SHALL contain no metadata from the original. This covers EXIF, GPS location, XMP, IPTC, comments and embedded thumbnails.
+
+#### Scenario: Photo with private metadata
+- **WHEN** a photo with GPS location, camera details, XMP, IPTC and a comment is exported
+- **THEN** none of that information is present anywhere in the exported file
+
+### Requirement: Full resolution from RAW files
+The WhatsApp HD profile SHALL develop a RAW file at full size when its embedded preview is more than 2% smaller than the size the profile would otherwise produce.
+
+#### Scenario: Large preview
+- **WHEN** a RAW file has an embedded preview that is large enough
+- **THEN** the export is made from that preview
+
+#### Scenario: Small or missing preview
+- **WHEN** a 24-megapixel RAW file has only a 1620-pixel preview, or none
+- **THEN** the exported photo is 4096 pixels on its longest side
+
+### Requirement: Original files output
+The Original files profile SHALL make exact copies of the selected photos in their original format.
+
+#### Scenario: RAW photo
+- **WHEN** a RAW photo is exported as an original file
+- **THEN** the copy has the same content as the original
+
+#### Scenario: Privacy warning
+- **WHEN** the user selects the Original files profile
+- **THEN** the app warns that the copies keep GPS location and other metadata
+
+### Requirement: Output folder outside the photo folder
+The app SHALL require an existing output folder and SHALL refuse one that is the photo folder or lies inside it. The check MUST hold for symbolic links and for different spellings of the same path.
+
+#### Scenario: No output folder chosen
+- **WHEN** the user starts an export without an output folder
+- **THEN** the app asks for one and writes nothing
+
+#### Scenario: Output folder inside the photo folder
+- **WHEN** the output folder is the photo folder, a subfolder of it, or a symbolic link to either
+- **THEN** the app refuses the export and explains why
+
+#### Scenario: Parent of the photo folder
+- **WHEN** the output folder is the parent of the photo folder
+- **THEN** the export is made next to the photo folder
+
+#### Scenario: Remembered choice
+- **WHEN** the user returns after an earlier export in the same browser
+- **THEN** the output folder and profile from that export are filled in
+
+### Requirement: Each export gets a new folder
+Every export SHALL create a new folder in the output folder, named after the photo folder and the profile. The app MUST NOT change or remove anything that is already in the output folder.
+
+#### Scenario: Exporting twice
+- **WHEN** the user exports `Christmas` with WhatsApp HD twice
+- **THEN** the photos go to `Christmas - WhatsApp HD` and `Christmas - WhatsApp HD 2`, and the first folder is unchanged
+
+### Requirement: Exported selection and order
+An export SHALL contain the TOP N photos as ranked when it starts, without the photos the user removed. File names SHALL start with the rank and keep the original name.
+
+#### Scenario: Ranked photos
+- **WHEN** the TOP 2 are `b.heic` and `a.jpg` and they are exported with WhatsApp HD
+- **THEN** the export folder contains `001_b.jpg` and `002_a.jpg`
+
+#### Scenario: Changes during an export
+- **WHEN** the user changes the weights or browses to another folder while an export is running
+- **THEN** the running export is not affected
+
+### Requirement: Only complete files are published
+A photo SHALL appear under its final name only after it was written completely and checked. A failed photo MUST NOT stop the rest of the export.
+
+#### Scenario: One photo fails
+- **WHEN** one of the photos can no longer be read during an export
+- **THEN** the others are exported, and the result names the failed photo and the reason
+
+#### Scenario: Disk full
+- **WHEN** the disk fills up during an export
+- **THEN** no incomplete photo is left behind, and the result says how many photos were exported and how many failed
+
+### Requirement: Export progress and stopping
+The app SHALL show the progress of a running export, let the user stop it, and run one export at a time.
+
+#### Scenario: Stopping an export
+- **WHEN** the user stops an export after some photos are finished
+- **THEN** the finished photos stay in the export folder, no incomplete photo is left, and the result says that the export was stopped
+
+#### Scenario: Second export
+- **WHEN** an export is requested while another one is running
+- **THEN** the app refuses it and the running export continues

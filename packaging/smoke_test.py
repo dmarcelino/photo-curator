@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Start an offline bundle through its own launcher, check that it works, and
-run Cull, Dedup and Rank on a few photos.
+run Cull, Dedup, Rank and an export on a few photos.
 
     python packaging/smoke_test.py <archive or unpacked folder>
 
@@ -105,8 +105,19 @@ def get(path, data=None):
         return response.read()
 
 
+def snapshot(folder):
+    """Everything in the folder, hidden files included, and the folder itself."""
+    return {str(p.relative_to(folder)): (p.stat().st_mtime_ns, p.stat().st_mode,
+                                         p.read_bytes() if p.is_file() else None)
+            for p in [folder, *folder.rglob('*')]}
+
+
 def run_step(step, folder):
     get(f'/api/run/{step}', {'folder': str(folder)})
+    return wait_for(step)
+
+
+def wait_for(step):
     deadline = time.monotonic() + TIMEOUT
     while time.monotonic() < deadline:
         time.sleep(0.5)
@@ -117,24 +128,36 @@ def run_step(step, folder):
     sys.exit(f'{step} did not finish: {progress["status"]}')
 
 
-def check(photos):
+def check(photos, output):
     assert b'<title>Photo Curator v' in get('/'), 'unexpected start page'
-    for name in ('maplibre-gl-csp.js', 'maplibre-gl-csp-worker.js', 'maplibre-gl.css'):
-        assert get(f'/vendor/{name}'), f'{name} is empty'
     support = json.loads(get('/api/shortcuts'))
     assert support['rawpy'], 'RAW support is off'
     assert support['heif'], 'HEIC support is off'
 
-    before = sorted(p.name for p in photos.iterdir())
+    before = snapshot(photos)
+    names = sorted(p.name for p in photos.iterdir())
     culled = sorted(p['name'] for p in run_step('cull', photos)['photos'])
-    assert culled == before, f'Cull read {culled}, not {before}'
+    assert culled == names, f'Cull read {culled}, not {names}'
     groups = run_step('dedup', photos)['stats']['groups']
     assert groups == 3, f'Dedup kept {groups} photos, not 3'
     ranked = [p['name'] for p in run_step('rank', photos)['photos']]
     assert len(ranked) == 3, f'Rank scored {ranked}, not 3 photos'
     assert {'phone.heic', 'camera.rw2'} < set(ranked), f'Rank scored only {ranked}'
-    after = sorted(p.name for p in photos.iterdir() if not p.name.startswith('.'))
-    assert after == before, f'The folder changed from {before} to {after}'
+
+    get('/api/export', {'profile': 'whatsapp-hd', 'output': str(output), 'topn': 3})
+    result = wait_for('export')['result']
+    assert result['exported'] == 3 and not result['failed'], f'Export: {result}'
+    exported = sorted(Path(result['folder']).iterdir())
+    expected = [f'{rank:03d}_{Path(name).stem}.jpg' for rank, name in enumerate(ranked, 1)]
+    assert [p.name for p in exported] == expected, f'Exported {exported}, not {expected}'
+    for path in exported:
+        data = path.read_bytes()
+        assert data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9'), f'{path} is no JPEG'
+        assert b'Exif' not in data and b'Panasonic' not in data, f'{path} has metadata'
+
+    after = snapshot(photos)
+    changed = sorted(p for p in {*before, *after} if before.get(p) != after.get(p))
+    assert not changed, f'The photo folder changed: {changed}'
 
 
 def main():
@@ -143,7 +166,7 @@ def main():
         sys.exit(f'Port {PORT} is already in use')
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
-        for name in ('bundle', 'shim', 'home', 'photos'):
+        for name in ('bundle', 'shim', 'home', 'photos', 'exports'):
             (tmp / name).mkdir()
         folder = target if target.is_dir() else unpack(target, tmp / 'bundle')
         make_photos(folder, tmp / 'photos')
@@ -157,10 +180,10 @@ def main():
                         sys.exit('The app did not start:\n'
                                  + log.read().decode('utf-8', 'replace'))
                     time.sleep(1)
-                check(tmp / 'photos')
+                check(tmp / 'photos', tmp / 'exports')
             finally:
                 stop(process)
-    print(f'OK: {target.name} starts, and culls, dedups and ranks JPEG, HEIC and RAW')
+    print(f'OK: {target.name} starts, and culls, dedups, ranks and exports JPEG, HEIC and RAW')
 
 
 if __name__ == '__main__':

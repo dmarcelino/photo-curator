@@ -100,8 +100,8 @@ def write_readme(source, dest, version, newline='\n'):
 
 
 def copy_app(dest):
-    for source in sorted(ROOT.glob('*.py')) + sorted((ROOT / 'vendor').iterdir()):
-        write_text(source, dest / source.relative_to(ROOT))
+    for source in sorted(ROOT.glob('*.py')):
+        write_text(source, dest / source.name)
 
 
 def install_libs(dest, bundle):

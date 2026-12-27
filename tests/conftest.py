@@ -1,4 +1,5 @@
 import copy
+import time
 
 import pytest
 
@@ -57,4 +58,23 @@ def rank(app):
         app.run_rank(str(folder), **options)
         assert not app.state['rank']['status'].startswith('Error')
         return [s.filename for s in app.state['rank']['scores']]
+    return run
+
+
+@pytest.fixture
+def export(app, client):
+    """Export the ranked photos the way the page does, and wait for the result."""
+    def run(output, profile='whatsapp-hd', topn=50, during=lambda: None):
+        response = client.post('/api/export', json={
+            'profile': profile, 'output': str(output), 'topn': topn})
+        assert response.json == {'ok': True}
+        during()
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            progress = client.get('/api/progress/export').json
+            if not progress['running']:
+                assert not progress['status'].startswith('Error')
+                return progress['result']
+            time.sleep(0.01)
+        pytest.fail(f'the export did not finish: {progress}')
     return run

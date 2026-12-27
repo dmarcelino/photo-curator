@@ -4,7 +4,7 @@ import json
 
 import numpy as np
 import pytest
-from helpers import SIG_CACHE, add_details, blurred, save, scene
+from helpers import OLD_SIG_CACHE, add_details, blurred, save, scene
 from PIL import Image
 
 from photo_dedup_batch import FastBatchDeduplicator
@@ -154,18 +154,24 @@ def test_a_better_frame_takes_over_its_group():
         assert [s.path for s in dd.current_survivors()] == [name]
 
 
-def test_a_second_run_uses_the_saved_signatures(tmp_path, dedup, monkeypatch):
+@pytest.fixture
+def sig_cache(tmp_path, app):
+    return app._signature_cache_path(tmp_path)
+
+
+def test_a_second_run_uses_the_saved_signatures(tmp_path, dedup, sig_cache):
     for i in range(3):
         save(tmp_path / f'{i}.jpg', scene(i % 2))
     first = dedup(tmp_path)
-    saved = json.loads((tmp_path / SIG_CACHE).read_text())
+    assert not (tmp_path / OLD_SIG_CACHE).exists()
+    saved = json.loads(sig_cache.read_text())
     assert len(saved) == 3
 
     # Swapping the saved signatures must show, or the cache isn't being used.
     keys = sorted(saved)
     assert dedup(tmp_path) == first
     saved[keys[1]] = saved[keys[0]]
-    (tmp_path / SIG_CACHE).write_text(json.dumps(saved))
+    sig_cache.write_text(json.dumps(saved))
     assert len(dedup(tmp_path)) == 1
 
 
@@ -177,8 +183,15 @@ def test_a_replaced_photo_gets_a_new_signature(tmp_path, dedup):
     assert len(dedup(tmp_path)) == 2
 
 
-def test_a_damaged_signature_cache_is_ignored(tmp_path, dedup):
+def test_a_damaged_signature_cache_is_ignored(tmp_path, dedup, sig_cache):
     save(tmp_path / 'a.jpg', scene(1))
     save(tmp_path / 'b.jpg', scene(1))
-    (tmp_path / SIG_CACHE).write_text('{"cut off')
+    sig_cache.write_text('{"cut off')
     assert len(dedup(tmp_path)) == 1
+
+
+def test_each_folder_has_its_own_signature_cache(tmp_path, dedup, app):
+    for name in ('one', 'two'):
+        save(tmp_path / name / 'a.jpg', scene(1))
+        dedup(tmp_path / name)
+    assert len(list(app.THUMB_DIR.glob('signatures_*.json'))) == 2
