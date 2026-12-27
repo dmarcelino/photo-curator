@@ -241,6 +241,12 @@ def collapse_raw_jpg_pairs(paths, prefer):
     return [p for p in paths if str(p) in keep], collapsed
 
 
+def still_there(paths):
+    """The photos that are still on disk. Some may have been moved since an
+    earlier step listed them, for example to Duplicates/."""
+    return [Path(p) for p in paths if Path(p).is_file()]
+
+
 def fmt_of(path):
     """Display format of a file: 'CR2', 'NEF', 'JPG', ... ('.jpeg' -> 'JPG')."""
     ext = Path(str(path)).suffix.lstrip('.').upper()
@@ -769,7 +775,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
         chain_ok = (cull.get('complete') and cull.get('sharp_paths')
                     and cull.get('src_folder') == str(folder))
         if chain_ok:
-            paths = [Path(p) for p in cull['sharp_paths']]
+            paths = still_there(cull['sharp_paths'])
             logger.info(f"Dedup: chaining {len(paths)} Cull survivors")
         else:
             paths = list_images(folder)
@@ -937,10 +943,10 @@ def run_rank(folder, ftype='all', pair='both'):
         dedup_ok = (dd.get('complete') and dd.get('kept_paths')
                     and dd.get('src_folder') == str(folder))
         if dedup_ok and not dd.get('outdated'):
-            paths = [Path(p) for p in dd['kept_paths']]
+            paths = still_there(dd['kept_paths'])
             chain = 'dedup survivors'
         elif cull.get('complete') and cull.get('sharp_paths') and cull.get('src_folder') == str(folder):
-            paths = [Path(p) for p in cull['sharp_paths']]
+            paths = still_there(cull['sharp_paths'])
             chain = 'sharp photos'
         else:
             paths = list_images(folder)

@@ -224,6 +224,18 @@ def test_dedup_moves_duplicates_only_with_auto_move_on(folder, dedup, client):
     assert len(after) == len(before)
 
 
+def test_moved_duplicates_do_not_come_back(folder, cull, dedup, rank, client, app):
+    save(folder / 'copy.jpg', scene(0))
+    cull(folder)
+    client.post('/api/set-auto', json={'step': 'dedup', 'enabled': True})
+    kept = dedup(folder)
+    assert len(kept) == 3
+    assert dedup(folder) == kept
+    # Cull still lists the moved duplicate, and Rank falls back on Cull here.
+    set_tier(client, folder / 'b.jpg', 'blurry')
+    assert len(rank(folder)) == app.state['rank']['total'] == 2
+
+
 def test_moving_duplicates_never_overwrites(folder, dedup, client):
     save(folder / 'copy.jpg', scene(0))
     for name in ('a.jpg', 'copy.jpg'):
