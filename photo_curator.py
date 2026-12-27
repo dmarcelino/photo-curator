@@ -45,7 +45,7 @@ from raw_loader import (RAW_EXTS, HAS_RAWPY, is_raw,
                         open_image_pil, imread_bgr, imread_gray)
 from photo_ranking_v3 import AdvancedPhotoAnalyzer
 from photo_dedup_batch import FastBatchDeduplicator
-from photo_file_organizer import PhotoOrganizer
+from photo_file_organizer import PhotoOrganizer, free_path
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -689,23 +689,31 @@ def run_cull(folder, strictness, adaptive, rescue_on):
         s['running'] = False
 
 
-def _relocate_for_status(path, now_kept):
+def _cull_photo(path):
+    """The Cull entry for a photo, or None. Also accepts the path the photo had
+    when it was culled, which an open page may still hold after a move."""
+    s = state['cull']
+    photos = s['photos']
+    folder = Path(s.get('src_folder') or '')
+    return (next((p for p in photos if p['path'] == path), None)
+            or next((p for p in photos if str(folder / p['name']) == path), None))
+
+
+def _relocate_for_status(photo, now_kept):
     """Keep disk in sync: kept (Sharp/Soft) live in the folder, Blurry go to
-    Blurred/. Soft is treated as kept — never auto-moved."""
+    Blurred/. Soft is treated as kept — never auto-moved.
+    Returns the photo's path afterwards."""
+    path = photo['path']
     # The culled folder: state['folder'] changes as soon as the user browses.
     folder = state['cull'].get('src_folder')
     if not folder or not Path(folder).is_dir():
         return path
     folder = Path(folder)
     blurred = folder / "Blurred"
-    name = Path(path).name
-    cur = None
-    for cand in (Path(path), folder / name, blurred / name):
-        if cand.exists():
-            cur = cand
-            break
-    if cur is None:
-        return path
+    name = photo['name']   # as culled, whatever the file is called in Blurred/
+    cur = Path(path)
+    if not cur.exists():
+        return path        # never guess: another photo may have the same name
     if now_kept:
         target = folder
     else:
@@ -716,9 +724,7 @@ def _relocate_for_status(path, now_kept):
         return str(cur)
     try:
         target.mkdir(parents=True, exist_ok=True)
-        dst = target / name
-        if dst.exists():
-            dst = target / f"{cur.stem}_{int(time.time())}{cur.suffix}"
+        dst = free_path(target / name)
         shutil.move(str(cur), str(dst))
         logger.info(f"Moved {name} → {target.name}/ (status change)")
         return str(dst)
@@ -1854,6 +1860,9 @@ document.getElementById('moveBlurryBtn').onclick=function(){
     .then(r=>r.json()).then(d=>{this.disabled=false;this.textContent='🗂️ Move blurry → Blurred/';
       if(d.error){toast('Move failed: '+d.error,'bad');return;}
       toast('✓ Moved '+d.moved+' blurry photos to\n'+d.dest,'good');
+      // The moved photos have new paths now.
+      if(currentStep==='cull'&&!isRunning)fetch('/api/progress/cull').then(r=>r.json()).then(c=>{
+        if(currentStep==='cull'&&!isRunning)renderCullStep(c.photos||[]);});
       this.style.display='none';this.classList.remove('cta');startBtn.classList.remove('secondary');});
 };
 </script></body></html>'''
@@ -2152,11 +2161,12 @@ def api_toggle_status():
     if tier not in ('sharp', 'soft', 'blurry'):
         tier = 'sharp'
     s = state['cull']
-    photo = next((p for p in s['photos'] if p.get('path') == path), None)
+    photo = _cull_photo(path)
     if not photo:
         return jsonify({'error': 'photo not found'}), 404
+    path = photo['path']
     now_kept = tier != 'blurry'
-    new_path = _relocate_for_status(path, now_kept)
+    new_path = _relocate_for_status(photo, now_kept)
     badge, bt = _badge_for(tier, False)
     photo.update({'path': new_path, 'thumb': thumb_url(new_path), 'tier': tier,
                   'kept': now_kept, 'rejected': not now_kept,
@@ -2189,6 +2199,10 @@ def api_move_blurry():
     try:
         org = PhotoOrganizer(folder)
         res = org.move_blurry_photos(blurry)
+        for pp in state['cull']['photos']:
+            new_path = res['moves'].get(pp['path'])
+            if new_path:
+                pp.update({'path': new_path, 'thumb': thumb_url(new_path)})
     except Exception as e:
         logger.error(f"move-blurry failed: {e}")
         return jsonify({'error': str(e)}), 500

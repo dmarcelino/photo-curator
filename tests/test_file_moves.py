@@ -3,6 +3,8 @@
 import pytest
 from helpers import blurred, save, scene, snapshot
 
+from photo_file_organizer import free_path
+
 SHARP = ('a.jpg', 'b.jpg', 'c.jpg')
 
 
@@ -113,6 +115,52 @@ def test_blurry_and_back_restores_the_same_file(folder, cull, client):
     result = set_tier(client, folder / 'blurry.jpg', 'sharp')
     assert result['path'] == str(folder / 'blurry.jpg')
     assert snapshot(folder) == before
+
+
+def test_unblurring_restores_the_right_photo_after_a_name_clash(folder, cull, client):
+    (folder / 'Blurred').mkdir()
+    (folder / 'Blurred' / 'blurry.jpg').write_bytes(b'from an earlier shoot')
+    before = snapshot(folder)
+    cull(folder)
+    client.post('/api/move-blurry')
+    # The page is told where the photo went...
+    (photo,) = [p for p in client.get('/api/progress/cull').json['photos']
+                if p['name'] == 'blurry.jpg']
+    assert photo['path'] == str(folder / 'Blurred' / 'blurry_2.jpg')
+    assert client.get(photo['thumb']).status_code == 200
+    # ...and the photo gets its own name back.
+    result = set_tier(client, photo['path'], 'soft')
+    assert result['path'] == str(folder / 'blurry.jpg')
+    assert snapshot(folder) == before
+
+
+def test_unblurring_never_overwrites(folder, cull, client):
+    cull(folder)
+    client.post('/api/move-blurry')
+    (folder / 'blurry.jpg').write_bytes(b'copied from the card again')
+    before = snapshot(folder)
+    result = set_tier(client, folder / 'Blurred' / 'blurry.jpg', 'soft')
+    assert result['path'] == str(folder / 'blurry_2.jpg')
+    after = snapshot(folder)
+    assert after['blurry.jpg'] == b'copied from the card again'
+    assert sorted(after.values()) == sorted(before.values())
+
+
+def test_a_photo_moved_by_hand_is_not_swapped_for_another(folder, cull, client):
+    cull(folder)
+    (folder / 'Blurred').mkdir()
+    (folder / 'Blurred' / 'blurry.jpg').write_bytes(b'from an earlier shoot')
+    (folder / 'blurry.jpg').unlink()
+    before = snapshot(folder)
+    set_tier(client, folder / 'blurry.jpg', 'soft')
+    assert snapshot(folder) == before
+
+
+def test_name_clashes_get_the_first_free_number(tmp_path):
+    assert free_path(tmp_path / 'a.jpg') == tmp_path / 'a.jpg'
+    (tmp_path / 'a.jpg').touch()
+    (tmp_path / 'a_2.jpg').touch()
+    assert free_path(tmp_path / 'a.jpg') == tmp_path / 'a_3.jpg'
 
 
 def test_marking_blurry_moves_the_file_once_blurred_exists(folder, cull, client):
