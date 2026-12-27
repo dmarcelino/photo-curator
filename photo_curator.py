@@ -589,6 +589,7 @@ def run_cull(folder, strictness, adaptive, rescue_on):
               # complete=True only when cull runs to the end; a stopped cull must
               # not feed its partial survivor list into Dedup/Rank.
               'complete': False, 'src_folder': str(folder)})
+    _outdate_dedup(folder)
     try:
         images = list_images(folder)
         total = len(images) or 1
@@ -689,6 +690,13 @@ def run_cull(folder, strictness, adaptive, rescue_on):
         s['running'] = False
 
 
+def _outdate_dedup(folder):
+    """Cull's keepers in this folder changed, so Rank must not use a Dedup that
+    was based on the old ones. Also reaches a Dedup that is still running."""
+    if state['dedup'].get('src_folder') == str(folder):
+        state['dedup']['outdated'] = True
+
+
 def _cull_photo(path):
     """The Cull entry for a photo, or None. Also accepts the path the photo had
     when it was culled, which an open page may still hold after a move."""
@@ -740,7 +748,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
     s = state['dedup']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
               'photos': [], 'groups': 0, 'kept_paths': [],
-              'complete': False, 'src_folder': str(folder)})
+              'complete': False, 'outdated': False, 'src_folder': str(folder)})
     try:
         # Chain off Cull's survivors ONLY if Cull finished a full pass on THIS
         # folder. A stopped/partial cull (or a cull of a different folder) must
@@ -911,9 +919,12 @@ def run_rank(folder, ftype='all', pair='both'):
     state['excluded'] = set()
     try:
         # Prefer a COMPLETED Dedup on this folder, then a COMPLETED Cull on this
-        # folder; otherwise rank the whole folder. Never chain off a partial run.
+        # folder; otherwise rank the whole folder. Never chain off a partial run,
+        # or off a Dedup from before the latest Cull decisions.
         dd, cull = state['dedup'], state['cull']
-        if dd.get('complete') and dd.get('kept_paths') and dd.get('src_folder') == str(folder):
+        dedup_ok = (dd.get('complete') and dd.get('kept_paths')
+                    and dd.get('src_folder') == str(folder))
+        if dedup_ok and not dd.get('outdated'):
             paths = [Path(p) for p in dd['kept_paths']]
             chain = 'dedup survivors'
         elif cull.get('complete') and cull.get('sharp_paths') and cull.get('src_folder') == str(folder):
@@ -922,6 +933,8 @@ def run_rank(folder, ftype='all', pair='both'):
         else:
             paths = list_images(folder)
             chain = 'all photos'
+        if dedup_ok and dd.get('outdated'):
+            chain += ' · Cull changed, run Dedup again to leave out duplicates'
         # Honor the Cull file-type filter (RAW / JPG / specific format).
         if ftype and ftype != 'all':
             before = len(paths)
@@ -2160,6 +2173,8 @@ def api_toggle_status():
         return jsonify({'error': 'photo not found'}), 404
     path = photo['path']
     now_kept = tier != 'blurry'
+    if now_kept != photo['kept']:
+        _outdate_dedup(s.get('src_folder'))
     new_path = _relocate_for_status(photo, now_kept)
     badge, bt = _badge_for(tier, False)
     photo.update({'path': new_path, 'thumb': thumb_url(new_path), 'tier': tier,
