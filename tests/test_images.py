@@ -38,14 +38,9 @@ def test_every_format_decodes_with_the_right_colours(tmp_path, ext):
     assert raw_loader.imread_gray(str(path)).shape == bgr.shape[:2]
 
 
-# strict: once the bug is fixed this fails, as a reminder to remove the marker.
-SKIPPED_ON_WINDOWS = pytest.mark.xfail(
-    os.name == 'nt', strict=True, raises=AssertionError,
-    reason='known bug, see issue #3: OpenCV cannot open this path, so Cull skips the photo')
-
-
-@pytest.mark.parametrize('ext', (pytest.param('jpg', marks=SKIPPED_ON_WINDOWS), 'heic', 'rw2'))
+@pytest.mark.parametrize('ext', ('jpg', 'heic', 'rw2'))
 def test_accented_folder_and_file_names(tmp_path, cull, dedup, rank, ext):
+    """OpenCV's own file reading can't open these on Windows."""
     path = tmp_path / 'Férias São João 写真' / f'avó.{ext}'
     raw_photo(path) if ext == 'rw2' else save(path, scene(1))
     assert list(cull(path.parent)) == [path.name]
@@ -79,6 +74,13 @@ def test_unreadable_files_do_not_raise(tmp_path, app, ext):
     assert app.extract_exif(str(path)) == {}
     with pytest.raises(OSError):
         raw_loader.open_image_pil(path)
+
+
+def test_empty_and_missing_files_do_not_raise(tmp_path):
+    (tmp_path / 'empty.jpg').touch()
+    for name in ('empty.jpg', 'missing.jpg'):
+        assert raw_loader.imread_bgr(str(tmp_path / name)) is None
+        assert raw_loader.imread_gray(str(tmp_path / name)) is None
 
 
 # ------------------------------------------------------------------ the browser
