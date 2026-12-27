@@ -1,0 +1,51 @@
+PHOTO CURATOR v@VERSION@ - Offline, for Windows 10 / 11 (64-bit)
+
+TO START:
+1. Unzip this whole folder somewhere on your PC (Desktop or Documents is
+   fine). Keep the folder together - don't move files out of it.
+2. Double-click  "Start Photo Curator.bat"
+3. A console window opens showing progress, then your browser opens at
+   http://127.0.0.1:5014
+
+   Windows SmartScreen may show "Windows protected your PC" the first time.
+   Click "More info" -> "Run anyway". Nothing is installed and nothing
+   leaves your PC.
+
+TO QUIT:
+Close the console window, or press Ctrl-C in it.
+
+WHAT'S INSIDE:
+- python\  - a private, self-contained Python 3.11 (nothing is installed
+             into Windows, nothing touches an existing Python)
+- libs\    - all libraries, pre-built for Windows x64 (Flask, NumPy,
+             OpenCV, Pillow, rawpy/LibRaw, pillow-heif/libheif)
+- app\     - Photo Curator itself
+
+FORMATS READ:
+JPEG, PNG, HEIC/HEIF/HIF, TIFF, BMP, WebP, and every RAW format LibRaw
+handles. Each photo card is tagged with its format. PNG, TIFF and BMP
+carry no EXIF, so those frames get no capture date or map pin.
+
+HEIC / iPHONE PHOTOS (new in v7.0):
+.heic / .heif / .hif files are curated alongside JPEG and RAW - no
+conversion step. Cull gets a "HEIC only" filter chip and HEIC frames
+carry a teal HEIC tag. Because browsers can't display HEIC, the
+full-size view is served as a transcoded JPEG; your originals are never
+modified and exports copy the untouched .heic.
+
+RAW SUPPORT (since v6.0):
+Canon CR2/CR3, Nikon NEF, Sony ARW, Adobe DNG, Fuji RAF, Olympus ORF,
+Panasonic RW2 and more. The camera's embedded full-size preview is used
+for thumbnails and analysis, so it stays fast. Exports always copy your
+original RAW file, untouched.
+
+NOTES:
+- 100% offline and local. Nothing is uploaded.
+- Uses port 5014 (50mm f/1.4). If something else already uses that port,
+  edit the line  set "PHOTOCURATOR_PORT=5014"  in the .bat file.
+- "Choose folder" opens the standard Windows folder picker.
+- SD cards are detected by scanning drive letters for a DCIM folder.
+- Requires 64-bit Windows 10 or 11 on an Intel/AMD CPU. (ARM Windows
+  machines need a different build - ask and I'll make one.)
+
+Photo Curator - Pavel Kotyza <kotyza@gmail.com> - MIT License
