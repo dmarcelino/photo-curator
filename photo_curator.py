@@ -28,6 +28,7 @@ import time
 import shutil
 import hashlib
 import logging
+import tempfile
 import threading
 import subprocess
 from pathlib import Path
@@ -131,7 +132,7 @@ VENDOR_FILES = {'maplibre-gl-csp.js': 'text/javascript',
                 'maplibre-gl.css': 'text/css'}
 
 RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
-THUMB_DIR = Path('/tmp/photocurator_thumbs')
+THUMB_DIR = Path(tempfile.gettempdir()) / 'photocurator_thumbs'
 THUMB_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
@@ -458,6 +459,22 @@ def detect_sd_cards(volumes_root=None):
 
 def native_folder_dialog(prompt="Select a folder"):
     try:
+        if os.name == 'nt':
+            ps = (
+                "Add-Type -AssemblyName System.Windows.Forms;"
+                "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
+                f"$d.Description = '{prompt}';"
+                "$d.ShowNewFolderButton = $false;"
+                "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }"
+            )
+            out = subprocess.run(
+                ['powershell', '-NoProfile', '-STA', '-Command', ps],
+                capture_output=True, text=True, timeout=300,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            path = out.stdout.strip()
+            if path:
+                return path.rstrip('\\')
+            return None
         script = f'POSIX path of (choose folder with prompt "{prompt}")'
         out = subprocess.run(['osascript', '-e', script],
                              capture_output=True, text=True, timeout=120)
@@ -1173,6 +1190,7 @@ function toast(msg,type){
   w.appendChild(el);requestAnimationFrame(()=>el.classList.add('show'));
   setTimeout(()=>{el.classList.remove('show');setTimeout(()=>el.remove(),300);},3600);
 }
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 let folder=null, photos=[], lbList=[], lbIndex=0, currentStep='cull';
 let lastRankSig='', renderedCount=0, photoIdx=0, lastStep=null, weightTimer=null, removedCount=0;
 const CATS=[['aesthetic','Aesthetic'],['composition','Composition'],['technical','Technical'],['sharpness','Sharpness'],['color','Color']];
@@ -1492,7 +1510,7 @@ function cullCard(p){
     : `<div class="photo-score">${p.score}</div>`;
   return `<div class="photo-card ${cls}" data-i="${i}" data-path="${path}">${badge}${toggle}
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
-    <div class="photo-info"><div class="pi-row"><span class="photo-name">${p.name}</span></div>${info}</div></div>`;
+    <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span></div>${info}</div></div>`;
 }
 let lastGallerySig='', gPage=0, gItems=[];
 const PAGE_SIZE=400;
@@ -1547,7 +1565,7 @@ function rankCard(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
   return `<div class="photo-card kept${p.phonebg?' pbg':''}" data-i="${idx}" data-path="${path}"><div class="rank-num">${p.rank!=null?p.rank:idx+1}</div>
     <button class="pbg-toggle${on}" data-path="${path}" title="${p.phonebg?'Phone wallpaper ✓ — click to remove':'Set as phone wallpaper'}">📱</button>
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
-    <div class="photo-info"><div class="pi-row"><span class="photo-name">${p.name}</span>
+    <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span>
       <button class="remove-btn" data-path="${path}" title="Remove from ranking (does not delete the file)">✕ Remove</button></div>
       <div class="photo-score">${p.score}</div></div></div>`;}
 function renderRank(items){
@@ -1591,7 +1609,7 @@ function cullCardHtml(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
   return `<div class="photo-card ${cls}" data-i="${idx}" data-path="${path}" data-tier="${p.tier}">
     <button class="badge ${p.badgeType} badge-tier" data-path="${path}" data-tier="${p.tier}" title="Click to change: Sharp → Soft → Blurry">⇄ ${p.badge}</button>
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
-    <div class="photo-info"><div class="pi-row"><span class="photo-name">${p.name}</span><span class="ftype${p.raw?'':(p.heic?' heic':' jpg')}">${p.fmt||(p.raw?'RAW':p.heic?'HEIC':'JPG')}</span></div><div class="photo-score">${p.score}</div></div></div>`;}
+    <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span><span class="ftype${p.raw?'':(p.heic?' heic':' jpg')}">${p.fmt||(p.raw?'RAW':p.heic?'HEIC':'JPG')}</span></div><div class="photo-score">${p.score}</div></div></div>`;}
 function renderCullStep(items){
   photos=items;
   // Rebuild the type chips if a new RAW format appeared during the run.
@@ -1695,7 +1713,7 @@ function showLb(){
     const d=p.detail||{};GROUPS.forEach(([k,lab,keys])=>{const cv=(p.scores&&p.scores[k]);html+=`<h3>${lab}<span>${cv!=null?cv:''}</span></h3>`;keys.forEach(key=>{if(key in d)html+=barRow(key,d[key],SUBINFO[key]);});});
     html+=`<div style="font-size:10px;opacity:.5;margin-top:14px">Hover any row for what it measures.</div>`;
     side.style.display='block';side.innerHTML=html;
-  }else{side.style.display='block';side.innerHTML=`<h3>${currentStep==='cull'?'Sharpness':'Photo'}</h3><div style="font-size:13px;opacity:.85">${p.name}</div><div style="font-size:26px;font-weight:700;margin-top:8px">${p.score!=null?p.score:''}</div>`;}
+  }else{side.style.display='block';side.innerHTML=`<h3>${currentStep==='cull'?'Sharpness':'Photo'}</h3><div style="font-size:13px;opacity:.85">${esc(p.name)}</div><div style="font-size:26px;font-weight:700;margin-top:8px">${p.score!=null?p.score:''}</div>`;}
   loadExif(p.path,side);
 }
 function exifRow(label,val){return `<div class="exrow"><span class="lab">${label}</span><span class="val">${val}</span></div>`;}
