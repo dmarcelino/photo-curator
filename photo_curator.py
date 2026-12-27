@@ -23,9 +23,11 @@ Pure cv2 / numpy / Pillow + Flask. Fully offline. Port 5001.
 
 import os
 import io
+import re
 import json
 import time
 import shutil
+import filecmp
 import hashlib
 import logging
 import tempfile
@@ -1865,7 +1867,7 @@ document.getElementById('exportBtn').onclick=function(){
   this.disabled=true;this.textContent='Exporting…';
   fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topn:parseInt((document.getElementById('topn')||{}).value)||50})})
     .then(r=>r.json()).then(d=>{this.disabled=false;this.textContent='⬇ Export TOP photos…';
-      toast(d.error?('Export failed: '+d.error):('✓ Copied '+d.copied+' photos to\n'+d.dest), d.error?'bad':'good');});
+      toast(d.error?('Export failed: '+d.error):('✓ Copied '+d.copied+' photos to\n'+d.dest+(d.kept?'\nKept '+d.kept+' other '+(d.kept===1?'file':'files')+' already there':'')), d.error?'bad':'good');});
 };
 document.getElementById('exportPbgBtn').onclick=function(){
   this.disabled=true;this.textContent='Exporting…';
@@ -2229,6 +2231,23 @@ def api_move_blurry():
                     'dest': str(Path(folder) / 'Blurred')})
 
 
+def _same_file(a, b):
+    """True if both exist with the same content. Never trusts size and date
+    alone: a tag editor can keep both."""
+    filecmp.clear_cache()
+    return a.is_file() and b.is_file() and filecmp.cmp(a, b, shallow=False)
+
+
+def _is_earlier_export(f, folder, topn):
+    """True if `f` is a copy that an earlier TOP N export made, unchanged, of a
+    photo that is still in the folder. Removing it can't lose anything."""
+    m = re.fullmatch(r'(\d{3,})_(.+)', f.name)
+    if not m or not 1 <= int(m[1]) <= topn or f.is_symlink():
+        return False
+    return any(_same_file(f, d / m[2])
+               for d in (folder, folder / 'Blurred', folder / 'Duplicates'))
+
+
 @app.route('/api/export', methods=['POST'])
 def api_export():
     data = request.get_json() or {}
@@ -2239,16 +2258,31 @@ def api_export():
     top = build_topn(topn=topn)
     dest = Path(folder) / f"TOP_{topn}"
     dest.mkdir(parents=True, exist_ok=True)
-    copied = 0
-    for item in top:
+    wanted = {f"{item['rank']:03d}_{Path(item['path']).name}": Path(item['path'])
+              for item in top}
+    # Clear out what earlier exports left. Files the user added or edited stay.
+    done = set()
+    for f in list(dest.iterdir()):
         try:
-            src = Path(item['path'])
-            if src.is_file():
-                shutil.copy2(str(src), str(dest / f"{item['rank']:03d}_{src.name}"))
-                copied += 1
+            if f.name in wanted and _same_file(f, wanted[f.name]):
+                done.add(f.name)
+            elif _is_earlier_export(f, Path(folder), topn):
+                f.unlink()
+        except OSError as e:
+            logger.warning(f"export cleanup fail {f}: {e}")
+    for name, src in wanted.items():
+        # What is still there under this name was edited by the user.
+        if name in done or not src.is_file() or os.path.lexists(dest / name):
+            continue
+        try:
+            shutil.copy2(str(src), str(dest / name))
+            done.add(name)
         except Exception as e:
-            logger.warning(f"export fail {item['path']}: {e}")
-    return jsonify({'ok': True, 'copied': copied, 'dest': str(dest)})
+            logger.warning(f"export fail {src}: {e}")
+            (dest / name).unlink(missing_ok=True)   # only half a copy
+    kept = sum(1 for f in dest.iterdir()
+               if f.name not in done and not f.name.startswith('.'))
+    return jsonify({'ok': True, 'copied': len(done), 'kept': kept, 'dest': str(dest)})
 
 
 # --------------------------------------------------------------------------- #
