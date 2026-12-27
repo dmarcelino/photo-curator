@@ -594,6 +594,7 @@ def run_cull(folder, strictness, adaptive, rescue_on):
         images = list_images(folder)
         total = len(images) or 1
         items = []   # {name, path, region_s, q}
+        unread = []  # names of files that couldn't be decoded
 
         def thresholds():
             if adaptive and items:
@@ -652,10 +653,17 @@ def run_cull(folder, strictness, adaptive, rescue_on):
                     f"Soft {s['soft']} ({s['soft']/k*100:.0f}%) / "
                     f"Blurry {s['blurry']} ({s['blurry']/k*100:.0f}%)")
 
+        def _unread():
+            if not unread:
+                return ''
+            more = f" and {len(unread) - 3} more" if len(unread) > 3 else ''
+            return (f" · couldn't read {len(unread)} file{'s' if len(unread) > 1 else ''}: "
+                    f"{', '.join(unread[:3])}{more}")
+
         for idx, p in enumerate(images):
             if s.get('cancel'):
                 classify_all()
-                s['status'] = (f"Stopped at {idx}/{total} · {_tiers(idx)} · "
+                s['status'] = (f"Stopped at {idx}/{total} · {_tiers(idx)}{_unread()} · "
                                f"elapsed {_fmt(time.time()-t0)}")
                 return
             done = idx + 1
@@ -667,6 +675,8 @@ def run_cull(folder, strictness, adaptive, rescue_on):
                            f"{_tiers(done)} · elapsed {_fmt(elapsed)} · ETA {_fmt(eta)}")
             bgr = imread_bgr(str(p))       # RAW-aware
             if bgr is None:
+                logger.warning(f"Cull: couldn't read {p}")
+                unread.append(p.name)
                 continue
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             items.append({'name': p.name, 'path': str(p),
@@ -681,7 +691,7 @@ def run_cull(folder, strictness, adaptive, rescue_on):
         # button (mirrors the TOP-N export flow).
         s['progress'] = 100
         s['complete'] = True   # full pass finished — survivors are safe to chain
-        s['status'] = (f"Done in {_fmt(time.time()-t0)} · {_tiers(total)}"
+        s['status'] = (f"Done in {_fmt(time.time()-t0)} · {_tiers(total)}{_unread()}"
                        + (" · review, then Move blurry → Blurred/" if s['blurry'] else ""))
     except Exception as e:
         logger.error(f"cull failed: {e}", exc_info=True)

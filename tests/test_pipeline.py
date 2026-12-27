@@ -143,6 +143,26 @@ def test_changes_that_do_not_affect_dedup_keep_it(folder, tmp_path, cull, dedup,
     assert rank(folder) == kept and len(kept) == 2
 
 
+def test_cull_reports_unreadable_files(folder, cull, dedup, client):
+    (folder / 'broken.jpg').write_bytes(b'not a photo')
+    assert len(cull(folder)) == 4
+    status = client.get('/api/progress/cull').json['status']
+    assert status.startswith('Done') and "couldn't read 1 file: broken.jpg" in status
+    assert (folder / 'broken.jpg').read_bytes() == b'not a photo'
+    assert len(dedup(folder)) == 2
+
+    for i in range(4):
+        (folder / f'broken{i}.jpg').write_bytes(b'not a photo')
+    cull(folder)
+    assert ("couldn't read 5 files: broken.jpg, broken0.jpg, broken1.jpg and 2 more"
+            in client.get('/api/progress/cull').json['status'])
+
+
+def test_cull_mentions_no_unreadable_files_when_there_are_none(folder, cull, app):
+    cull(folder)
+    assert "couldn't read" not in app.state['cull']['status']
+
+
 def test_an_empty_folder(tmp_path, cull, dedup, rank, app):
     assert (cull(tmp_path), dedup(tmp_path), rank(tmp_path)) == ({}, [], [])
     assert app.state['dedup']['status'] == 'No images'
