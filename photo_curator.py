@@ -28,6 +28,7 @@ import time
 import shutil
 import hashlib
 import logging
+import tempfile
 import threading
 import subprocess
 from pathlib import Path
@@ -131,7 +132,7 @@ VENDOR_FILES = {'maplibre-gl-csp.js': 'text/javascript',
                 'maplibre-gl.css': 'text/css'}
 
 RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
-THUMB_DIR = Path('/tmp/photocurator_thumbs')
+THUMB_DIR = Path(tempfile.gettempdir()) / 'photocurator_thumbs'
 THUMB_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
@@ -187,8 +188,9 @@ def _safe_image_path(raw):
         return None
     for root in roots:
         # Match the resolved file against each allowed root. The os.sep guard
-        # prevents '/photos-evil' from matching an allowed '/photos'.
-        if real == root or real.startswith(root + os.sep):
+        # prevents '/photos-evil' from matching an allowed '/photos'. A drive
+        # root ('E:\\') already ends in one, so don't add a second.
+        if real == root or real.startswith(root.rstrip(os.sep) + os.sep):
             return p
     return None
 
@@ -458,6 +460,24 @@ def detect_sd_cards(volumes_root=None):
 
 def native_folder_dialog(prompt="Select a folder"):
     try:
+        if os.name == 'nt':
+            ps = (
+                # Else accented folder names arrive in the console code page.
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
+                "Add-Type -AssemblyName System.Windows.Forms;"
+                "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
+                f"$d.Description = '{prompt}';"
+                "$d.ShowNewFolderButton = $false;"
+                "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }"
+            )
+            out = subprocess.run(
+                ['powershell', '-NoProfile', '-STA', '-Command', ps],
+                capture_output=True, encoding='utf-8-sig', timeout=300,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            path = out.stdout.strip()
+            if path:
+                return str(Path(path))  # 'E:\\' must keep its backslash
+            return None
         script = f'POSIX path of (choose folder with prompt "{prompt}")'
         out = subprocess.run(['osascript', '-e', script],
                              capture_output=True, text=True, timeout=120)
@@ -1173,6 +1193,7 @@ function toast(msg,type){
   w.appendChild(el);requestAnimationFrame(()=>el.classList.add('show'));
   setTimeout(()=>{el.classList.remove('show');setTimeout(()=>el.remove(),300);},3600);
 }
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 let folder=null, photos=[], lbList=[], lbIndex=0, currentStep='cull';
 let lastRankSig='', renderedCount=0, photoIdx=0, lastStep=null, weightTimer=null, removedCount=0;
 const CATS=[['aesthetic','Aesthetic'],['composition','Composition'],['technical','Technical'],['sharpness','Sharpness'],['color','Color']];
@@ -1310,8 +1331,8 @@ function sdLabel(p){const parts=p.split(/[\\/]/).filter(Boolean);
 function loadShortcuts(){fetch('/api/shortcuts').then(r=>r.json()).then(d=>{
   let h='';(d.sd||[]).forEach(o=>{const p=(typeof o==='string')?o:o.path;
     const br=(o&&o.brand)?(' · '+o.brand):'';
-    h+=`<button class="shortcut" data-p="${p}"><span class="tag sd">SD${br}</span>${sdLabel(p)}</button>`;});
-  (d.recent||[]).slice(0,4).forEach(p=>h+=`<button class="shortcut" data-p="${p}"><span class="tag recent">RECENT</span>${sdLabel(p)}</button>`);
+    h+=`<button class="shortcut" data-p="${esc(p)}"><span class="tag sd">SD${br}</span>${esc(sdLabel(p))}</button>`;});
+  (d.recent||[]).slice(0,4).forEach(p=>h+=`<button class="shortcut" data-p="${esc(p)}"><span class="tag recent">RECENT</span>${esc(sdLabel(p))}</button>`);
   if(d.rawpy===false)h=`<div style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;`
     +`padding:8px 10px;font-size:11px;line-height:1.5;margin-bottom:6px">⚠️ <b>RAW support off</b> — `
     +`rawpy is not installed, so CR2/NEF/ARW/DNG files are skipped.<br>`
@@ -1492,7 +1513,7 @@ function cullCard(p){
     : `<div class="photo-score">${p.score}</div>`;
   return `<div class="photo-card ${cls}" data-i="${i}" data-path="${path}">${badge}${toggle}
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
-    <div class="photo-info"><div class="pi-row"><span class="photo-name">${p.name}</span></div>${info}</div></div>`;
+    <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span></div>${info}</div></div>`;
 }
 let lastGallerySig='', gPage=0, gItems=[];
 const PAGE_SIZE=400;
@@ -1547,7 +1568,7 @@ function rankCard(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
   return `<div class="photo-card kept${p.phonebg?' pbg':''}" data-i="${idx}" data-path="${path}"><div class="rank-num">${p.rank!=null?p.rank:idx+1}</div>
     <button class="pbg-toggle${on}" data-path="${path}" title="${p.phonebg?'Phone wallpaper ✓ — click to remove':'Set as phone wallpaper'}">📱</button>
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
-    <div class="photo-info"><div class="pi-row"><span class="photo-name">${p.name}</span>
+    <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span>
       <button class="remove-btn" data-path="${path}" title="Remove from ranking (does not delete the file)">✕ Remove</button></div>
       <div class="photo-score">${p.score}</div></div></div>`;}
 function renderRank(items){
@@ -1591,7 +1612,7 @@ function cullCardHtml(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
   return `<div class="photo-card ${cls}" data-i="${idx}" data-path="${path}" data-tier="${p.tier}">
     <button class="badge ${p.badgeType} badge-tier" data-path="${path}" data-tier="${p.tier}" title="Click to change: Sharp → Soft → Blurry">⇄ ${p.badge}</button>
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
-    <div class="photo-info"><div class="pi-row"><span class="photo-name">${p.name}</span><span class="ftype${p.raw?'':(p.heic?' heic':' jpg')}">${p.fmt||(p.raw?'RAW':p.heic?'HEIC':'JPG')}</span></div><div class="photo-score">${p.score}</div></div></div>`;}
+    <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span><span class="ftype${p.raw?'':(p.heic?' heic':' jpg')}">${p.fmt||(p.raw?'RAW':p.heic?'HEIC':'JPG')}</span></div><div class="photo-score">${p.score}</div></div></div>`;}
 function renderCullStep(items){
   photos=items;
   // Rebuild the type chips if a new RAW format appeared during the run.
@@ -1695,21 +1716,22 @@ function showLb(){
     const d=p.detail||{};GROUPS.forEach(([k,lab,keys])=>{const cv=(p.scores&&p.scores[k]);html+=`<h3>${lab}<span>${cv!=null?cv:''}</span></h3>`;keys.forEach(key=>{if(key in d)html+=barRow(key,d[key],SUBINFO[key]);});});
     html+=`<div style="font-size:10px;opacity:.5;margin-top:14px">Hover any row for what it measures.</div>`;
     side.style.display='block';side.innerHTML=html;
-  }else{side.style.display='block';side.innerHTML=`<h3>${currentStep==='cull'?'Sharpness':'Photo'}</h3><div style="font-size:13px;opacity:.85">${p.name}</div><div style="font-size:26px;font-weight:700;margin-top:8px">${p.score!=null?p.score:''}</div>`;}
+  }else{side.style.display='block';side.innerHTML=`<h3>${currentStep==='cull'?'Sharpness':'Photo'}</h3><div style="font-size:13px;opacity:.85">${esc(p.name)}</div><div style="font-size:26px;font-weight:700;margin-top:8px">${p.score!=null?p.score:''}</div>`;}
   loadExif(p.path,side);
 }
+/* val is HTML: pass anything read from the photo through esc() first */
 function exifRow(label,val){return `<div class="exrow"><span class="lab">${label}</span><span class="val">${val}</span></div>`;}
 function loadExif(path,side){
   const token=path;side.dataset.exifToken=token;
   fetch('/api/exif?path='+encodeURIComponent(path)).then(r=>r.json()).then(e=>{
     if(side.dataset.exifToken!==token)return; // user moved on
     let rows='',wantMap=null;
-    if(e.date)rows+=exifRow('Date',e.date);
-    if(e.time)rows+=exifRow('Time',(e.time||'').split('+')[0]);
-    if(e.camera)rows+=exifRow('Camera',e.camera);
-    if(e.lens)rows+=exifRow('Lens',e.lens);
+    if(e.date)rows+=exifRow('Date',esc(e.date));
+    if(e.time)rows+=exifRow('Time',esc(e.time.split('+')[0]));
+    if(e.camera)rows+=exifRow('Camera',esc(e.camera));
+    if(e.lens)rows+=exifRow('Lens',esc(e.lens));
     const settings=[e.focal,e.aperture,e.shutter,e.iso].filter(Boolean)
-      .map(s=>`<span style="white-space:nowrap">${s}</span>`).join(' · ');
+      .map(s=>`<span style="white-space:nowrap">${esc(s)}</span>`).join(' · ');
     if(settings)rows+=exifRow('Settings',settings);
     if(e.lat!=null&&e.lon!=null){
       const c=e.lat.toFixed(5)+',&nbsp;'+e.lon.toFixed(5);
