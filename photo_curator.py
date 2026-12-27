@@ -25,7 +25,6 @@ import json
 import time
 import hashlib
 import logging
-import tempfile
 import threading
 import subprocess
 from pathlib import Path
@@ -37,12 +36,15 @@ import numpy as np
 from flask import Flask, render_template_string, request, jsonify, send_file, abort
 from PIL import Image, ImageOps
 
-from curator.images import (RAW_EXTS, HAS_RAWPY, is_raw,
-                        HEIF_EXTS, HAS_HEIF, is_heif, needs_jpeg_preview,
-                        open_image_pil, imread_bgr, imread_gray)
-from curator.ranking import AdvancedPhotoAnalyzer
+from curator import folders
 from curator.dedup import FastBatchDeduplicator
-from curator.export import PROFILES, export_photos, is_inside, output_problem
+from curator.export import PROFILES, export_photos, output_problem
+from curator.folders import (IMG_EXTS, RECENTS_FILE, THUMB_DIR, collapse_raw_jpg_pairs,
+                             filter_ftype, fmt_of, ftype_label, list_images, still_there)
+from curator.images import (HAS_HEIF, HAS_RAWPY, imread_bgr, imread_gray, is_heif, is_raw,
+                            needs_jpeg_preview, open_image_pil)
+from curator.ranking import AdvancedPhotoAnalyzer
+from curator.sharpness import quick_quality, region_sharpness, sharpness_score
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -90,29 +92,20 @@ def _security_headers(resp):
         "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
     return resp
 
-IMG_EXTS = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}
-# RAW formats (CR2/CR3, NEF, ARW, DNG, ...) — decoded via rawpy if installed.
-if HAS_RAWPY:
-    IMG_EXTS |= RAW_EXTS
-else:
+if not HAS_RAWPY:
     logger.warning("=" * 64)
     logger.warning("rawpy is NOT installed — RAW files (CR2/CR3/NEF/ARW/DNG...)")
     logger.warning("will be IGNORED. Enable RAW support with:")
     logger.warning("    pip install rawpy")
     logger.warning("then restart Photo Curator.")
     logger.warning("=" * 64)
-# HEIC/HEIF (iPhone photos) — decoded via pillow-heif if installed.
-if HAS_HEIF:
-    IMG_EXTS |= HEIF_EXTS
-else:
+if not HAS_HEIF:
     logger.warning("=" * 64)
     logger.warning("pillow-heif is NOT installed — HEIC/HEIF files (iPhone")
     logger.warning("photos) will be IGNORED. Enable HEIC support with:")
     logger.warning("    pip install pillow-heif")
     logger.warning("then restart Photo Curator.")
     logger.warning("=" * 64)
-RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
-THUMB_DIR = Path(tempfile.gettempdir()) / 'photocurator_thumbs'
 THUMB_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
@@ -195,84 +188,9 @@ state = {
 # --------------------------------------------------------------------------- #
 #  Helpers
 # --------------------------------------------------------------------------- #
-def collapse_raw_jpg_pairs(paths, prefer):
-    """Collapse RAW+JPG pairs of the SAME frame (same folder + same filename
-    stem, e.g. IMG_0001.CR2 + IMG_0001.JPG) down to one file.
-    prefer: 'raw' keeps the RAW, 'jpg' keeps the JPG; anything else = no-op.
-    Returns (paths, pairs_collapsed); original order is preserved."""
-    if prefer not in ('raw', 'jpg'):
-        return paths, 0
-    from collections import defaultdict
-    groups = defaultdict(list)
-    for p in paths:
-        pp = Path(p)
-        groups[(str(pp.parent), pp.stem.lower())].append(p)
-    keep, collapsed = set(), 0
-    for g in groups.values():
-        raws = [p for p in g if is_raw(p)]
-        others = [p for p in g if not is_raw(p)]
-        if raws and others:
-            keep.update(map(str, raws if prefer == 'raw' else others))
-            collapsed += 1
-        else:
-            keep.update(map(str, g))
-    return [p for p in paths if str(p) in keep], collapsed
-
-
-def still_there(paths):
-    """The photos that are still on disk. The user may have moved or deleted
-    some since an earlier step listed them."""
-    return [Path(p) for p in paths if Path(p).is_file()]
-
-
-def fmt_of(path):
-    """Display format of a file: 'CR2', 'NEF', 'JPG', ... ('.jpeg' -> 'JPG')."""
-    ext = Path(str(path)).suffix.lstrip('.').upper()
-    return 'JPG' if ext == 'JPEG' else ext
-
-
-def ftype_label(ftype):
-    """Human label for a file-type filter value ('ext:nef' -> 'NEF')."""
-    return ftype[4:].upper() if str(ftype).startswith('ext:') else str(ftype).upper()
-
-
-def filter_ftype(paths, ftype):
-    """Keep only the selected file type.
-    'raw' = any RAW, 'heic' = any HEIF, 'jpg' = everything else,
-    'ext:nef' = that exact format, 'all'/empty = no filtering."""
-    if ftype == 'raw':
-        return [p for p in paths if is_raw(p)]
-    if ftype == 'heic':
-        return [p for p in paths if is_heif(p)]
-    if ftype == 'jpg':
-        return [p for p in paths if not is_raw(p) and not is_heif(p)]
-    if str(ftype).startswith('ext:'):
-        want = ftype[4:].lower()
-        return [p for p in paths
-                if Path(str(p)).suffix.lstrip('.').lower() == want
-                or (want == 'jpg' and Path(str(p)).suffix.lower() == '.jpeg')]
-    return paths
-
-
-def list_images(folder):
-    p = Path(folder)
-    if not p.is_dir():
-        return []
-    return sorted(f for f in p.iterdir()
-                  if f.is_file() and f.suffix.lower() in IMG_EXTS
-                  # Skip macOS AppleDouble sidecars (._foo.jpg) and hidden files —
-                  # they aren't real images and break decoding/thumbnails.
-                  and not f.name.startswith('._')
-                  and not f.name.startswith('.'))
-
-
 def folder_problem(folder):
-    """Why this folder can't be used as a photo folder, or None. The app would
-    write into it if its own cache or settings were in there."""
-    if folder and any(is_inside(own, folder) for own in (THUMB_DIR, RECENTS_FILE)):
-        return ('Photo Curator keeps its own settings or cache in this folder, and it '
-                'never writes to a photo folder. Please choose a more specific folder.')
-    return None
+    """Why this folder can't be used as a photo folder, or None."""
+    return folders.folder_problem(folder, (THUMB_DIR, RECENTS_FILE))
 
 
 def _thumb_cache_path(image_path):
@@ -544,63 +462,8 @@ def native_folder_dialog(prompt="Select a folder", allow_new=False):
 
 
 # --------------------------------------------------------------------------- #
-#  Sharpness (shared by Cull, and as the dedup quality key)
+#  Tiers
 # --------------------------------------------------------------------------- #
-def sharpness_score(gray):
-    """Whole-frame contrast-normalized focus measure (used by Dedup's quality
-    key). Haze/low contrast does NOT read as blur."""
-    h, w = gray.shape[:2]
-    long_edge = max(h, w)
-    if long_edge > 1024:
-        sc = 1024.0 / long_edge
-        gray = cv2.resize(gray, (int(w * sc), int(h * sc)), interpolation=cv2.INTER_AREA)
-    lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-    img_var = float(gray.astype('float32').var()) + 1e-6
-    return lap_var / img_var * 1000.0
-
-
-def region_sharpness(gray, tiles=8):
-    """REGION-based sharpness for Cull: tile the frame, score each tile's
-    contrast-normalized focus, and return a high percentile. This measures the
-    SHARPEST meaningful region, so a tack-sharp subject against soft bokeh/sky
-    is correctly recognized as in-focus instead of being dragged down by the
-    smooth background (the key v3.1 accuracy fix)."""
-    h, w = gray.shape[:2]
-    long_edge = max(h, w)
-    if long_edge > 1024:
-        sc = 1024.0 / long_edge
-        gray = cv2.resize(gray, (int(w * sc), int(h * sc)), interpolation=cv2.INTER_AREA)
-    lap = cv2.Laplacian(gray, cv2.CV_64F)          # uint8 -> CV_64F (supported)
-    g = gray.astype('float32')
-    H, W = g.shape
-    th, tw = max(1, H // tiles), max(1, W // tiles)
-    scores = []
-    for y in range(0, H, th):
-        for x in range(0, W, tw):
-            tg = g[y:y + th, x:x + tw]
-            if tg.size < 64:
-                continue
-            v = float(tg.var()) + 1e-6
-            scores.append(float(lap[y:y + th, x:x + tw].var()) / v * 1000.0)
-    if not scores:
-        return 0.0
-    return float(np.percentile(np.array(scores), 90))
-
-
-def quick_quality(bgr, gray):
-    """Lightweight 0–100 'is this an interesting, detailed frame' proxy used
-    only to RESCUE soft-but-well-composed shots from culling. Cheap on purpose;
-    the real aesthetic judgement happens in the Rank step."""
-    edges = cv2.Canny(gray, 60, 160)
-    ed = float(np.count_nonzero(edges)) / edges.size
-    contrast = float(gray.std())
-    b, gg, r = (bgr[:, :, i].astype('float32') for i in range(3))
-    rg, yb = r - gg, 0.5 * (r + gg) - b
-    cf = (rg.std() ** 2 + yb.std() ** 2) ** 0.5 + 0.3 * (rg.mean() ** 2 + yb.mean() ** 2) ** 0.5
-    q = 0.5 * min(1, ed / 0.12) + 0.25 * min(1, contrast / 70) + 0.25 * min(1, cf / 80)
-    return float(max(0.0, min(1.0, q)) * 100)
-
-
 def classify_sharpness(region_s, q, blur_lo, sharp_hi, q_rescue, rescue_on):
     """Three tiers + quality rescue. Returns (tier, rescued)."""
     if region_s >= sharp_hi:

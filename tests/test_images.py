@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw
 from PIL.TiffImagePlugin import IFDRational
 
 from curator import images
+from curator.sharpness import region_sharpness, sharpness_score
 
 FORMATS = ('jpg', 'jpeg', 'png', 'tif', 'tiff', 'bmp', 'webp', 'heic', 'heif', 'hif')
 ORANGE = (230, 120, 20)
@@ -130,9 +131,9 @@ def gray(img):
 
 
 @pytest.mark.parametrize('seed', range(4))
-def test_more_blur_scores_lower(app, seed):
+def test_more_blur_scores_lower(seed):
     """Up to a point: once all detail is gone, the score stays near a low floor."""
-    for measure in (app.sharpness_score, app.region_sharpness):
+    for measure in (sharpness_score, region_sharpness):
         sharp, slight, more, most = [
             measure(gray(blurred(scene(seed), radius))) for radius in (0, 0.5, 1, 1.5)]
         assert sharp > slight > more > most
@@ -141,10 +142,10 @@ def test_more_blur_scores_lower(app, seed):
 
 
 @pytest.mark.parametrize('seed', range(4))
-def test_haze_is_not_blur(app, seed):
+def test_haze_is_not_blur(seed):
     photo = scene(seed)
     hazy = Image.blend(photo, Image.new('RGB', photo.size, (200, 200, 200)), 0.6)
-    assert app.region_sharpness(gray(hazy)) == pytest.approx(app.region_sharpness(gray(photo)), rel=0.15)
+    assert region_sharpness(gray(hazy)) == pytest.approx(region_sharpness(gray(photo)), rel=0.15)
 
 
 def test_a_sharp_subject_on_a_soft_background_is_sharp(tmp_path, cull):
