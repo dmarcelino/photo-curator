@@ -190,7 +190,7 @@ state = {
 # --------------------------------------------------------------------------- #
 def folder_problem(folder):
     """Why this folder can't be used as a photo folder, or None."""
-    return folders.folder_problem(folder, (THUMB_DIR, RECENTS_FILE))
+    return folders.folder_problem(folder, THUMB_DIR, RECENTS_FILE)
 
 
 def _thumb_cache_path(image_path):

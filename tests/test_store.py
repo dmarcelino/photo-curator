@@ -1,0 +1,369 @@
+"""The app's permanent data: where it is, that it survives, and which photo it
+belongs to."""
+
+import os
+import shutil
+import sqlite3
+import stat
+from pathlib import Path
+
+import pytest
+from helpers import RAW_SAMPLE, save, scene, snapshot
+
+from curator import store
+from curator.folders import folder_problem, list_images
+from curator.store import StoreError, data_folder, default_data_folder, identity, open_store
+
+no_permissions = pytest.mark.skipif(
+    os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+    reason='permissions do not restrict this user')
+
+
+@pytest.fixture
+def folder(tmp_path):
+    folder = tmp_path / 'photos'
+    for seed, name in enumerate(('a.jpg', 'b.jpg', 'c.jpg')):
+        save(folder / name, scene(seed, (200, 150)))
+    return folder
+
+
+def file():
+    return data_folder() / store.FILE_NAME
+
+
+def restart():
+    """What the app forgets when it stops."""
+    store._checked.clear()
+    store._notices.clear()
+
+
+def listed(db, folder):
+    return {p.name: p for p in db.photos(folder, list_images(folder))}
+
+
+def learn(folder):
+    """Process a folder: every photo gets a measurement that says which it was."""
+    with open_store() as db:
+        for photo in listed(db, folder).values():
+            photo.identity = photo.identity or identity(photo.path)
+            db.save_measurement(photo, 'test', 1, {'was': photo.name})
+
+
+def known(folder):
+    """{name: name it was measured under}, and the marks, both after a restart."""
+    restart()
+    with open_store() as db:
+        photos = listed(db, folder)
+        found = {name: db.measurement(photo, 'test', 1) for name, photo in photos.items()}
+        return {name: f and f['was'] for name, f in found.items()}, db.marks(folder)
+
+
+# ---------------------------------------------------------------------- data folder
+
+@pytest.mark.parametrize('system, env, expected', [
+    ('darwin', {}, 'home/Library/Application Support/Photo Curator'),
+    ('win32', {'LOCALAPPDATA': 'local'}, 'local/Photo Curator'),
+    ('win32', {}, 'home/AppData/Local/Photo Curator'),
+    ('linux', {}, 'home/.local/share/photo-curator'),
+    ('linux', {'XDG_DATA_HOME': os.path.abspath('/xdg')}, os.path.abspath('/xdg') + '/photo-curator'),
+    ('linux', {'XDG_DATA_HOME': 'relative'}, 'home/.local/share/photo-curator'),
+])
+def test_the_usual_place(system, env, expected):
+    assert default_data_folder(system, env, 'home') == Path(expected)
+
+
+def test_another_place(monkeypatch, tmp_path):
+    monkeypatch.setenv('PHOTOCURATOR_DATA', str(tmp_path / 'elsewhere'))
+    open_store().close()
+    assert (tmp_path / 'elsewhere' / store.FILE_NAME).exists()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PHOTOCURATOR_DATA', 'relative')
+    assert data_folder() == Path.cwd() / 'relative'
+    monkeypatch.setenv('PHOTOCURATOR_DATA', '')
+    assert data_folder() == default_data_folder()
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows keeps the folder private by where it is')
+def test_only_the_user_can_open_it(folder):
+    old = os.umask(0)
+    try:
+        with open_store() as db:
+            db.start_run({})
+            assert stat.S_IMODE(data_folder().stat().st_mode) == 0o700
+            for part in data_folder().iterdir():
+                assert stat.S_IMODE(part.stat().st_mode) == 0o600, part
+    finally:
+        os.umask(old)
+
+
+@pytest.mark.parametrize('place', ['photos/data', 'photos', 'photos/sub/deeper'])
+def test_a_photo_folder_with_the_data_is_refused(folder, client, app, monkeypatch, place):
+    monkeypatch.setenv('PHOTOCURATOR_DATA', str(folder.parent / place))
+    before = snapshot(folder.parent)
+    assert 'PHOTOCURATOR_DATA' in folder_problem(str(folder))
+    for step in ('cull', 'dedup', 'rank'):
+        response = client.post(f'/api/run/{step}', json={'folder': str(folder)})
+        assert response.status_code == 400 and 'more specific folder' in response.json['error']
+    assert snapshot(folder.parent) == before
+
+
+def test_a_folder_with_the_usual_place_is_refused(folder, monkeypatch, tmp_path):
+    monkeypatch.delenv('PHOTOCURATOR_DATA')
+    monkeypatch.setattr(store, 'default_data_folder', lambda: tmp_path / 'home' / 'data')
+    (tmp_path / 'home').mkdir()
+    assert folder_problem(str(tmp_path / 'home')) and folder_problem(str(tmp_path))
+    assert folder_problem(str(folder)) is None
+    assert not (tmp_path / 'home' / 'data').exists()
+
+
+# --------------------------------------------------------------------------- format
+
+def test_a_new_file(folder):
+    learn(folder)
+    assert known(folder) == ({'a.jpg': 'a.jpg', 'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg'}, {})
+    assert store.notice() == ''
+
+
+def test_an_upgrade_keeps_everything(folder, monkeypatch):
+    learn(folder)
+    with open_store() as db:
+        db.set_mark(folder / 'a.jpg', 'blurry')
+    expected = known(folder)
+    monkeypatch.setattr(store, 'UPGRADES', [
+        *store.UPGRADES, lambda db: db.execute('ALTER TABLE photo ADD COLUMN people INTEGER')])
+    assert known(folder) == expected and expected[1] == {'a.jpg': 'blurry'}
+    with sqlite3.connect(file()) as db:
+        assert db.execute('PRAGMA user_version').fetchone() == (2,)
+        assert db.execute('SELECT people FROM photo').fetchall() == [(None,)] * 3
+    db.close()
+
+
+def test_a_failed_upgrade_changes_nothing(folder, monkeypatch):
+    learn(folder)
+    expected = known(folder)
+
+    def fail(db):
+        db.execute('DELETE FROM photo')
+        db.execute('not SQL')
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'UPGRADES', [*store.UPGRADES, fail])
+        restart()
+        with pytest.raises(StoreError):
+            open_store()
+    assert known(folder) == expected
+
+
+def test_data_from_a_newer_version_is_left_alone(folder):
+    learn(folder)
+    with sqlite3.connect(file()) as db:
+        db.execute('PRAGMA user_version = 99')
+    db.close()
+    before = file().read_bytes()
+    for _ in range(2):
+        with pytest.raises(StoreError, match='newer version'):
+            open_store()
+        restart()
+    assert file().read_bytes() == before
+    assert [p.name for p in data_folder().glob('*damaged*')] == []
+
+
+@no_permissions
+@pytest.mark.parametrize('exists', [False, True])
+def test_no_write_permission(folder, monkeypatch, tmp_path, exists):
+    monkeypatch.setenv('PHOTOCURATOR_DATA', str(tmp_path / 'locked' / 'data'))
+    (tmp_path / 'locked').mkdir()
+    if exists:
+        learn(folder)
+        restart()
+    locked = data_folder() if exists else tmp_path / 'locked'
+    locked.chmod(0o500)
+    try:
+        with pytest.raises(StoreError) as error:
+            open_store()
+        assert str(data_folder()) in str(error.value)
+    finally:
+        locked.chmod(0o700)
+
+
+# --------------------------------------------------------------------------- damage
+
+def damage_header(path):
+    path.write_bytes(b'this was never a database ' * 100)
+
+
+def cut_off(path):
+    data = path.read_bytes()
+    path.write_bytes(data[:len(data) // 2])
+
+
+def damage_middle(path):
+    data = bytearray(path.read_bytes())
+    data[4096:-4096] = b'\xff' * (len(data) - 8192)
+    path.write_bytes(data)
+
+
+@pytest.mark.parametrize('damage', [damage_header, cut_off, damage_middle])
+def test_a_damaged_file_is_kept(folder, damage):
+    learn(folder)
+    damage(file())
+    damaged = file().read_bytes()
+    assert known(folder) == ({'a.jpg': None, 'b.jpg': None, 'c.jpg': None}, {})
+    (kept,) = data_folder().glob('*damaged*.db')
+    assert kept.read_bytes() == damaged and str(kept) in store.notice()
+    learn(folder)
+    assert known(folder)[0] == {'a.jpg': 'a.jpg', 'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg'}
+    assert store.notice() == ''
+
+    damage_header(file())              # again, within the same second
+    known(folder)
+    assert len(list(data_folder().glob('*damaged*.db'))) == 2
+
+
+def test_damage_while_it_is_in_use(folder):
+    learn(folder)
+    with open_store() as db:
+        with pytest.raises(StoreError, match='start again'):
+            with db._errors():
+                raise sqlite3.DatabaseError('database disk image is malformed')
+    damage_middle(file())
+    with open_store() as db:                 # without a restart
+        assert listed(db, folder)['a.jpg'].identity is None
+    assert len(list(data_folder().glob('*damaged*.db'))) == 1
+
+
+def test_a_full_disk_is_no_damage(folder):
+    learn(folder)
+    with open_store() as db:
+        (pages,), = db._query('PRAGMA page_count')
+        db._query(f'PRAGMA max_page_count = {pages}')       # what a full disk looks like
+        photo = listed(db, folder)['a.jpg']
+        with pytest.raises(StoreError, match='the disk is full'):
+            db.save_measurement(photo, 'large', 1, {'x': 'x' * 1_000_000})
+        assert db.measurement(photo, 'test', 1) == {'was': 'a.jpg'}
+    assert known(folder)[0]['a.jpg'] == 'a.jpg'
+    assert not list(data_folder().glob('*damaged*')) and store.notice() == ''
+
+
+# ----------------------------------------------------------------------- identities
+
+@pytest.fixture
+def marked(folder):
+    """The photo folder, processed, with a.jpg marked blurry."""
+    learn(folder)
+    with open_store() as db:
+        db.set_mark(folder / 'a.jpg', 'blurry')
+    return folder
+
+
+def test_a_renamed_photo(marked):
+    (marked / 'a.jpg').rename(marked / 'z.jpg')
+    assert known(marked) == ({'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg', 'z.jpg': 'a.jpg'},
+                             {'z.jpg': 'blurry'})
+
+
+def test_photos_that_swap_names(marked):
+    """Renumbering a folder gives a photo the old name of another."""
+    for old, new in (('a.jpg', 'x'), ('b.jpg', 'a.jpg'), ('c.jpg', 'b.jpg'), ('x', 'c.jpg')):
+        (marked / old).rename(marked / new)
+    assert known(marked) == ({'a.jpg': 'b.jpg', 'b.jpg': 'c.jpg', 'c.jpg': 'a.jpg'},
+                             {'c.jpg': 'blurry'})
+
+
+@pytest.mark.parametrize('same_size', [False, True])
+def test_a_replaced_photo(marked, same_size):
+    size = (marked / 'a.jpg').stat().st_size
+    save(marked / 'a.jpg', scene(7, (150, 100)))
+    if same_size:
+        with (marked / 'a.jpg').open('ab') as f:
+            f.write(b'\0' * (size - f.tell()))
+        assert (marked / 'a.jpg').stat().st_size == size
+    assert known(marked) == ({'a.jpg': None, 'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg'}, {})
+
+
+def test_a_copy(marked):
+    shutil.copy2(marked / 'a.jpg', marked / 'copy.jpg')
+    with open_store() as db:
+        copy = listed(db, marked)['copy.jpg']
+        assert copy.identity is None         # there was no reason to read it yet
+        copy.identity = identity(copy.path)
+        db.add(copy)
+    assert known(marked) == ({'a.jpg': 'a.jpg', 'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg',
+                              'copy.jpg': 'a.jpg'}, {'a.jpg': 'blurry'})
+
+
+def test_a_touched_photo(marked):
+    os.utime(marked / 'a.jpg', (1, 1))
+    assert known(marked) == ({'a.jpg': 'a.jpg', 'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg'},
+                             {'a.jpg': 'blurry'})
+
+
+def test_a_moved_folder_keeps_its_measurements_only(marked):
+    moved = marked.rename(marked.with_name('moved'))
+    learnt = {}
+    with open_store() as db:
+        for photo in listed(db, moved).values():
+            photo.identity = identity(photo.path)
+            learnt[photo.name] = db.measurement(photo, 'test', 1)['was']
+        assert db.marks(moved) == {}
+    assert learnt == {'a.jpg': 'a.jpg', 'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg'}
+
+
+def test_a_photo_that_comes_back(marked, tmp_path):
+    """Such as on a card that was not inserted."""
+    (marked / 'a.jpg').rename(tmp_path / 'away.jpg')
+    assert known(marked)[1] == {'a.jpg': 'blurry'}
+    (tmp_path / 'away.jpg').rename(marked / 'a.jpg')
+    assert known(marked)[0]['a.jpg'] == 'a.jpg'
+    assert known(marked)[1] == {'a.jpg': 'blurry'}
+
+
+def test_nothing_is_read_when_nothing_changed(marked, monkeypatch):
+    monkeypatch.setattr(store, 'identity', None)
+    save(marked / 'new.jpg', scene(9))
+    assert known(marked)[1] == {'a.jpg': 'blurry'}
+
+
+def test_raw_files_that_differ_only_in_their_preview(tmp_path):
+    data = bytearray(RAW_SAMPLE.read_bytes())
+    preview = data.index(b'\xff\xd8\xff')
+    a, b, c = (tmp_path / f'{name}.rw2' for name in 'abc')
+    a.write_bytes(data)
+    b.write_bytes(data)
+    data[preview + 500_000] ^= 1
+    c.write_bytes(data)
+    assert identity(a) == identity(b) != identity(c)
+
+
+@pytest.mark.parametrize('size', [0, 10, 3 << 20, (8 << 20) + 1])
+def test_large_raw_files_are_sampled(tmp_path, size):
+    data = bytearray(size)
+    path = tmp_path / 'a.dng'
+    path.write_bytes(data)
+    found = {identity(path)}
+    places = [p for p in (0, size // 2, size - 1) if 0 <= p < size]
+    for place in places:
+        data[place] = 1
+        path.write_bytes(data)
+        found.add(identity(path))
+        data[place] = 0
+    path.write_bytes(data + b'\0')
+    found.add(identity(path))
+    assert len(found) == len(set(places)) + 2
+
+
+def test_the_kind_of_file_counts(tmp_path):
+    """The same bytes are read differently as RAW and as TIFF."""
+    for name in ('a.dng', 'a.tif', 'a.heic', 'b.jpg'):
+        (tmp_path / name).write_bytes(b'the same')
+    assert len({identity(p) for p in tmp_path.iterdir()}) == 3
+
+
+@pytest.mark.skipif(os.name == 'nt' or os.uname().sysname == 'Darwin',
+                    reason='file names are always valid Unicode here')
+def test_a_name_that_is_not_unicode(folder):
+    odd = os.fsdecode(b'\xff.jpg')
+    (folder / 'a.jpg').rename(folder / odd)
+    learn(folder)
+    with open_store() as db:
+        db.set_mark(folder / odd, 'soft')
+    assert known(folder) == ({'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg', odd: odd}, {odd: 'soft'})

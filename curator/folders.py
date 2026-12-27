@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .export import is_inside
 from .images import HAS_HEIF, HAS_RAWPY, HEIF_EXTS, RAW_EXTS, is_heif, is_raw
+from .store import data_folder
 
 # Where the page keeps its own files.
 RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
@@ -88,10 +89,17 @@ def list_images(folder):
                   and not f.name.startswith('.'))
 
 
-def folder_problem(folder, own=(THUMB_DIR, RECENTS_FILE)):
+def folder_problem(folder, cache=THUMB_DIR, recents=RECENTS_FILE):
     """Why this folder can't be used as a photo folder, or None. The app would
-    write into it if one of its `own` places were in there."""
-    if folder and any(is_inside(place, folder) for place in own):
+    write into it if its own cache, settings or data were in there."""
+    if not folder:
+        return None
+    data = data_folder()
+    if is_inside(data, folder):
+        return (f'Photo Curator keeps its own data in {data}, which is in this folder, and it '
+                'never writes to a photo folder. Please choose a more specific folder, or '
+                'another data folder with PHOTOCURATOR_DATA.')
+    if is_inside(cache, folder) or is_inside(recents, folder):
         return ('Photo Curator keeps its own settings or cache in this folder, and it '
                 'never writes to a photo folder. Please choose a more specific folder.')
     return None
