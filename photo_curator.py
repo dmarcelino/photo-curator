@@ -1991,8 +1991,15 @@ def extract_exif(path):
             if not exif:
                 return out
             tags = {TAGS.get(k, k): v for k, v in exif.items()}
-            # Date / time
-            dt = tags.get('DateTimeOriginal') or tags.get('DateTime')
+            # Capture time, lens and shooting settings live in the Exif sub-IFD
+            try:
+                sub = exif.get_ifd(0x8769)
+                subtags = {TAGS.get(k, k): v for k, v in sub.items()}
+            except Exception:
+                subtags = {}
+            # Date / time. DateTime is when the file was last changed, so it's
+            # only the fallback.
+            dt = subtags.get('DateTimeOriginal') or tags.get('DateTime')
             if isinstance(dt, str) and ' ' in dt:
                 d, t = dt.split(' ', 1)
                 out['date'] = d.replace(':', '-')
@@ -2002,19 +2009,10 @@ def extract_exif(path):
             model = (tags.get('Model') or '').strip()
             if make or model:
                 out['camera'] = (make + ' ' + model).strip() if model and not model.startswith(make) else (model or make)
-            lens = tags.get('LensModel')
+            lens = subtags.get('LensModel')
             if lens:
                 out['lens'] = str(lens).strip()
-            # Shooting settings (live in the Exif sub-IFD)
-            try:
-                sub = exif.get_ifd(0x8769)
-                subtags = {TAGS.get(k, k): v for k, v in sub.items()}
-            except Exception:
-                subtags = {}
-            dto = subtags.get('DateTimeOriginal')
-            if isinstance(dto, str) and ' ' in dto and 'date' not in out:
-                d, t = dto.split(' ', 1)
-                out['date'] = d.replace(':', '-'); out['time'] = t
+            # Shooting settings
             fnum = _ratio(subtags.get('FNumber'))
             if fnum:
                 out['aperture'] = 'f/' + (str(int(fnum)) if fnum == int(fnum) else str(round(fnum, 1)))
@@ -2031,10 +2029,6 @@ def extract_exif(path):
             fl = _ratio(subtags.get('FocalLength'))
             if fl:
                 out['focal'] = str(int(round(fl))) + 'mm'
-            if not subtags.get('LensModel') and subtags.get('LensModel') is None and 'lens' not in out:
-                lm = subtags.get('LensModel')
-                if lm:
-                    out['lens'] = str(lm).strip()
             # GPS
             try:
                 gps = exif.get_ifd(0x8825)

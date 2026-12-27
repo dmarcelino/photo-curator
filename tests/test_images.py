@@ -223,6 +223,21 @@ def test_camera_details_from_heic_and_raw(tmp_path, app):
     assert app.extract_exif(RAW_SAMPLE)['camera'] == 'Panasonic DMC-LX7'
 
 
+def test_capture_date_and_lens_come_from_the_camera(tmp_path, app):
+    exif = Image.Exif()
+    exif[0x0132] = '2024:07:01 09:00:00'       # edited a month later
+    exif.get_ifd(0x8769).update({0x9003: '2024:06:01 12:30:45', 0xA434: 'RF50mm F1.8 STM'})
+    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
+        'date': '2024-06-01', 'time': '12:30:45', 'lens': 'RF50mm F1.8 STM'}
+
+
+def test_the_modified_date_is_shown_when_there_is_no_other(tmp_path, app):
+    exif = Image.Exif()
+    exif[0x0132] = '2024:07:01 09:00:00'
+    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
+        'date': '2024-07-01', 'time': '09:00:00'}
+
+
 def test_photos_without_camera_details(tmp_path, app):
     assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1))) == {}
 
