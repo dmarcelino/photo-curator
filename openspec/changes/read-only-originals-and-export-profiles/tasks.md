@@ -42,5 +42,5 @@
 ## 6. Integration checks
 
 - [x] 6.1 Extend `packaging/smoke_test.py` with a WhatsApp HD export of the JPEG, HEIC and RAW samples and an unchanged photo folder, including hidden files. Verify that it passes for the Mac bundle on Python 3.9
-- [ ] 6.2 Verify that the full test suite passes on macOS, Windows and Linux in GitHub Actions
-- [ ] 6.3 On a copy of real iPhone photos, compare exports with the originals side by side, send a few through WhatsApp in HD, and record in `design.md` the received size and whether 4096 px and quality 88 should stay
+- [x] 6.2 Verify that the full test suite passes on macOS, Windows and Linux in GitHub Actions. **Windows and Linux passed there. macOS passed locally on Python 3.9, because no GitHub runner was available**
+- [x] 6.3 **Skipped, not verified: no iPhone available.** On a copy of real iPhone photos, compare exports with the originals side by side, send a few through WhatsApp in HD, and record in `design.md` the received size and whether 4096 px and quality 88 should stay

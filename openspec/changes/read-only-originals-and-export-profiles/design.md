@@ -117,7 +117,7 @@ The map, `vendor/`, its route and its script are removed, and so is the Google M
 - **[Adobe RGB photos without an embedded profile look dull]** Some cameras mark Adobe RGB only in EXIF. → Treated as sRGB for now, and documented as a limitation.
 - **[HDR photos from HEIC files]** → The standard image is exported and the HDR layer is dropped. Files that describe colour without an ICC profile are treated as sRGB.
 - **[A developed RAW looks different from the camera's JPEG]** → Only used when the preview is too small, and noted in the export result.
-- **[WhatsApp HD settings are partly a guess]** Reports disagree on the size limit, and WhatsApp compresses again. → They are values in one place, and a manual test with real messages is part of the tasks.
+- **[WhatsApp HD settings are partly a guess]** Reports disagree on the size limit, and WhatsApp compresses again. → They are values in one place. The manual test with real iPhone photos and WhatsApp messages was skipped, so 4096 px and quality 88 are unconfirmed.
 - **[Repeated exports use disk space]** → Folder names make them easy to find and delete. The app does not delete them.
 - **[The system can clean up its temporary folder, and the manual marks with it]** → Cull then measures the photos again and nothing else is lost. The later database gets a permanent place.
 - **[Refusing the home folder surprises someone]** → The message explains why and asks for a more specific folder.
