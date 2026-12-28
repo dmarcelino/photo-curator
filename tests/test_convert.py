@@ -7,9 +7,9 @@ import pytest
 from helpers import RAW_SAMPLE, raw_photo, save, scene
 from PIL import Image, ImageCms, ImageDraw, ImageOps, PngImagePlugin
 
-import photo_export
-import raw_loader
-from photo_export import NOTE_BAD_PROFILE, NOTE_DEVELOPED, PROFILES, convert
+from curator import export as export_module
+from curator import images
+from curator.export import NOTE_BAD_PROFILE, NOTE_DEVELOPED, PROFILES, convert
 
 WHATSAPP = PROFILES['whatsapp-hd']
 ORANGE = (230, 120, 20)
@@ -22,7 +22,7 @@ def close(rgb, expected, tolerance=3):
 def exported(path, tmp_path):
     """The photo as the WhatsApp HD profile writes it, opened again, and notes."""
     dest = tmp_path / 'exported.jpg'
-    notes = photo_export._write_jpeg(path, dest, WHATSAPP)
+    notes = export_module._write_jpeg(path, dest, WHATSAPP)
     return Image.open(dest), notes
 
 
@@ -303,10 +303,10 @@ class FakeRaw:
 
     def extract_thumb(self):
         if self.preview is None:
-            raise raw_loader.rawpy.LibRawNoThumbnailError(b'no thumbnail')
+            raise images.rawpy.LibRawNoThumbnailError(b'no thumbnail')
         jpeg = io.BytesIO()
         self.preview.save(jpeg, 'JPEG', quality=95, **({'exif': self.exif} if self.exif else {}))
-        return type('Thumb', (), {'format': raw_loader.rawpy.ThumbFormat.JPEG,
+        return type('Thumb', (), {'format': images.rawpy.ThumbFormat.JPEG,
                                   'data': jpeg.getvalue()})
 
     def postprocess(self, **options):
@@ -323,7 +323,7 @@ def raw_file(tmp_path, monkeypatch):
     path.touch()
 
     def arrange(*args, **options):
-        monkeypatch.setattr(raw_loader.rawpy, 'imread', lambda p: FakeRaw(*args, **options))
+        monkeypatch.setattr(images.rawpy, 'imread', lambda p: FakeRaw(*args, **options))
         return path
     return arrange
 
@@ -348,7 +348,7 @@ def test_a_small_sensor_needs_only_a_small_preview(raw_file):
 def test_a_damaged_preview_is_not_used(raw_file, monkeypatch):
     path = raw_file(Image.new('RGB', (6000, 4000), 'blue'))
     monkeypatch.setattr(FakeRaw, 'extract_thumb', lambda self: type('Thumb', (), {
-        'format': raw_loader.rawpy.ThumbFormat.JPEG, 'data': b'\xff\xd8 cut off'}))
+        'format': images.rawpy.ThumbFormat.JPEG, 'data': b'\xff\xd8 cut off'}))
     assert convert(path, WHATSAPP)[1] == [NOTE_DEVELOPED]
 
 
@@ -386,7 +386,7 @@ def test_a_previews_own_orientation_wins(raw_file):
 def test_the_real_raw_sample(monkeypatch):
     img, notes = convert(RAW_SAMPLE, WHATSAPP)
     assert (img.size, notes) == ((1920, 1920), [])
-    monkeypatch.setattr(raw_loader, '_preview_for_export', lambda raw: None)
+    monkeypatch.setattr(images, '_preview_for_export', lambda raw: None)
     developed, notes = convert(RAW_SAMPLE, WHATSAPP)
     assert (developed.size, notes) == ((1384, 1384), [NOTE_DEVELOPED])
     # The same picture, not just any pixels.
@@ -395,10 +395,10 @@ def test_the_real_raw_sample(monkeypatch):
 
 
 def test_analysis_never_develops_at_full_size(tmp_path, monkeypatch, cull, dedup, rank):
-    monkeypatch.setattr(raw_loader, 'open_raw_for_export', None)
+    monkeypatch.setattr(images, 'open_raw_for_export', None)
     sizes = []
-    demosaic = raw_loader._demosaic_rgb
-    monkeypatch.setattr(raw_loader, '_demosaic_rgb',
+    demosaic = images._demosaic_rgb
+    monkeypatch.setattr(images, '_demosaic_rgb',
                         lambda path, half=True: sizes.append(half) or demosaic(path, half))
     raw_photo(tmp_path / 'a.rw2')
     assert cull(tmp_path) and dedup(tmp_path) == rank(tmp_path) == ['a.rw2']

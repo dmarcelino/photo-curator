@@ -53,12 +53,18 @@ raw_photo(folder / 'camera.rw2')
 """
 
 
-def make_photos(folder, dest):
+def bundle_python(folder):
+    """The Python that the bundle's launcher uses, and an environment for it."""
     bundled = [folder / 'python' / 'python.exe', folder / 'python' / 'bin' / 'python3']
     # The Mac bundle has no Python inside; its launcher uses Apple's.
     python = next((p for p in bundled if p.exists()), '/usr/bin/python3')
     env = dict(os.environ, PYTHONPATH=str(folder / 'libs'), PYTHONDONTWRITEBYTECODE='1')
-    subprocess.run([str(python), '-c', MAKE_PHOTOS, str(TESTS), str(dest)], env=env, check=True)
+    return str(python), env
+
+
+def make_photos(folder, dest):
+    python, env = bundle_python(folder)
+    subprocess.run([python, '-c', MAKE_PHOTOS, str(TESTS), str(dest)], env=env, check=True)
 
 
 def port_open():
@@ -69,16 +75,17 @@ def port_open():
 
 def start(folder, shim, home, log):
     (launcher,) = [folder / name for name in LAUNCHERS if (folder / name).exists()]
+    # A data folder and a home of its own keep the test out of the user's.
+    env = dict(os.environ, PHOTOCURATOR_DATA=str(home / 'data'))
     if os.name == 'nt':
         # The .bat needs a real console: `timeout` refuses redirected input.
-        return subprocess.Popen(['cmd', '/c', str(launcher)],
+        return subprocess.Popen(['cmd', '/c', str(launcher)], env=env,
                                 creationflags=subprocess.CREATE_NEW_CONSOLE)
     # Stand-ins, so the test doesn't open a browser.
     for name in ('open', 'xdg-open'):
         (shim / name).write_text('#!/bin/sh\n')
         (shim / name).chmod(0o755)
-    # A home of its own keeps the test out of the user's recent folders.
-    env = dict(os.environ, PATH=f'{shim}{os.pathsep}{os.environ["PATH"]}', HOME=str(home))
+    env.update(PATH=f'{shim}{os.pathsep}{os.environ["PATH"]}', HOME=str(home))
     env.setdefault('TERM', 'xterm')
     return subprocess.Popen([str(launcher)], env=env, stdin=subprocess.DEVNULL,
                             stdout=log, stderr=log, start_new_session=True)
@@ -128,7 +135,17 @@ def wait_for(step):
     sys.exit(f'{step} did not finish: {progress["status"]}')
 
 
-def check(photos, output):
+def command_line(folder, home, *args):
+    """The JSON of a command, run by the bundle's own Python with data of its own."""
+    python, env = bundle_python(folder)
+    env.update(HOME=str(home), PHOTOCURATOR_DATA=str(home / 'command line data'))
+    result = subprocess.run([python, '-m', 'curator', *map(str, args), '--json'], env=env,
+                            cwd=folder / 'app', stdout=subprocess.PIPE, timeout=TIMEOUT)
+    assert result.returncode == 0, f'curator {args[0]} ended with {result.returncode}'
+    return json.loads(result.stdout)
+
+
+def check(folder, home, photos, output):
     assert b'<title>Photo Curator v' in get('/'), 'unexpected start page'
     support = json.loads(get('/api/shortcuts'))
     assert support['rawpy'], 'RAW support is off'
@@ -155,6 +172,17 @@ def check(photos, output):
         assert data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9'), f'{path} is no JPEG'
         assert b'Exif' not in data and b'Panasonic' not in data, f'{path} has metadata'
 
+    checks = command_line(folder, home, 'doctor')['checks']
+    assert all(c['result'] == 'ok' for c in checks), f'doctor: {checks}'
+    document = command_line(folder, home, 'run', photos, '--output', output)
+    chosen = sorted((p for p in document['photos'] if p['rank']), key=lambda p: p['rank'])
+    assert [p['name'] for p in chosen] == ranked, f'The command line chose {chosen}, not {ranked}'
+    again = sorted(Path(document['export']['folder']).iterdir())
+    # Not their bytes: the colour profile in a JPEG has the time the app started.
+    assert [(p.name, p.stat().st_size) for p in again] == [
+        (p.name, p.stat().st_size) for p in exported], (
+        'The command line exported something else than the page')
+
     after = snapshot(photos)
     changed = sorted(p for p in {*before, *after} if before.get(p) != after.get(p))
     assert not changed, f'The photo folder changed: {changed}'
@@ -180,10 +208,11 @@ def main():
                         sys.exit('The app did not start:\n'
                                  + log.read().decode('utf-8', 'replace'))
                     time.sleep(1)
-                check(tmp / 'photos', tmp / 'exports')
+                check(folder, tmp / 'home', tmp / 'photos', tmp / 'exports')
             finally:
                 stop(process)
-    print(f'OK: {target.name} starts, and culls, dedups, ranks and exports JPEG, HEIC and RAW')
+    print(f'OK: {target.name} starts, and culls, dedups, ranks and exports JPEG, HEIC and RAW, '
+          'on the page and on the command line')
 
 
 if __name__ == '__main__':

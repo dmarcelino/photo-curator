@@ -10,10 +10,11 @@ _INITIAL_STATE = copy.deepcopy(photo_curator.state)
 
 @pytest.fixture(autouse=True)
 def app(tmp_path_factory, monkeypatch):
-    """The app with fresh state, kept away from the real home and temp folders."""
+    """The app with fresh state, kept away from the real home, data and temp folders."""
     private = tmp_path_factory.mktemp('app')
     thumbs = private / 'thumbs'
     thumbs.mkdir()
+    monkeypatch.setenv('PHOTOCURATOR_DATA', str(private / 'data'))
     monkeypatch.setattr(photo_curator, 'RECENTS_FILE', private / 'recents.json')
     monkeypatch.setattr(photo_curator, 'THUMB_DIR', thumbs)
     monkeypatch.setattr(photo_curator, 'state', copy.deepcopy(_INITIAL_STATE))

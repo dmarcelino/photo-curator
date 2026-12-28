@@ -39,9 +39,24 @@ server hardening (the app is single-user and loopback-only).
 | Path traversal / arbitrary read (2) | The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
 | Network exposure (3) | The server binds explicitly to `127.0.0.1`, never `0.0.0.0`. It is unreachable from the network. |
 | Dependency vulnerabilities (4) | Dependencies are pinned to exact versions in `requirements.txt`. Scan them with `pip-audit -r requirements.txt`. |
-| Accidental data loss (5) | The photo folder is only ever read: the app has no operation that creates, changes, moves or deletes anything in it. "Blurry" and "duplicate" are labels. The app's cache and settings live elsewhere, and a photo folder that contains them is refused. Exports go to a **new** folder in an output folder that must lie outside the photo folder (symbolic links and other spellings of the path are resolved first), so nothing that already exists is overwritten or removed. |
+| Accidental data loss (5) | The photo folder is only ever read: the app has no operation that creates, changes, moves or deletes anything in it. "Blurry" and "duplicate" are labels. The app's data, cache and settings live elsewhere, and a photo folder that contains them is refused. Exports go to a **new** folder in an output folder that must lie outside the photo folder (symbolic links and other spellings of the path are resolved first), so nothing that already exists is overwritten or removed. |
 | Private details in shared photos | The WhatsApp HD profile writes pixels and an sRGB profile only: no GPS location, EXIF, XMP, IPTC, comments or thumbnails. The Original files profile keeps all of it, and the page warns about that. |
 | Response hardening | Security headers on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Content-Security-Policy that allows the local app only. |
+
+## What the app stores
+
+| What | Where | Content |
+|---|---|---|
+| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. No copies of photos, and no GPS locations. |
+| Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and full-size JPEGs of photos you looked at |
+| Recent folders | `.photo_curator_recents.json` in your home folder | Paths of the last eight photo folders |
+
+On macOS and Linux, the data folder is created so that only your user account
+can open it. On Windows, it is in your user profile, which other users can't
+open. The data is not encrypted.
+
+To delete any of it, quit the app and delete the folder or file. Nothing of it
+is needed to open your photos or exports.
 
 ## Verifying your download
 

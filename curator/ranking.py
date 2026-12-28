@@ -18,20 +18,17 @@ judging panel actually names in a critique:
                 stand-in for a learned "taste" score (NIMA can slot in later
                 as an optional bonus without changing this API).
 
-Every sub-score is 0–100 and exposed on the result object, so the UI can show
-a full breakdown / radar. `overall_score` is a weighted combination.
-
-The analyzer also fills the v2-compatible fields (composition, lighting,
-focus, color, contrast) so it can drop into the existing app/radar.
+Every score is 0–100, so the UI can show a full breakdown / radar. The overall
+score is a weighted combination, see weighted_overall() in decide.py.
 """
 
-import time
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Optional
 
 import cv2
 import numpy as np
+
+from . import images
 
 
 # --------------------------------------------------------------------------- #
@@ -41,7 +38,6 @@ import numpy as np
 class PhotoScoreV3:
     filename: str
     path: str
-    overall_score: float = 0.0
 
     # top-level categories (0–100)
     composition: float = 0.0
@@ -66,14 +62,6 @@ class PhotoScoreV3:
     colorfulness: float = 0.0
     harmony: float = 0.0
 
-    # v2-compatible aliases (so the existing radar/app keep working)
-    lighting: float = 0.0
-    contrast: float = 0.0
-    focus: float = 0.0
-
-    timestamp: float = None
-    meta: dict = field(default_factory=dict)
-
 
 def _clip01(x):
     return float(max(0.0, min(1.0, x)))
@@ -85,15 +73,6 @@ def _clip01(x):
 class AdvancedPhotoAnalyzer:
     """Pure-CV magazine-style photo quality estimator."""
 
-    # weights for the overall score (sum need not be 1; normalized internally)
-    WEIGHTS = {
-        'aesthetic': 0.30,
-        'composition': 0.22,
-        'technical': 0.20,
-        'sharpness': 0.16,
-        'color': 0.12,
-    }
-
     def __init__(self, work_long_edge=1024):
         self.work = work_long_edge
 
@@ -102,8 +81,7 @@ class AdvancedPhotoAnalyzer:
         """Return (bgr, gray) downscaled to a fixed long edge for consistent,
         resolution-independent metrics. Uses a reduced-resolution decode for
         speed on big Canon JPEGs."""
-        from raw_loader import imread_bgr
-        bgr = imread_bgr(str(image_path))   # RAW-aware (CR2/NEF/ARW/DNG...)
+        bgr = images.imread_bgr(str(image_path))   # RAW-aware (CR2/NEF/ARW/DNG...)
         if bgr is None:
             return None, None
         h, w = bgr.shape[:2]
@@ -315,49 +293,22 @@ class AdvancedPhotoAnalyzer:
         return _clip01(norm / 600.0) * 100.0
 
     # ------------------------------------------------------------------ public
-    def analyze_image(self, image_path) -> Optional[PhotoScoreV3]:
+    def analyze_image(self, image_path) -> Optional[dict]:
+        """The fifteen scores of a photo by name, or None if it is unreadable."""
         bgr, gray = self._load(image_path)
         if bgr is None:
             return None
-        try:
-            composition, rot, horizon, balance = self._composition(gray)
-            (technical, exposure, dr, tonal, wb, noise) = self._technical(bgr, gray)
-            sharpness = self._sharpness(gray)
-            color, colorfulness, harmony = self._color(bgr)
+        composition, rot, horizon, balance = self._composition(gray)
+        (technical, exposure, dr, tonal, wb, noise) = self._technical(bgr, gray)
+        sharpness = self._sharpness(gray)
+        color, colorfulness, harmony = self._color(bgr)
 
-            # transparent "aesthetic" blend — an explainable taste proxy
-            aesthetic = (0.30 * composition + 0.22 * color +
-                         0.20 * sharpness + 0.16 * dr + 0.12 * exposure)
-
-            w = self.WEIGHTS
-            wsum = sum(w.values())
-            overall = (w['aesthetic'] * aesthetic +
-                       w['composition'] * composition +
-                       w['technical'] * technical +
-                       w['sharpness'] * sharpness +
-                       w['color'] * color) / wsum
-
-            return PhotoScoreV3(
-                filename=Path(image_path).name, path=str(image_path),
-                overall_score=float(overall),
-                composition=float(composition), technical=float(technical),
-                sharpness=float(sharpness), color=float(color),
-                aesthetic=float(aesthetic), dynamic_range=float(dr),
-                rule_of_thirds=float(rot), horizon_level=float(horizon),
-                balance=float(balance),
-                exposure=float(exposure), tonal=float(tonal),
-                white_balance=float(wb), noise=float(noise),
-                colorfulness=float(colorfulness), harmony=float(harmony),
-                # v2-compatible aliases
-                lighting=float(exposure), contrast=float(dr),
-                focus=float(sharpness),
-                timestamp=time.time(),
-            )
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"v3 analyze failed {image_path}: {e}")
-            return None
-
-
-# Backwards-friendly alias so callers can `from photo_ranking_v3 import PhotoAnalyzer`
-PhotoAnalyzer = AdvancedPhotoAnalyzer
+        # transparent "aesthetic" blend — an explainable taste proxy
+        aesthetic = (0.30 * composition + 0.22 * color +
+                     0.20 * sharpness + 0.16 * dr + 0.12 * exposure)
+        return {name: float(score) for name, score in dict(
+            composition=composition, technical=technical, sharpness=sharpness,
+            color=color, aesthetic=aesthetic, dynamic_range=dr,
+            rule_of_thirds=rot, horizon_level=horizon, balance=balance,
+            exposure=exposure, tonal=tonal, white_balance=wb, noise=noise,
+            colorfulness=colorfulness, harmony=harmony).items()}

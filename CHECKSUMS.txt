@@ -1,12 +1,22 @@
 # Photo Curator — SHA-256 checksums
 # Verify with:  shasum -a 256 -c CHECKSUMS.txt   (macOS)
 #               sha256sum -c CHECKSUMS.txt        (Linux)
-# Generated: 2026-12-27T19:18:54Z
+# Generated: 2026-12-27T23:55:16Z
 
-a25309bde3efe2bb3d297d1e41305daa88f6dba499833341325020a75b922c3b  photo_curator.py
-d2c0bfbbf2748b9bc43fd1d7d6f5a77c96ec12fac584b54fbce54e2636ec80d6  photo_dedup_batch.py
-87e3d5d73adbd730f56d19fdfc0435810c3570d08cbffba2ed820634e6994fd2  photo_ranking_v3.py
-597fa4b0646cafe3fe4703b722ac6749130622638849e361bc85a55483095c20  raw_loader.py
+53376bf11a4725f8eaa9805f217f041a3d08f8b701dcfc326cf45fca73938987  photo_curator.py
+58c929ce1b55de86ec81aa1fcf894fa6bb592f4b76d63c2883d8bb504666b4b9  curator/__init__.py
+c88fdf22a0baf379cc8032ce9b86f216e925be435610514c0aef187d1f3dc1bb  curator/__main__.py
+34100846024335c4dccc78bc72bed863ba17c7e6717d82762deab156cbe634d0  curator/cli.py
+cc2e1b4dd1d51d7c415e250f6cf690a69968922d39f54318d129f2781ac507f8  curator/decide.py
+1d8c5650c8ac12145b3abda903ea8709ff3b990ec325f3e40fcbc955a2db2e52  curator/dedup.py
+15e76d63cf1b2766a899f0481f4bf30fd10f2fbade48538a520070071dd8a05c  curator/export.py
+ab0c2cd6bffe62f9f61474644c93586c03e808b7104d9f786c630f5f6a4a3f06  curator/folders.py
+a31f71a78042656fe6d29b800ef3d975fe8fbeb4eae36213554280c4f104400b  curator/images.py
+d9e0f0bb50ed15aee8ba01c62a4539164c3d5b5c2de9ee4fead1a905f84ab4d1  curator/measure.py
+955d4e490a4d7b23557d485e1d06bf20a1172b9c4f543de0a3850273d57d6dee  curator/pipeline.py
+04c5f758f96557fdd45021645e392ed622cd341c55d1a04899e0847df2051c44  curator/ranking.py
+b033c6a4f575eaf6e4cfe3a8cfaeb74f63f1e89aa56cb3c9251dfb61c841d656  curator/sharpness.py
+d5b953bfe67758d3d5d48d5824417b548dd72d37e6716f2b1bcb1e351498c003  curator/store.py
 895be60a140a4fc3ae4ea8df2733203ae8d5c86ac0fd7ef3e7c465a1a95608e6  requirements.txt
 d723e07f29867f64223a9ee80fb48ba1e64fe9c679e87b4e0895935778eecfb0  photo-curator-7.zip
 

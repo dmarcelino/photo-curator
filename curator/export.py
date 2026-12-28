@@ -1,4 +1,4 @@
-"""photo_export.py — turn selected photos into files for a specific use.
+"""export.py — turn selected photos into files for a specific use.
 
 A profile says what to make: a JPEG that is ready to share, or an exact copy.
 Every export goes to a new folder, in an output folder that the user chose
@@ -19,7 +19,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image, ImageCms, UnidentifiedImageError
 
-from raw_loader import is_raw, open_image_pil, open_raw_for_export
+from .images import is_raw, open_image_pil, open_raw_for_export
 
 logger = logging.getLogger(__name__)
 

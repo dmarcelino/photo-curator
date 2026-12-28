@@ -1,19 +1,11 @@
 """Which photos Dedup treats as the same, and which frame it keeps."""
 
-import json
-
 import numpy as np
 import pytest
-from helpers import OLD_SIG_CACHE, add_details, blurred, save, scene
+from helpers import add_details, blurred, save, scene
 from PIL import Image
 
-from photo_dedup_batch import FastBatchDeduplicator
-
-
-class Score:
-    def __init__(self, path, overall_score=0.0, focus=0.0):
-        self.path, self.filename = str(path), str(path)
-        self.overall_score, self.focus = overall_score, focus
+from curator.dedup import FastBatchDeduplicator, signature_and_date
 
 
 def reframed(shift):
@@ -31,9 +23,8 @@ def lookalikes():
 
 
 def similarity(folder):
-    dd = FastBatchDeduplicator()
-    a, b = (dd._signature(str(p)) for p in sorted(folder.glob('*.jpg')))
-    return dd._sig_similarity(a, b)
+    (a, _), (b, _) = (signature_and_date(p) for p in sorted(folder.glob('*.jpg')))
+    return 1 - np.count_nonzero(a != b) / a.size
 
 
 def test_identical_photos_collapse(tmp_path, dedup):
@@ -138,41 +129,16 @@ def test_duplicates_are_found_however_far_apart():
     dd = FastBatchDeduplicator()
     rng = np.random.default_rng(0)
     signatures = [rng.integers(0, 2, 192).astype(bool) for _ in range(200)]
-    for i, signature in enumerate(signatures):
-        dd._sig_cache[f'{i}'] = dd._sig_cache[f'{i} again'] = signature
-    assert all(dd.add_photo(Score(i)) for i in range(200))
-    assert not any(dd.add_photo(Score(f'{i} again')) for i in range(200))
-    assert [len(c.members) for c in dd.clusters] == [2] * 200
+    assert all(dd.add_photo(f'{i}', 0, s, None) for i, s in enumerate(signatures))
+    assert not any(dd.add_photo(f'{i} again', 0, s, None) for i, s in enumerate(signatures))
+    assert [c.members for c in dd.clusters] == [[f'{i}', f'{i} again'] for i in range(200)]
 
 
 def test_a_better_frame_takes_over_its_group():
     dd = FastBatchDeduplicator()
-    for name in 'abc':
-        dd._sig_cache[name] = np.ones(192, dtype=bool)
-    for name, overall, focus in (('a', 50, 0), ('b', 70, 0), ('c', 70, 10)):
-        dd.add_photo(Score(name, overall, focus))
-        assert [s.path for s in dd.current_survivors()] == [name]
-
-
-@pytest.fixture
-def sig_cache(tmp_path, app):
-    return app._signature_cache_path(tmp_path)
-
-
-def test_a_second_run_uses_the_saved_signatures(tmp_path, dedup, sig_cache):
-    for i in range(3):
-        save(tmp_path / f'{i}.jpg', scene(i % 2))
-    first = dedup(tmp_path)
-    assert not (tmp_path / OLD_SIG_CACHE).exists()
-    saved = json.loads(sig_cache.read_text())
-    assert len(saved) == 3
-
-    # Swapping the saved signatures must show, or the cache isn't being used.
-    keys = sorted(saved)
-    assert dedup(tmp_path) == first
-    saved[keys[1]] = saved[keys[0]]
-    sig_cache.write_text(json.dumps(saved))
-    assert len(dedup(tmp_path)) == 1
+    for name, sharpness, best in (('a', 50, 'a'), ('b', 70, 'b'), ('c', 60, 'b'), ('d', 70, 'b')):
+        dd.add_photo(name, sharpness, np.ones(192, dtype=bool), None)
+        assert [c.best for c in dd.clusters] == [best]
 
 
 def test_a_replaced_photo_gets_a_new_signature(tmp_path, dedup):
@@ -181,17 +147,3 @@ def test_a_replaced_photo_gets_a_new_signature(tmp_path, dedup):
     assert len(dedup(tmp_path)) == 1
     save(tmp_path / 'b.jpg', scene(2, (900, 700)))
     assert len(dedup(tmp_path)) == 2
-
-
-def test_a_damaged_signature_cache_is_ignored(tmp_path, dedup, sig_cache):
-    save(tmp_path / 'a.jpg', scene(1))
-    save(tmp_path / 'b.jpg', scene(1))
-    sig_cache.write_text('{"cut off')
-    assert len(dedup(tmp_path)) == 1
-
-
-def test_each_folder_has_its_own_signature_cache(tmp_path, dedup, app):
-    for name in ('one', 'two'):
-        save(tmp_path / name / 'a.jpg', scene(1))
-        dedup(tmp_path / name)
-    assert len(list(app.THUMB_DIR.glob('signatures_*.json'))) == 2

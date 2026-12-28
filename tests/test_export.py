@@ -10,9 +10,9 @@ import pytest
 from helpers import raw_photo, save, scene, snapshot
 from PIL import Image
 
-import photo_export
-from photo_export import PROFILES, export_photos, output_problem
-from photo_ranking_v3 import PhotoScoreV3
+from curator import export as export_module
+from curator.export import PROFILES, export_photos, output_problem
+from curator.ranking import PhotoScoreV3
 
 
 @pytest.fixture
@@ -214,7 +214,7 @@ def test_a_full_disk(folder, output, export, monkeypatch, profile, fits):
             raise OSError(errno.ENOSPC, 'No space left on device')
         return wrapper
     if profile == 'originals':
-        monkeypatch.setattr(photo_export.shutil, 'copyfile', until_full(photo_export.shutil.copyfile))
+        monkeypatch.setattr(export_module.shutil, 'copyfile', until_full(export_module.shutil.copyfile))
     else:
         monkeypatch.setattr(Path, 'write_bytes', until_full(Path.write_bytes))
     result = export(output, profile)
@@ -229,7 +229,7 @@ def test_a_full_disk(folder, output, export, monkeypatch, profile, fits):
 @pytest.mark.parametrize('profile', ['whatsapp-hd', 'originals'])
 def test_a_photo_that_was_not_written_correctly_is_removed(folder, output, export, monkeypatch, profile):
     if profile == 'originals':
-        monkeypatch.setattr(photo_export.shutil, 'copyfile',
+        monkeypatch.setattr(export_module.shutil, 'copyfile',
                             lambda src, dst: Path(dst).write_bytes(b'something else'))
     else:
         write = Path.write_bytes
@@ -243,14 +243,14 @@ def test_a_photo_that_was_not_written_correctly_is_removed(folder, output, expor
 def test_an_output_folder_that_disappears(folder, output, export, monkeypatch, profile):
     """For example a USB stick that is unplugged after the first photo."""
     name = '_write_copy' if profile == 'originals' else '_write_jpeg'
-    write, seen = getattr(photo_export, name), []
+    write, seen = getattr(export_module, name), []
 
     def unplug_before_the_second(*args):
         seen.append(args)
         if len(seen) == 2:
             shutil.rmtree(output)
         return write(*args)
-    monkeypatch.setattr(photo_export, name, unplug_before_the_second)
+    monkeypatch.setattr(export_module, name, unplug_before_the_second)
     before = snapshot(folder)
     result = export(output, profile)
     assert (result['folder'], result['exported'], len(seen)) == (None, 1, 2)
@@ -271,7 +271,7 @@ def test_notes_name_the_photo(folder, output, export):
 def paused(monkeypatch):
     """Exports wait before their second photo until `paused.set()`."""
     go, waiting, seen = threading.Event(), threading.Event(), []
-    write = photo_export._write_jpeg
+    write = export_module._write_jpeg
 
     def wrapper(*args):
         seen.append(args)
@@ -279,7 +279,7 @@ def paused(monkeypatch):
             waiting.set()
             assert go.wait(30)
         return write(*args)
-    monkeypatch.setattr(photo_export, '_write_jpeg', wrapper)
+    monkeypatch.setattr(export_module, '_write_jpeg', wrapper)
     go.reached = lambda: waiting.wait(30)
     yield go
     go.set()
@@ -312,7 +312,7 @@ def test_export_before_ranking(output, client, app, tmp_path):
 def test_an_export_folder_that_cannot_be_made(folder, output, client, app, monkeypatch):
     def refuse(*args):
         raise PermissionError(errno.EACCES, 'Permission denied')
-    monkeypatch.setattr(photo_export, '_new_folder', refuse)
+    monkeypatch.setattr(export_module, '_new_folder', refuse)
     app.state['export']['cancel'] = False
     app.run_export([str(folder / 'a.jpg')], str(folder), str(output), PROFILES['whatsapp-hd'])
     progress = client.get('/api/progress/export').json

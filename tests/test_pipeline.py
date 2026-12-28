@@ -6,6 +6,9 @@ from pathlib import Path
 import pytest
 from helpers import blurred, names, raw_photo, save, scene
 
+from curator import images
+from curator.folders import collapse_raw_jpg_pairs, filter_ftype, list_images
+
 
 @pytest.fixture
 def folder(tmp_path):
@@ -22,28 +25,28 @@ def stop_after(app, monkeypatch):
     """Press Stop while the given stage reads its n-th photo."""
     def arrange(step, count):
         reader = {'cull': 'imread_bgr', 'dedup': 'imread_gray'}[step]
-        read, seen = getattr(app, reader), []
+        read, seen = getattr(images, reader), []
 
         def wrapper(path):
             seen.append(path)
             if len(seen) == count:
                 app.state[step]['cancel'] = True
             return read(path)
-        monkeypatch.setattr(app, reader, wrapper)
+        monkeypatch.setattr(images, reader, wrapper)
     return arrange
 
 
 # --------------------------------------------------------------- finding photos
 
-def test_listing_a_folder(tmp_path, app):
+def test_listing_a_folder(tmp_path):
     for name in ('b.JPG', 'a.jpeg', 'c.png', 'd.CR2', 'e.heic',
                  '._a.jpeg', '.hidden.jpg', 'notes.txt', 'noextension'):
         (tmp_path / name).touch()
     (tmp_path / 'Blurred').mkdir()
     (tmp_path / 'Blurred' / 'old.jpg').touch()
     (tmp_path / 'folder.jpg').mkdir()
-    assert set(names(app.list_images(tmp_path))) == {'a.jpeg', 'b.JPG', 'c.png', 'd.CR2', 'e.heic'}
-    assert app.list_images(tmp_path / 'missing') == []
+    assert set(names(list_images(tmp_path))) == {'a.jpeg', 'b.JPG', 'c.png', 'd.CR2', 'e.heic'}
+    assert list_images(tmp_path / 'missing') == []
 
 
 # ---------------------------------------------------------------- stage handoff
@@ -124,12 +127,12 @@ def test_rank_ignores_a_dedup_older_than_a_tier_change(folder, cull, dedup, rank
 
 def test_a_tier_change_during_dedup_counts_too(folder, cull, dedup, rank, client, app, monkeypatch):
     cull(folder)
-    read, path = app.imread_gray, str(folder / '1.jpg')
+    read, path = images.imread_gray, str(folder / '1.jpg')
 
     def change_tier_then_read(p):
         client.post('/api/toggle-status', json={'path': path, 'tier': 'blurry'})
         return read(p)
-    monkeypatch.setattr(app, 'imread_gray', change_tier_then_read)
+    monkeypatch.setattr(images, 'imread_gray', change_tier_then_read)
     assert '1.jpg' in dedup(folder)
     assert rank(folder) == ['2.jpg', '2copy.jpg']
 
@@ -181,9 +184,9 @@ def test_an_empty_folder(tmp_path, cull, dedup, rank, app):
     ('ext:nef', ['d.nef']),
     ('ext:jpg', ['a.jpg', 'b.JPEG']),
 ])
-def test_type_filter(app, ftype, expected):
+def test_type_filter(ftype, expected):
     everything = ['a.jpg', 'b.JPEG', 'c.CR2', 'd.nef', 'e.heic', 'f.png']
-    assert app.filter_ftype(everything, ftype) == expected
+    assert filter_ftype(everything, ftype) == expected
 
 
 @pytest.mark.parametrize('prefer, expected, pairs', [
@@ -191,10 +194,10 @@ def test_type_filter(app, ftype, expected):
     ('raw', ['x/1.CR2', 'x/2.CR2', 'x/3.jpg', 'y/2.jpg', 'x/4.dng'], 2),
     ('jpg', ['x/1.JPG', 'x/2.CR2', 'x/3.jpg', 'y/2.jpg', 'x/4.heic'], 2),
 ])
-def test_raw_jpg_pairs(app, prefer, expected, pairs):
+def test_raw_jpg_pairs(prefer, expected, pairs):
     """Only the same name in the same folder is a pair; singles always stay."""
     everything = ['x/1.JPG', 'x/1.CR2', 'x/2.CR2', 'x/3.jpg', 'y/2.jpg', 'x/4.heic', 'x/4.dng']
-    assert app.collapse_raw_jpg_pairs(everything, prefer) == (expected, pairs)
+    assert collapse_raw_jpg_pairs(everything, prefer) == (expected, pairs)
 
 
 def test_filter_and_pairs_apply_to_dedup_and_rank(tmp_path, dedup, rank, app):

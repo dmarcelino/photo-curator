@@ -6,6 +6,8 @@ import shutil
 import pytest
 from helpers import blurred, save, scene, snapshot
 
+from curator import images, store
+
 
 @pytest.fixture
 def folder(tmp_path):
@@ -66,7 +68,7 @@ def test_nothing_is_left_when_every_photo_is_blurry(folder, cull, dedup, rank, c
 
 
 def restart(app):
-    app.state['marks'].clear()
+    store._checked.clear()
     app.state['cull'].update(photos=[], sharp_paths=[], complete=False)
 
 
@@ -88,15 +90,16 @@ def test_manual_marks_survive_another_cull(folder, cull, rank, client, app, rest
     assert snapshot(folder) == before
 
 
-def test_a_mark_made_while_cull_runs_is_kept(folder, cull, client, app, monkeypatch):
+def test_a_mark_made_while_cull_runs_is_kept(folder, cull, client, monkeypatch):
     cull(folder)
-    read = app.imread_bgr
+    save(folder / 'c.jpg', scene(7))         # so that something has to be read
+    read = images.imread_bgr
 
     def mark_then_read(path):
         if path.endswith('c.jpg'):
             set_tier(client, folder / 'a.jpg', 'blurry')
         return read(path)
-    monkeypatch.setattr(app, 'imread_bgr', mark_then_read)
+    monkeypatch.setattr(images, 'imread_bgr', mark_then_read)
     assert cull(folder)['a.jpg'] == 'blurry'
 
 
@@ -115,15 +118,21 @@ def test_marks_belong_to_one_folder(folder, cull, client):
     assert cull(other)['a.jpg'] == 'sharp'
 
 
-@pytest.mark.parametrize('content', ['{"cut off', '[]', '{"a": "purple"}'])
-def test_a_damaged_marks_file_is_ignored(folder, cull, client, app, content):
-    measured = cull(folder)
-    app._marks_path(folder).write_text(content)
-    restart(app)
-    assert cull(folder) == measured
+def test_a_renamed_photo_keeps_its_mark(folder, cull, dedup, client):
+    cull(folder)
     set_tier(client, folder / 'a.jpg', 'blurry')
-    restart(app)
-    assert cull(folder)['a.jpg'] == 'blurry'
+    (folder / 'a.jpg').rename(folder / 'renamed.jpg')
+    assert cull(folder)['renamed.jpg'] == 'blurry'
+    assert dedup(folder) == ['b.jpg', 'c.jpg']
+
+
+def test_a_copy_does_not_get_the_mark(folder, cull, client, app):
+    cull(folder)
+    set_tier(client, folder / 'a.jpg', 'blurry')
+    shutil.copy2(folder / 'a.jpg', folder / 'copy.jpg')
+    tiers = cull(folder)
+    assert (tiers['a.jpg'], tiers['copy.jpg']) == ('blurry', 'sharp')
+    assert '1 marked by hand' in app.state['cull']['status']
 
 
 def test_tier_change_of_an_unknown_photo(folder, cull, client):

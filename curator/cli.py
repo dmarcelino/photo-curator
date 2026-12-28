@@ -1,0 +1,399 @@
+"""The command line: `python -m curator run PHOTOS` and `python -m curator doctor`.
+
+The result goes to the standard output, everything else to the standard error
+output, so scripts can read the one without the other.
+"""
+
+import argparse
+import json
+import logging
+import os
+import platform
+import signal
+import sys
+import time
+from collections import Counter
+from dataclasses import asdict
+
+from . import __version__, images
+from .decide import weighted_overall
+from .export import PROFILES, export_photos, output_problem
+from .folders import folder_problem
+from .pipeline import DEFAULT_WEIGHTS, Settings, Stopped, run
+from .store import StoreError, data_folder, notice, open_store
+
+OK, FAILED, MISUSED, INCOMPLETE, INTERRUPTED = 0, 1, 2, 3, 130
+
+# What the page's controls allow.
+STRICTNESS, SIMILARITY, WEIGHT, TOP = (0.6, 1.6), (0.5, 0.95), (0, 50), (1, 500)
+
+STEPS = {'cull': 'Culling', 'dedup': 'Finding duplicates', 'rank': 'Ranking',
+         'others': 'Scoring the photos that are left out', 'export': 'Exporting'}
+
+CONTINUES = 'Everything that was measured is saved: run the same command again to continue.'
+
+
+def printable(text):
+    """`text` without anything that a terminal would act on, such as colours,
+    line breaks or a change of the writing direction."""
+    return ''.join(c if c.isprintable() else c.encode('unicode_escape').decode('ascii')
+                   for c in str(text))
+
+
+def say(text):
+    print(printable(text), file=sys.stderr, flush=True)
+
+
+class _Printable(logging.Formatter):
+    def format(self, record):
+        return printable(record.getMessage())
+
+
+# --------------------------------------------------------------------------- #
+#  Options
+# --------------------------------------------------------------------------- #
+def _number(kind, limits):
+    low, high = limits
+
+    def parse(text):
+        try:
+            value = kind(text)
+        except ValueError:
+            value = None
+        if value is None or not low <= value <= high:       # NaN is refused too
+            raise argparse.ArgumentTypeError(
+                f'{printable(text)} is not a {"whole " if kind is int else ""}number '
+                f'from {low} to {high}')
+        return value
+    return parse
+
+
+def _file_type(text):
+    formats = {e.lstrip('.') for e in images.RAW_EXTS | images.HEIF_EXTS} | {
+        'jpg', 'png', 'tif', 'tiff', 'bmp', 'webp'}
+    value = text.lower()
+    if value in ('all', 'raw', 'jpg', 'heic') or (
+            value.startswith('ext:') and value[4:] in formats):
+        return value
+    raise argparse.ArgumentTypeError(
+        f'{printable(text)} is not all, raw, jpg, heic or a format such as ext:nef')
+
+
+def _weight(text):
+    name, _, value = text.partition('=')
+    if name not in DEFAULT_WEIGHTS:
+        raise argparse.ArgumentTypeError(
+            f'{printable(text)} is not like sharpness=20, with one of: '
+            + ', '.join(DEFAULT_WEIGHTS))
+    return name, _number(int, WEIGHT)(value)
+
+
+def _parser():
+    default = Settings()
+    parser = argparse.ArgumentParser(
+        prog='python -m curator', description='Select the best photos of a folder.')
+    commands = parser.add_subparsers(dest='command', metavar='COMMAND')
+    commands.required = True
+
+    p = commands.add_parser(
+        'run', help='cull, dedup and rank a photo folder, and export the best',
+        description='Cull, dedup and rank a photo folder and select the best photos, like God '
+                    'Mode on the page. The photo folder is only read.')
+    p.add_argument('photos', metavar='PHOTOS', help='the photo folder')
+    p.add_argument('--output', metavar='FOLDER',
+                   help='export the selected photos to a new folder in here; without it, '
+                        'they are only listed')
+    p.add_argument('--profile', choices=list(PROFILES), default=default.profile,
+                   help='what to export (default: %(default)s)')
+    p.add_argument('--top', type=_number(int, TOP), default=default.top, metavar='N',
+                   help='how many photos to select (default: %(default)s)')
+    p.add_argument('--strictness', type=_number(float, STRICTNESS), default=default.strictness,
+                   metavar='X', help='of the sharpness check, from {} to {} '
+                                     '(default: %(default)s)'.format(*STRICTNESS))
+    p.add_argument('--no-adaptive', dest='adaptive', action='store_false',
+                   help="don't adapt the sharpness limits to the folder")
+    p.add_argument('--no-rescue', dest='rescue', action='store_false',
+                   help="don't keep soft photos that are good otherwise")
+    p.add_argument('--similarity', type=_number(float, SIMILARITY), default=default.similarity,
+                   metavar='X', help='from which photos count as duplicates, from {} to {} '
+                                     '(default: %(default)s)'.format(*SIMILARITY))
+    p.add_argument('--type', type=_file_type, default=default.type, metavar='TYPE',
+                   help='all, raw, jpg, heic or a format such as ext:nef (default: %(default)s)')
+    p.add_argument('--pairs', choices=['both', 'raw', 'jpg'], default=default.pairs,
+                   help='what to keep of a RAW+JPG pair (default: %(default)s)')
+    p.add_argument('--weight', type=_weight, action='append', default=[], metavar='NAME=N',
+                   help='how much a score counts, from {} to {}; repeat it for more than one '
+                        '(default: {})'.format(*WEIGHT, ' '.join(
+                            f'{k}={v}' for k, v in DEFAULT_WEIGHTS.items())))
+    p.add_argument('--json', action='store_true', help='write the complete result as JSON')
+    p.set_defaults(function=_run)
+
+    p = commands.add_parser('doctor', help='check whether everything works on this computer',
+                            description='Check whether everything works on this computer.')
+    p.add_argument('--json', action='store_true', help='write the result as JSON')
+    p.set_defaults(function=_doctor)
+    return parser
+
+
+def _write_json(document):
+    print(json.dumps(document, indent=2))        # ASCII only, so any terminal can take it
+
+
+# --------------------------------------------------------------------------- #
+#  run
+# --------------------------------------------------------------------------- #
+class _Interrupt:
+    """The first Ctrl-C asks to stop, the second ends the program at once."""
+    asked = False
+
+    def __init__(self):
+        names = ('SIGINT', 'SIGBREAK')           # SIGBREAK: Ctrl-Break on Windows
+        self._before = {s: signal.signal(s, self._ask)
+                        for s in (getattr(signal, n, None) for n in names) if s}
+
+    def _ask(self, *_):
+        self.asked = True
+        for s in self._before:
+            signal.signal(s, signal.SIG_DFL)
+
+    def restore(self):
+        for s, handler in self._before.items():
+            signal.signal(s, handler)
+
+
+class _Progress:
+    """One line that changes in a terminal; elsewhere a line per step, and one
+    every ten seconds."""
+
+    def __init__(self):
+        self._live = sys.stderr.isatty()
+        self._step, self._next, self._width = None, 0, 0
+
+    def show(self, step, done, total, name):
+        now = time.monotonic()
+        if step == self._step and now < self._next:
+            return
+        text = f'{STEPS[step]} {done + 1}/{total}'
+        if self._live:
+            text = f'{text} · {printable(name)}'[:78]
+            print('\r' + text.ljust(self._width), end='', file=sys.stderr, flush=True)
+            self._width = len(text)
+        else:
+            say(text)
+        self._step, self._next = step, now + (0.1 if self._live else 10)
+
+    def clear(self):
+        if self._width:
+            print('\r' + ' ' * self._width + '\r', end='', file=sys.stderr, flush=True)
+            self._width = 0
+
+
+def _missing_support(folder):
+    """Warnings about photos in the folder that this computer can't read."""
+    found = {os.path.splitext(name)[1].lower() for name in os.listdir(folder)
+             if not name.startswith('.')}
+    for kind, available, extensions, library in (
+            ('RAW', images.HAS_RAWPY, images.RAW_EXTS, 'rawpy'),
+            ('HEIC', images.HAS_HEIF, images.HEIF_EXTS, 'pillow-heif')):
+        if not available and found & extensions:
+            yield (f'The {kind} photos in this folder are skipped, because the library '
+                   f'{library} is missing. Install it with: pip install {library}')
+
+
+def _refusal(args):
+    if not os.path.isdir(args.photos):
+        return f'The photo folder does not exist: {args.photos}'
+    try:
+        os.listdir(args.photos)
+    except OSError as error:
+        return f"The photo folder {args.photos} can't be read: {error.strerror}"
+    return (folder_problem(args.photos)
+            or (output_problem(args.output, args.photos) if args.output is not None else None))
+
+
+def _run(args):
+    problem = _refusal(args)
+    if problem:
+        say(problem)
+        return MISUSED
+    settings = Settings(
+        strictness=args.strictness, adaptive=args.adaptive, rescue=args.rescue,
+        similarity=args.similarity, type=args.type, pairs=args.pairs,
+        weights={**DEFAULT_WEIGHTS, **dict(args.weight)}, top=args.top, profile=args.profile)
+    folder = os.path.abspath(args.photos)
+    output = os.path.abspath(args.output) if args.output is not None else None
+    document = {'version': __version__, 'folder': folder, 'output': output,
+                'settings': asdict(settings), 'outcome': None, 'message': '', 'warnings': [],
+                'counts': {}, 'photos': [], 'export': None}
+
+    def warn(text):
+        document['warnings'].append(text)
+        say(text)
+
+    interrupt, progress = _Interrupt(), _Progress()
+    try:
+        for text in _missing_support(folder):
+            warn(text)
+        with open_store() as store:
+            if notice():
+                warn(notice())
+            record = store.start_run({'folder': folder, 'output': output, **asdict(settings)})
+            code, outcome, message = FAILED, 'failed', 'Photo Curator stopped unexpectedly.'
+            try:
+                code, outcome, message = _process(store, settings, document, interrupt, progress)
+            except (StoreError, OSError) as error:
+                message = _text_of(error)
+            finally:
+                progress.clear()
+                try:
+                    store.end_run(record, outcome, message, document['photos'])
+                except StoreError as error:
+                    if outcome != 'failed':
+                        code, outcome, message = FAILED, 'failed', _text_of(error)
+    except StoreError as error:
+        code, outcome, message = FAILED, 'failed', _text_of(error)
+    finally:
+        interrupt.restore()
+
+    document.update(outcome=outcome, message=message)
+    if args.json:
+        _write_json(document)
+    elif outcome == 'finished':
+        _list_photos(document)
+    sys.stdout.flush()                           # the list comes before the message
+    say(message)
+    return code
+
+
+def _text_of(error):
+    if isinstance(error, OSError) and error.strerror:
+        return f'{error.strerror}: {error.filename}' if error.filename else error.strerror
+    return str(error)
+
+
+def _process(store, settings, document, interrupt, progress):
+    """Fill in the document. Returns the exit code, the outcome and a message."""
+    def watch(step, done, total, photo):
+        if interrupt.asked:
+            raise Stopped
+        progress.show(step, done, total, photo.name)
+
+    try:
+        result = run(store, document['folder'], settings, watch)
+        if interrupt.asked:
+            raise Stopped
+    except Stopped:
+        return INTERRUPTED, 'interrupted', f'Stopped. {CONTINUES}' + (
+            ' Nothing was exported.' if document['output'] else '')
+
+    paths = {}
+    for d in result.decisions:
+        score = result.scores.get(d.name)
+        if d.rank:
+            paths[d.rank] = score.path
+        document['photos'].append({
+            **asdict(d), 'tier': result.tiers.get(d.name), 'marked': d.name in result.marked,
+            'score': round(weighted_overall(score, settings.weights), 1) if score else None})
+    counts = Counter(d.reason for d in result.decisions)
+    document['counts'] = {'photos': len(result.decisions), **counts}
+    if not paths:
+        return FAILED, 'failed', ('There are no photos in this folder.' if not result.decisions
+                                  else 'None of the photos in this folder can be selected.')
+
+    unreadable = counts['unreadable']
+    message = f'Selected {len(paths)} of {_photos(len(result.decisions))}.'
+    if unreadable:
+        message += f' {_photos(unreadable)} could not be read.'
+    if document['output'] is None:
+        return INCOMPLETE if unreadable else OK, 'finished', message
+
+    export = export_photos([paths[rank] for rank in sorted(paths)], document['folder'],
+                           document['output'], PROFILES[settings.profile],
+                           lambda done, total, name: progress.show('export', done, total, name),
+                           lambda: interrupt.asked)
+    document['export'] = asdict(export)
+    message += f' Exported {export.exported} of them'
+    message += f' to {export.folder}.' if export.folder else '.'
+    if export.failed:
+        message += f' {_photos(len(export.failed))} could not be exported.'
+    if export.stopped:
+        return INTERRUPTED, 'interrupted', f'Stopped during the export. {message}'
+    if not export.exported:
+        return FAILED, 'failed', message
+    return INCOMPLETE if unreadable or export.failed else OK, 'finished', message
+
+
+def _photos(count):
+    return f'{count} photo' if count == 1 else f'{count} photos'
+
+
+def _list_photos(document):
+    selected = sorted((p for p in document['photos'] if p['rank']), key=lambda p: p['rank'])
+    for p in selected:
+        print(f"{p['rank']:>3}  {p['score']:5.1f}  {printable(p['name'])}")
+    export = document['export'] or {'failed': [], 'notes': []}
+    for title, lines in (
+            ('Could not be read', [(p['name'], p['detail']) for p in document['photos']
+                                   if p['reason'] == 'unreadable']),
+            ('Not exported', [(p['name'], p['reason']) for p in export['failed']]),
+            ('Good to know', [(p['name'], p['note']) for p in export['notes']])):
+        if lines:
+            print(f'\n{title}:')
+            for name, text in lines:
+                print(f'  {printable(name)}: {printable(text)}')
+
+
+# --------------------------------------------------------------------------- #
+#  doctor
+# --------------------------------------------------------------------------- #
+def _checks():
+    """(name, `ok`, `warning` or `failed`, explanation) for each check."""
+    yield 'Photo Curator', 'ok', __version__
+    yield 'Python', 'ok', f'{platform.python_version()} ({sys.executable})'
+    for kind, available, library in (('RAW photos', images.HAS_RAWPY, 'rawpy'),
+                                     ('HEIC photos', images.HAS_HEIF, 'pillow-heif')):
+        if available:
+            yield kind, 'ok', 'can be read'
+        else:
+            yield kind, 'warning', (f"can't be read, because the library {library} is missing. "
+                                    f'Install it with: pip install {library}')
+    try:
+        with open_store() as store:
+            store.check_writable()
+        if notice():
+            yield 'Data folder', 'warning', notice()
+        else:
+            yield 'Data folder', 'ok', str(data_folder())
+    except StoreError as error:
+        text = str(error)
+        folder = str(data_folder())
+        yield 'Data folder', 'failed', text if folder in text else f'{folder}: {text}'
+
+
+def _doctor(args):
+    checks = [dict(zip(('name', 'result', 'detail'), check)) for check in _checks()]
+    failed = any(c['result'] == 'failed' for c in checks)
+    if args.json:
+        _write_json({'version': __version__, 'ok': not failed, 'checks': checks})
+    else:
+        for c in checks:
+            print(f"{c['result']:<8} {c['name']}: {printable(c['detail'])}")
+    return FAILED if failed else OK
+
+
+# --------------------------------------------------------------------------- #
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):      # a name that the terminal can't show
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(errors='backslashreplace')
+    handler = logging.StreamHandler()
+    handler.setFormatter(_Printable())
+    logging.basicConfig(level=logging.WARNING, handlers=[handler])
+    args = _parser().parse_args(argv)
+    try:
+        code = args.function(args)
+        sys.stdout.flush()
+        return code
+    except BrokenPipeError:                      # such as `… | head`
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return FAILED

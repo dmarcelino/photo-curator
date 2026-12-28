@@ -9,7 +9,7 @@ Ranking Studio:
              kept; only true blur is flagged). Per-photo Sharp/Blurry override.
   2 · DEDUP  global perceptual-hash clustering (FastBatchDeduplicator) — burst
              sequences collapse to their sharpest frame.
-  3 · RANK   the advanced engine (photo_ranking_v3) with LIVE weight sliders,
+  3 · RANK   the advanced engine (curator.ranking) with LIVE weight sliders,
              per-photo radar + sub-score breakdown, and non-destructive
              Remove/Restore from both the grid and the lightbox.
 
@@ -25,24 +25,24 @@ import json
 import time
 import hashlib
 import logging
-import tempfile
 import threading
 import subprocess
 from pathlib import Path
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from urllib.parse import quote
 
-import cv2
-import numpy as np
 from flask import Flask, render_template_string, request, jsonify, send_file, abort
 from PIL import Image, ImageOps
 
-from raw_loader import (RAW_EXTS, HAS_RAWPY, is_raw,
-                        HEIF_EXTS, HAS_HEIF, is_heif, needs_jpeg_preview,
-                        open_image_pil, imread_bgr, imread_gray)
-from photo_ranking_v3 import AdvancedPhotoAnalyzer
-from photo_dedup_batch import FastBatchDeduplicator
-from photo_export import PROFILES, export_photos, is_inside, output_problem
+from curator import decide, folders
+from curator.decide import CATEGORIES, weighted_overall
+from curator.export import PROFILES, export_photos, output_problem
+from curator.folders import IMG_EXTS, RECENTS_FILE, THUMB_DIR, fmt_of, ftype_label
+from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview,
+                            open_image_pil)
+from curator.measure import CHANGED
+from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings, Stopped
+from curator.store import TIERS, StoreError, notice, open_store
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -90,34 +90,21 @@ def _security_headers(resp):
         "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
     return resp
 
-IMG_EXTS = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}
-# RAW formats (CR2/CR3, NEF, ARW, DNG, ...) — decoded via rawpy if installed.
-if HAS_RAWPY:
-    IMG_EXTS |= RAW_EXTS
-else:
+if not HAS_RAWPY:
     logger.warning("=" * 64)
     logger.warning("rawpy is NOT installed — RAW files (CR2/CR3/NEF/ARW/DNG...)")
     logger.warning("will be IGNORED. Enable RAW support with:")
     logger.warning("    pip install rawpy")
     logger.warning("then restart Photo Curator.")
     logger.warning("=" * 64)
-# HEIC/HEIF (iPhone photos) — decoded via pillow-heif if installed.
-if HAS_HEIF:
-    IMG_EXTS |= HEIF_EXTS
-else:
+if not HAS_HEIF:
     logger.warning("=" * 64)
     logger.warning("pillow-heif is NOT installed — HEIC/HEIF files (iPhone")
     logger.warning("photos) will be IGNORED. Enable HEIC support with:")
     logger.warning("    pip install pillow-heif")
     logger.warning("then restart Photo Curator.")
     logger.warning("=" * 64)
-RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
-THUMB_DIR = Path(tempfile.gettempdir()) / 'photocurator_thumbs'
 THUMB_DIR.mkdir(parents=True, exist_ok=True)
-
-DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
-                   'sharpness': 16, 'color': 12}
-CATEGORIES = ['composition', 'technical', 'sharpness', 'color', 'aesthetic']
 
 
 # --------------------------------------------------------------------------- #
@@ -184,10 +171,10 @@ state = {
     'weights': dict(DEFAULT_WEIGHTS),
     'topn': 50,
     'excluded': set(),
-    'marks': {},         # tiers set by hand: {folder file: {photo key: tier}}
-    'cull':  {**_blank(), 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': []},
-    'dedup': {**_blank(), 'groups': 0, 'kept_paths': []},
-    'rank':  {**_blank(), 'scores': [], 'total': 0, 'analyzed': 0},
+    'cull':  {**_blank(), 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': []},
+    'dedup': {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None},
+    # `scores` are of the photos that can be in the TOP N, `left_out` of the others.
+    'rank':  {**_blank(), 'scores': [], 'left_out': [], 'total': 0},
     'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
 }
 
@@ -195,84 +182,9 @@ state = {
 # --------------------------------------------------------------------------- #
 #  Helpers
 # --------------------------------------------------------------------------- #
-def collapse_raw_jpg_pairs(paths, prefer):
-    """Collapse RAW+JPG pairs of the SAME frame (same folder + same filename
-    stem, e.g. IMG_0001.CR2 + IMG_0001.JPG) down to one file.
-    prefer: 'raw' keeps the RAW, 'jpg' keeps the JPG; anything else = no-op.
-    Returns (paths, pairs_collapsed); original order is preserved."""
-    if prefer not in ('raw', 'jpg'):
-        return paths, 0
-    from collections import defaultdict
-    groups = defaultdict(list)
-    for p in paths:
-        pp = Path(p)
-        groups[(str(pp.parent), pp.stem.lower())].append(p)
-    keep, collapsed = set(), 0
-    for g in groups.values():
-        raws = [p for p in g if is_raw(p)]
-        others = [p for p in g if not is_raw(p)]
-        if raws and others:
-            keep.update(map(str, raws if prefer == 'raw' else others))
-            collapsed += 1
-        else:
-            keep.update(map(str, g))
-    return [p for p in paths if str(p) in keep], collapsed
-
-
-def still_there(paths):
-    """The photos that are still on disk. The user may have moved or deleted
-    some since an earlier step listed them."""
-    return [Path(p) for p in paths if Path(p).is_file()]
-
-
-def fmt_of(path):
-    """Display format of a file: 'CR2', 'NEF', 'JPG', ... ('.jpeg' -> 'JPG')."""
-    ext = Path(str(path)).suffix.lstrip('.').upper()
-    return 'JPG' if ext == 'JPEG' else ext
-
-
-def ftype_label(ftype):
-    """Human label for a file-type filter value ('ext:nef' -> 'NEF')."""
-    return ftype[4:].upper() if str(ftype).startswith('ext:') else str(ftype).upper()
-
-
-def filter_ftype(paths, ftype):
-    """Keep only the selected file type.
-    'raw' = any RAW, 'heic' = any HEIF, 'jpg' = everything else,
-    'ext:nef' = that exact format, 'all'/empty = no filtering."""
-    if ftype == 'raw':
-        return [p for p in paths if is_raw(p)]
-    if ftype == 'heic':
-        return [p for p in paths if is_heif(p)]
-    if ftype == 'jpg':
-        return [p for p in paths if not is_raw(p) and not is_heif(p)]
-    if str(ftype).startswith('ext:'):
-        want = ftype[4:].lower()
-        return [p for p in paths
-                if Path(str(p)).suffix.lstrip('.').lower() == want
-                or (want == 'jpg' and Path(str(p)).suffix.lower() == '.jpeg')]
-    return paths
-
-
-def list_images(folder):
-    p = Path(folder)
-    if not p.is_dir():
-        return []
-    return sorted(f for f in p.iterdir()
-                  if f.is_file() and f.suffix.lower() in IMG_EXTS
-                  # Skip macOS AppleDouble sidecars (._foo.jpg) and hidden files —
-                  # they aren't real images and break decoding/thumbnails.
-                  and not f.name.startswith('._')
-                  and not f.name.startswith('.'))
-
-
 def folder_problem(folder):
-    """Why this folder can't be used as a photo folder, or None. The app would
-    write into it if its own cache or settings were in there."""
-    if folder and any(is_inside(own, folder) for own in (THUMB_DIR, RECENTS_FILE)):
-        return ('Photo Curator keeps its own settings or cache in this folder, and it '
-                'never writes to a photo folder. Please choose a more specific folder.')
-    return None
+    """Why this folder can't be used as a photo folder, or None."""
+    return folders.folder_problem(folder, THUMB_DIR, RECENTS_FILE)
 
 
 def _thumb_cache_path(image_path):
@@ -285,63 +197,6 @@ def _thumb_cache_path(image_path):
     # thumbnail logic changes (v2 = EXIF orientation applied).
     key = hashlib.md5(f"{image_path}:{mtime}:v2".encode()).hexdigest()
     return THUMB_DIR / f"{key}.jpg"
-
-
-def _signature_cache_path(folder):
-    """Where Dedup keeps the signatures of a photo folder between runs."""
-    key = hashlib.md5(os.path.realpath(folder).encode()).hexdigest()
-    return THUMB_DIR / f"signatures_{key}.json"
-
-
-_marks_lock = threading.Lock()
-
-
-def _marks_path(folder):
-    """Where the tiers that the user set by hand in a photo folder are kept."""
-    key = hashlib.md5(os.path.realpath(folder).encode()).hexdigest()
-    return THUMB_DIR / f"marks_{key}.json"
-
-
-def _mark_key(path):
-    """Identifies this version of a photo: another file with the same name is
-    another photo. None if the file is gone."""
-    try:
-        info = os.stat(path)
-    except OSError:
-        return None
-    return f"{Path(path).name}|{info.st_mtime_ns}|{info.st_size}"
-
-
-def manual_marks(folder):
-    """{photo key: tier} of the tiers set by hand in this folder."""
-    file = _marks_path(folder)
-    with _marks_lock:
-        if file.name not in state['marks']:
-            marks = {}
-            try:
-                if file.exists():
-                    marks = {k: t for k, t in json.loads(file.read_text(encoding='utf-8')).items()
-                             if t in ('sharp', 'soft', 'blurry')}
-            except Exception as e:
-                logger.warning(f"could not read the manual marks: {e}")
-            state['marks'][file.name] = marks
-        return state['marks'][file.name]
-
-
-def remember_mark(folder, path, tier):
-    """Keep a tier set by hand, for later Cull runs."""
-    key = _mark_key(path)
-    if key is None:
-        return
-    marks, file = manual_marks(folder), _marks_path(folder)
-    with _marks_lock:
-        marks[key] = tier
-        try:
-            partial = file.with_suffix('.part')
-            partial.write_text(json.dumps(marks), encoding='utf-8')
-            os.replace(partial, file)
-        except OSError as e:      # still remembered until the app stops
-            logger.warning(f"could not save the manual marks: {e}")
 
 
 def make_thumb_file(image_path, size=300):
@@ -544,90 +399,8 @@ def native_folder_dialog(prompt="Select a folder", allow_new=False):
 
 
 # --------------------------------------------------------------------------- #
-#  Sharpness (shared by Cull, and as the dedup quality key)
-# --------------------------------------------------------------------------- #
-def sharpness_score(gray):
-    """Whole-frame contrast-normalized focus measure (used by Dedup's quality
-    key). Haze/low contrast does NOT read as blur."""
-    h, w = gray.shape[:2]
-    long_edge = max(h, w)
-    if long_edge > 1024:
-        sc = 1024.0 / long_edge
-        gray = cv2.resize(gray, (int(w * sc), int(h * sc)), interpolation=cv2.INTER_AREA)
-    lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-    img_var = float(gray.astype('float32').var()) + 1e-6
-    return lap_var / img_var * 1000.0
-
-
-def region_sharpness(gray, tiles=8):
-    """REGION-based sharpness for Cull: tile the frame, score each tile's
-    contrast-normalized focus, and return a high percentile. This measures the
-    SHARPEST meaningful region, so a tack-sharp subject against soft bokeh/sky
-    is correctly recognized as in-focus instead of being dragged down by the
-    smooth background (the key v3.1 accuracy fix)."""
-    h, w = gray.shape[:2]
-    long_edge = max(h, w)
-    if long_edge > 1024:
-        sc = 1024.0 / long_edge
-        gray = cv2.resize(gray, (int(w * sc), int(h * sc)), interpolation=cv2.INTER_AREA)
-    lap = cv2.Laplacian(gray, cv2.CV_64F)          # uint8 -> CV_64F (supported)
-    g = gray.astype('float32')
-    H, W = g.shape
-    th, tw = max(1, H // tiles), max(1, W // tiles)
-    scores = []
-    for y in range(0, H, th):
-        for x in range(0, W, tw):
-            tg = g[y:y + th, x:x + tw]
-            if tg.size < 64:
-                continue
-            v = float(tg.var()) + 1e-6
-            scores.append(float(lap[y:y + th, x:x + tw].var()) / v * 1000.0)
-    if not scores:
-        return 0.0
-    return float(np.percentile(np.array(scores), 90))
-
-
-def quick_quality(bgr, gray):
-    """Lightweight 0–100 'is this an interesting, detailed frame' proxy used
-    only to RESCUE soft-but-well-composed shots from culling. Cheap on purpose;
-    the real aesthetic judgement happens in the Rank step."""
-    edges = cv2.Canny(gray, 60, 160)
-    ed = float(np.count_nonzero(edges)) / edges.size
-    contrast = float(gray.std())
-    b, gg, r = (bgr[:, :, i].astype('float32') for i in range(3))
-    rg, yb = r - gg, 0.5 * (r + gg) - b
-    cf = (rg.std() ** 2 + yb.std() ** 2) ** 0.5 + 0.3 * (rg.mean() ** 2 + yb.mean() ** 2) ** 0.5
-    q = 0.5 * min(1, ed / 0.12) + 0.25 * min(1, contrast / 70) + 0.25 * min(1, cf / 80)
-    return float(max(0.0, min(1.0, q)) * 100)
-
-
-def classify_sharpness(region_s, q, blur_lo, sharp_hi, q_rescue, rescue_on):
-    """Three tiers + quality rescue. Returns (tier, rescued)."""
-    if region_s >= sharp_hi:
-        return 'sharp', False
-    if region_s >= blur_lo:
-        return 'soft', bool(rescue_on and q >= q_rescue)   # ★ if well-composed
-    # below blur floor — normally Blurry, but rescue a near-miss that's gorgeous
-    if rescue_on and q >= q_rescue and region_s >= blur_lo * 0.6:
-        return 'soft', True
-    return 'blurry', False
-
-
-@dataclass
-class _LiteScore:
-    """Minimal score object for the deduplicator (needs path/filename/quality)."""
-    path: str
-    filename: str
-    overall_score: float
-    focus: float
-
-
-# --------------------------------------------------------------------------- #
 #  CULL
 # --------------------------------------------------------------------------- #
-BASE_BLUR, BASE_SHARP = 90.0, 230.0   # region_s baselines when not adaptive
-
-
 def _badge_for(tier, star):
     if tier == 'sharp':
         return 'Sharp', 'good'
@@ -636,120 +409,111 @@ def _badge_for(tier, star):
     return 'Blurry', 'bad'
 
 
+def _duration(sec):
+    sec = int(max(0, sec)); h, r = divmod(sec, 3600); m, s_ = divmod(r, 60)
+    return f"{h}h{m:02d}m" if h else (f"{m}m{s_:02d}s" if m else f"{s_}s")
+
+
+class _Clock:
+    """Elapsed and remaining time of a step."""
+
+    def __init__(self):
+        self.start = time.time()
+
+    def elapsed(self):
+        return _duration(time.time() - self.start)
+
+    def eta(self, done, total):
+        return _duration((time.time() - self.start) / max(done, 1) * (total - done))
+
+
+def _say(s, text):
+    """Set the status of a step. What the user has to know about the saved data
+    stays with it, because a step can be over before anyone has read it."""
+    warning = notice()
+    s['status'] = f"{text} · ⚠️ {warning}" if warning else text
+
+
+def _files(names):
+    """'2 files: a.jpg, b.jpg'"""
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ''
+    return f"{len(names)} file{'s' if len(names) > 1 else ''}: {', '.join(names[:3])}{more}"
+
+
+def _changed(analysis):
+    names = [name for name, reason in analysis.problems.items() if reason == CHANGED]
+    return f" · measured again next time, because it changed: {_files(names)}" if names else ''
+
+
 def run_cull(folder, strictness, adaptive, rescue_on):
     s = state['cull']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Scanning…',
-              'photos': [], 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [],
+              'photos': [], 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': [],
               # complete=True only when cull runs to the end; a stopped cull must
               # not feed its partial survivor list into Dedup/Rank.
               'complete': False, 'src_folder': str(folder)})
     _outdate_dedup(folder)
+    clock, last_shown = _Clock(), [0.0]
     try:
-        images = list_images(folder)
-        total = len(images) or 1
-        items = []   # {name, path, key, region_s, q}
-        marks = manual_marks(folder)
-        unread = []  # names of files that couldn't be decoded
+        with open_store() as store:
+            analysis = Analysis(store, folder, Settings(strictness=strictness, adaptive=adaptive,
+                                                        rescue=rescue_on))
 
-        def thresholds():
-            if adaptive and items:
-                M = float(np.median([it['region_s'] for it in items]))
-                # Sharpness is ~log-distributed; keep the blur floor LOW and the
-                # Soft band WIDE so slightly-soft (Topaz-recoverable) frames are
-                # kept rather than culled. Only clearly-soft frames fall below.
-                blur_lo = max(30.0, M * 0.25)
-                sharp_hi = max(blur_lo * 1.5, M * 0.70)
-            else:
-                blur_lo, sharp_hi = BASE_BLUR, BASE_SHARP
-            blur_lo *= strictness
-            sharp_hi *= strictness
-            qs = [it['q'] for it in items]
-            q_rescue = float(np.percentile(qs, 70)) if qs else 65.0
-            return blur_lo, sharp_hi, q_rescue
+            def show():
+                photos, kept, count = [], [], dict.fromkeys(TIERS, 0)
+                for name, (tier, star) in analysis.tiers().items():
+                    path = str(analysis.photos[name].path)
+                    count[tier] += 1
+                    if tier != 'blurry':
+                        kept.append(path)
+                    badge, bt = _badge_for(tier, star)
+                    photos.append({'name': name, 'path': path, 'thumb': thumb_url(path),
+                                   'score': f"{analysis.culled[name]['sharpness']:.0f}",
+                                   'badge': badge, 'badgeType': bt, 'tier': tier,
+                                   'raw': is_raw(path), 'fmt': fmt_of(path), 'heic': is_heif(path),
+                                   'kept': tier != 'blurry', 'rejected': tier == 'blurry'})
+                # Newest-processed first in the live grid (no scrolling to bottom).
+                # Only the display order is reversed; `kept` stays in capture order
+                # so Dedup/Rank still receive survivors in their natural sequence.
+                s['photos'] = photos[::-1]
+                s.update(count)
+                s['sharp_paths'] = kept   # kept = sharp + soft (flows to Dedup/Rank)
+                last_shown[0] = time.time()
 
-        def classify_all():
-            blur_lo, sharp_hi, q_rescue = thresholds()
-            photos, kept = [], []
-            sharp = soft = blurry = 0
-            for it in items:
-                tier, star = classify_sharpness(it['region_s'], it['q'],
-                                                blur_lo, sharp_hi, q_rescue, rescue_on)
-                if it['key'] in marks:      # the user decided
-                    tier, star = marks[it['key']], False
-                if tier == 'sharp':
-                    sharp += 1
-                elif tier == 'soft':
-                    soft += 1
-                else:
-                    blurry += 1
-                if tier != 'blurry':
-                    kept.append(it['path'])
-                badge, bt = _badge_for(tier, star)
-                photos.append({'name': it['name'], 'path': it['path'],
-                               'thumb': thumb_url(it['path']), 'score': f"{it['region_s']:.0f}",
-                               'badge': badge, 'badgeType': bt, 'tier': tier,
-                               'raw': is_raw(it['path']), 'fmt': fmt_of(it['path']),
-                               'heic': is_heif(it['path']),
-                               'kept': tier != 'blurry', 'rejected': tier == 'blurry'})
-            # Newest-processed first in the live grid (no scrolling to bottom).
-            # Only the display order is reversed; `kept` stays in capture order
-            # so Dedup/Rank still receive survivors in their natural sequence.
-            s['photos'] = photos[::-1]
-            s['sharp'], s['soft'], s['blurry'] = sharp, soft, blurry
-            s['sharp_paths'] = kept   # kept = sharp + soft (flows to Dedup/Rank)
+            def tiers_text():
+                k = (s['sharp'] + s['soft'] + s['blurry']) or 1
+                return (f"Sharp {s['sharp']} ({s['sharp']/k*100:.0f}%) / "
+                        f"Soft {s['soft']} ({s['soft']/k*100:.0f}%) / "
+                        f"Blurry {s['blurry']} ({s['blurry']/k*100:.0f}%)")
 
-        t0 = time.time()
+            def summary():
+                unread = [n for n, reason in analysis.problems.items() if reason != CHANGED]
+                return (tiers_text()
+                        + (f" · {len(analysis.marked)} marked by hand" if analysis.marked else '')
+                        + (f" · couldn't read {_files(unread)}" if unread else '')
+                        + _changed(analysis))
 
-        def _fmt(sec):
-            sec = int(max(0, sec)); h, r = divmod(sec, 3600); m, s_ = divmod(r, 60)
-            return f"{h}h{m:02d}m" if h else (f"{m}m{s_:02d}s" if m else f"{s_}s")
+            def watch(done, total, photo):
+                # At most twice a second: with saved measurements, this is slower
+                # than the step itself.
+                if done and time.time() - last_shown[0] >= 0.5:
+                    show()
+                if s.get('cancel'):
+                    show()
+                    _say(s, f"Stopped at {done}/{total} · {summary()} · elapsed {clock.elapsed()}")
+                    raise Stopped
+                s['progress'] = int((done + 1) / total * 100)
+                _say(s, f"Culling {photo.name} ({done+1}/{total}, {(done+1)/total*100:.0f}%) · "
+                        f"{tiers_text()} · elapsed {clock.elapsed()} · ETA {clock.eta(done, total)}")
 
-        def _tiers(done):
-            k = (s['sharp'] + s['soft'] + s['blurry']) or 1
-            return (f"Sharp {s['sharp']} ({s['sharp']/k*100:.0f}%) / "
-                    f"Soft {s['soft']} ({s['soft']/k*100:.0f}%) / "
-                    f"Blurry {s['blurry']} ({s['blurry']/k*100:.0f}%)")
-
-        def _unread():
-            if not unread:
-                return ''
-            more = f" and {len(unread) - 3} more" if len(unread) > 3 else ''
-            return (f" · couldn't read {len(unread)} file{'s' if len(unread) > 1 else ''}: "
-                    f"{', '.join(unread[:3])}{more}")
-
-        def _by_hand():
-            n = sum(it['key'] in marks for it in items)
-            return f" · {n} marked by hand" if n else ''
-
-        for idx, p in enumerate(images):
-            if s.get('cancel'):
-                classify_all()
-                s['status'] = (f"Stopped at {idx}/{total} · {_tiers(idx)}{_by_hand()}{_unread()} · "
-                               f"elapsed {_fmt(time.time()-t0)}")
-                return
-            done = idx + 1
-            s['progress'] = int(done / total * 100)
-            elapsed = time.time() - t0
-            rate = done / elapsed if elapsed > 0 else 0
-            eta = (total - done) / rate if rate > 0 else 0
-            s['status'] = (f"Culling {p.name} ({done}/{total}, {done/total*100:.0f}%) · "
-                           f"{_tiers(done)} · elapsed {_fmt(elapsed)} · ETA {_fmt(eta)}")
-            bgr = imread_bgr(str(p))       # RAW-aware
-            if bgr is None:
-                logger.warning(f"Cull: couldn't read {p}")
-                unread.append(p.name)
-                continue
-            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-            items.append({'name': p.name, 'path': str(p), 'key': _mark_key(p),
-                          'region_s': region_sharpness(gray),
-                          'q': quick_quality(bgr, gray)})
-            if idx % 5 == 0 or idx == len(images) - 1:
-                classify_all()
-        classify_all()
-
-        s['progress'] = 100
-        s['complete'] = True   # full pass finished — survivors are safe to chain
-        s['status'] = (f"Done in {_fmt(time.time()-t0)} · {_tiers(total)}{_by_hand()}{_unread()}")
+            analysis.cull(watch)
+            show()
+            s['progress'] = 100
+            s['unread'] = list(analysis.problems)
+            s['complete'] = True   # full pass finished — survivors are safe to chain
+            _say(s, f"Done in {clock.elapsed()} · {summary()}")
+    except Stopped:
+        pass
     except Exception as e:
         logger.error(f"cull failed: {e}", exc_info=True)
         s['status'] = f"Error: {e}"
@@ -764,120 +528,98 @@ def _outdate_dedup(folder):
         state['dedup']['outdated'] = True
 
 
+def _names_in(analysis, paths):
+    """The names of those photos that are still in the folder. The user may have
+    moved or deleted some since an earlier step listed them."""
+    return [name for name in (Path(p).name for p in paths) if name in analysis.photos]
+
+
+def _culled_names(analysis):
+    """The photos that a COMPLETED Cull of this folder kept, or None. A stopped
+    one, or one of another folder, must not silently shrink the input of the
+    next step. A finished one counts even if it left nothing: all blurry."""
+    cull = state['cull']
+    if not (cull.get('complete') and cull.get('src_folder') == str(analysis.folder)):
+        return None
+    kept = set(_names_in(analysis, cull['sharp_paths']))
+    return [name for name in analysis.photos if name in kept]
+
+
 # --------------------------------------------------------------------------- #
 #  DEDUP
 # --------------------------------------------------------------------------- #
 def run_dedup(folder, threshold, ftype='all', pair='both'):
     s = state['dedup']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'photos': [], 'groups': 0, 'kept_paths': [],
+              'photos': [], 'groups': 0, 'kept_paths': [], 'grouping': None,
               'complete': False, 'outdated': False, 'src_folder': str(folder)})
+    # Live-grid limits: rebuilding + shipping the full survivor list (and the
+    # browser re-rendering every thumbnail) gets expensive past a few
+    # thousand uniques. Cap the displayed thumbnails to the most recent
+    # GRID_CAP and refresh on a time interval, not every Nth photo.
+    GRID_CAP = 400
+    REFRESH_SECS = 1.0
+    clock, last_refresh = _Clock(), [0.0]
     try:
-        # Chain off Cull's survivors ONLY if Cull finished a full pass on THIS
-        # folder. A stopped/partial cull (or a cull of a different folder) must
-        # not silently shrink Dedup's input — fall back to the whole folder.
-        cull = state['cull']
-        # A finished one counts even if it left nothing: all blurry means none.
-        chain_ok = cull.get('complete') and cull.get('src_folder') == str(folder)
-        if chain_ok:
-            paths = still_there(cull['sharp_paths'])
-            logger.info(f"Dedup: chaining {len(paths)} Cull survivors")
-        else:
-            paths = list_images(folder)
-            logger.info(f"Dedup: scanning full folder ({len(paths)} images) "
-                        f"— no completed Cull for this folder")
-        # Honor the Cull file-type filter (RAW / JPG / specific format).
-        if ftype and ftype != 'all':
-            before = len(paths)
-            paths = filter_ftype(paths, ftype)
-            lbl = ftype_label(ftype)
-            logger.info(f"Dedup: {lbl}-only filter — "
-                        f"{len(paths)} of {before} photos continue")
-            s['status'] = (f"{lbl} only — {len(paths)} of {before} "
-                           f"photos continue to Dedup")
-        # Collapse RAW+JPG pairs of the same frame (setting in Dedup panel).
-        paths, npairs = collapse_raw_jpg_pairs(paths, pair)
-        if npairs:
-            logger.info(f"Dedup: {npairs} RAW+JPG pairs collapsed (kept {pair.upper()})")
-            s['status'] = f"{npairs} RAW+JPG pairs collapsed — kept {pair.upper()}"
-        if not paths:
-            s['status'] = ('No images' if ftype == 'all'
-                           else f'No {ftype_label(ftype)} images to dedup')
-            return
-        dd = FastBatchDeduplicator(threshold=threshold)
-        # Persist perceptual signatures so a repeat run on this folder is fast.
-        dd.enable_disk_cache(_signature_cache_path(folder))
-        dd.reset()
-        total = len(paths)
-
-        # Live-grid limits: rebuilding + shipping the full survivor list (and the
-        # browser re-rendering every thumbnail) gets expensive past a few
-        # thousand uniques. Cap the displayed thumbnails to the most recent
-        # GRID_CAP and refresh on a time interval, not every Nth photo.
-        GRID_CAP = 400
-        REFRESH_SECS = 1.0
-        last_refresh = [0.0]
-
-        def refresh(final=False):
-            # During the live run, cap to the most-recent GRID_CAP so the browser
-            # stays responsive. When finished, show ALL survivors so every kept
-            # photo can be reviewed (rendered once, with lazy-loading images).
-            # Iterate clusters (not just reps) so each card knows how many frames
-            # collapsed into it → "Best of N" / "N similar hidden".
-            clusters = dd.clusters
-            shown = clusters if final else clusters[-GRID_CAP:]
-            photos = []
-            for c in reversed(shown):   # most-recently-kept first
-                sc = c.rep
-                photos.append({'name': sc.filename, 'path': sc.path,
-                               'thumb': thumb_url(sc.path), 'score': f"{sc.overall_score:.0f}",
-                               'group': len(c.members),
-                               'badge': 'KEPT', 'badgeType': 'good', 'kept': True})
-            s['photos'] = photos
-            s['groups'] = len(dd.clusters)
-            last_refresh[0] = time.time()
-
-        t0 = time.time()
-
-        def _fmt(sec):
-            sec = int(max(0, sec)); h, r = divmod(sec, 3600); m, s_ = divmod(r, 60)
-            return f"{h}h{m:02d}m" if h else (f"{m}m{s_:02d}s" if m else f"{s_}s")
-
-        for idx, p in enumerate(paths):
-            if s.get('cancel'):
-                refresh(final=True)
-                el = time.time() - t0
-                s['status'] = (f"Stopped · {len(dd.clusters)} unique of {idx} "
-                               f"({(len(dd.clusters)/idx*100) if idx else 0:.0f}%) · "
-                               f"elapsed {_fmt(el)}")
-                state['dedup']['kept_paths'] = [sc.path for sc in dd.current_survivors()]
+        with open_store() as store:
+            analysis = Analysis(store, folder,
+                                Settings(similarity=threshold, type=ftype or 'all', pairs=pair))
+            names = _culled_names(analysis)
+            if names is None:
+                names = list(analysis.photos)
+            # Honor the Cull file-type filter (RAW / JPG / specific format), and
+            # collapse RAW+JPG pairs of the same frame (setting in Dedup panel).
+            names, _, _ = decide.without_other_types(names, analysis.settings)
+            if not names:
+                _say(s, 'No images' if analysis.settings.type == 'all'
+                     else f'No {ftype_label(ftype)} images to dedup')
                 return
-            done = idx + 1
-            s['progress'] = int(done / total * 100)
-            uniq = len(dd.clusters)
-            pct_uniq = (uniq / done * 100) if done else 0
-            elapsed = time.time() - t0
-            rate = done / elapsed if elapsed > 0 else 0          # photos/sec
-            eta = (total - done) / rate if rate > 0 else 0
-            s['status'] = (f"Deduping {p.name} ({done}/{total}) · "
-                           f"{uniq} unique ({pct_uniq:.0f}%) · "
-                           f"elapsed {_fmt(elapsed)} · ETA {_fmt(eta)}")
-            gray = imread_gray(str(p))     # RAW-aware
-            sharp = sharpness_score(gray) if gray is not None else 0.0
-            dd.add_photo(_LiteScore(str(p), p.name, sharp, sharp))
-            if time.time() - last_refresh[0] >= REFRESH_SECS or idx == total - 1:
-                refresh()
-        dd.save_disk_cache()
-        refresh(final=True)
-        kept = [sc.path for sc in dd.current_survivors()]
-        s['kept_paths'] = kept
-        s['complete'] = True   # full pass finished — survivors safe to chain
-        removed = total - len(kept)
-        took = _fmt(time.time() - t0)
-        pct_uniq = (len(kept) / total * 100) if total else 0
-        s['status'] = (f"Done in {took} · {len(kept)} unique of {total} "
-                       f"({pct_uniq:.0f}%) · {removed} dupes")
-        s['progress'] = 100
+
+            def path_of(name):
+                return str(analysis.photos[name].path)
+
+            def refresh(final=False):
+                # During the live run, cap to the most-recent GRID_CAP so the browser
+                # stays responsive. When finished, show ALL survivors so every kept
+                # photo can be reviewed (rendered once, with lazy-loading images).
+                # Each card knows how many frames collapsed into it → "Best of N".
+                clusters = analysis.groups.clusters
+                shown = clusters if final else clusters[-GRID_CAP:]
+                s['photos'] = [
+                    {'name': c.best, 'path': path_of(c.best), 'thumb': thumb_url(path_of(c.best)),
+                     'score': f"{c.sharpness:.0f}", 'group': len(c.members),
+                     'badge': 'KEPT', 'badgeType': 'good', 'kept': True}
+                    for c in reversed(shown)]   # most-recently-kept first
+                s['groups'] = len(clusters)
+                last_refresh[0] = time.time()
+
+            def watch(done, total, photo):
+                unique = len(analysis.groups.clusters)
+                if s.get('cancel'):
+                    refresh(final=True)
+                    s['kept_paths'] = [path_of(name) for name in analysis.best()]
+                    _say(s, f"Stopped · {unique} unique of {done} "
+                            f"({(unique/done*100) if done else 0:.0f}%) · elapsed {clock.elapsed()}")
+                    raise Stopped
+                if done and time.time() - last_refresh[0] >= REFRESH_SECS:
+                    refresh()
+                s['progress'] = int((done + 1) / total * 100)
+                _say(s, f"Deduping {photo.name} ({done+1}/{total}) · "
+                        f"{unique} unique ({unique/(done+1)*100:.0f}%) · "
+                        f"elapsed {clock.elapsed()} · ETA {clock.eta(done, total)}")
+
+            analysis.dedup(names, watch)
+            refresh(final=True)
+            kept = [path_of(name) for name in analysis.best()]
+            s['kept_paths'] = kept
+            s['grouping'] = analysis.groups     # Rank adds the photos that are left out
+            s['complete'] = True   # full pass finished — survivors safe to chain
+            s['progress'] = 100
+            _say(s, f"Done in {clock.elapsed()} · {len(kept)} unique of {len(names)} "
+                    f"({len(kept)/len(names)*100:.0f}%) · {len(names) - len(kept)} dupes"
+                    f"{_changed(analysis)}")
+    except Stopped:
+        pass
     except Exception as e:
         logger.error(f"dedup failed: {e}", exc_info=True)
         s['status'] = f"Error: {e}"
@@ -888,20 +630,13 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
 # --------------------------------------------------------------------------- #
 #  RANK
 # --------------------------------------------------------------------------- #
-def weighted_overall(score, weights):
-    wsum = sum(max(0, v) for v in weights.values()) or 1.0
-    return sum(max(0, weights.get(k, 0)) * getattr(score, k, 0.0)
-               for k in CATEGORIES) / wsum
-
-
 def build_topn(weights=None, topn=None):
     weights = weights or state['weights']
     topn = topn or state['topn']
     excluded = state['excluded']
     scores = [s for s in state['rank']['scores'] if s.path not in excluded]
-    ranked = sorted(scores, key=lambda s: weighted_overall(s, weights), reverse=True)[:topn]
     out = []
-    for rank, s in enumerate(ranked, 1):
+    for rank, s in enumerate(decide.ranked(scores, weights)[:topn], 1):
         ov = weighted_overall(s, weights)
         out.append({
             'name': s.filename, 'path': s.path, 'thumb': thumb_url(s.path),
@@ -921,71 +656,77 @@ def build_topn(weights=None, topn=None):
 def run_rank(folder, ftype='all', pair='both'):
     s = state['rank']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'scores': [], 'total': 0, 'analyzed': 0, 'src_folder': str(folder)})
+              'scores': [], 'left_out': [], 'total': 0, 'src_folder': str(folder)})
     state['excluded'] = set()
+    clock = _Clock()
     try:
-        # Prefer a COMPLETED Dedup on this folder, then a COMPLETED Cull on this
-        # folder; otherwise rank the whole folder. Never chain off a partial run,
-        # or off a Dedup from before the latest Cull decisions.
-        dd, cull = state['dedup'], state['cull']
-        dedup_ok = (dd.get('complete') and dd.get('kept_paths')
-                    and dd.get('src_folder') == str(folder))
-        if dedup_ok and not dd.get('outdated'):
-            paths = still_there(dd['kept_paths'])
-            chain = 'dedup survivors'
-        elif cull.get('complete') and cull.get('src_folder') == str(folder):
-            paths = still_there(cull['sharp_paths'])
-            chain = 'sharp photos'
-        else:
-            paths = list_images(folder)
-            chain = 'all photos'
-        if dedup_ok and dd.get('outdated'):
-            chain += ' · Cull changed, run Dedup again to leave out duplicates'
-        # Honor the Cull file-type filter (RAW / JPG / specific format).
-        if ftype and ftype != 'all':
-            before = len(paths)
-            paths = filter_ftype(paths, ftype)
-            lbl = ftype_label(ftype)
-            chain += f' · {lbl} only ({len(paths)} of {before})'
-            logger.info(f"Rank: {lbl}-only filter — "
-                        f"{len(paths)} of {before} photos continue")
-        # Collapse RAW+JPG pairs too (covers ranking straight from Cull/folder).
-        paths, npairs = collapse_raw_jpg_pairs(paths, pair)
-        if npairs:
-            chain += f' · {npairs} RAW+JPG pairs → {pair.upper()}'
-            logger.info(f"Rank: {npairs} RAW+JPG pairs collapsed (kept {pair.upper()})")
-        if not paths:
-            s['status'] = ('No images to rank' if ftype == 'all'
-                           else f'No {ftype_label(ftype)} images to rank')
-            return
-        total = len(paths)
-        s['total'] = total
-        analyzer = AdvancedPhotoAnalyzer()
+        with open_store() as store:
+            analysis = Analysis(store, folder, Settings(type=ftype or 'all', pairs=pair))
+            # Prefer a COMPLETED Dedup on this folder, then a COMPLETED Cull on this
+            # folder; otherwise rank the whole folder. Never chain off a partial run,
+            # or off a Dedup from before the latest Cull decisions.
+            dd = state['dedup']
+            dedup_ok = (dd.get('complete') and dd.get('kept_paths')
+                        and dd.get('src_folder') == str(folder))
+            culled = _culled_names(analysis)
+            if dedup_ok and not dd.get('outdated'):
+                names, chain = _names_in(analysis, dd['kept_paths']), 'dedup survivors'
+                analysis.use_groups(dd['grouping'])
+            elif culled is not None:
+                names, chain = culled, 'sharp photos'
+            else:
+                names, chain = list(analysis.photos), 'all photos'
+            if dedup_ok and dd.get('outdated'):
+                chain += ' · Cull changed, run Dedup again to leave out duplicates'
+            # Honor the Cull file-type filter (RAW / JPG / specific format), and
+            # collapse RAW+JPG pairs too (covers ranking straight from Cull/folder).
+            before = len(names)
+            names, reasons, npairs = decide.without_other_types(names, analysis.settings)
+            if analysis.settings.type != 'all':
+                of_type = before - sum(r == 'other type' for r in reasons.values())
+                chain += f' · {ftype_label(ftype)} only ({of_type} of {before})'
+            if npairs:
+                chain += f' · {npairs} RAW+JPG pairs → {pair.upper()}'
 
-        t0 = time.time()
+            skip = set(names)
+            if culled is not None:
+                skip.update(state['cull']['unread'])
+            others = [name for name in analysis.photos if name not in skip]
+            everything = len(names) + len(others)
+            s['total'] = len(names)
 
-        def _fmt(sec):
-            sec = int(max(0, sec)); h, r = divmod(sec, 3600); m, s_ = divmod(r, 60)
-            return f"{h}h{m:02d}m" if h else (f"{m}m{s_:02d}s" if m else f"{s_}s")
+            def watch(done, total, photo):
+                if s.get('cancel'):
+                    _say(s, f"Stopped at {done}/{total} · ranked {len(s['scores'])} so far · "
+                            f"elapsed {clock.elapsed()}")
+                    raise Stopped
+                s['progress'] = int((done + 1) / everything * 100)
+                _say(s, f"Ranking {photo.name} ({done+1}/{total}, {(done+1)/total*100:.0f}%) · "
+                        f"elapsed {clock.elapsed()} · ETA {clock.eta(done, total)}")
 
-        for idx, p in enumerate(paths):
-            if s.get('cancel'):
-                s['status'] = (f"Stopped at {idx}/{total} · ranked {len(s['scores'])} so far · "
-                               f"elapsed {_fmt(time.time()-t0)}")
-                return
-            done = idx + 1
-            s['progress'] = int(done / total * 100)
-            elapsed = time.time() - t0
-            rate = done / elapsed if elapsed > 0 else 0
-            eta = (total - done) / rate if rate > 0 else 0
-            s['status'] = (f"Ranking {p.name} ({done}/{total}, {done/total*100:.0f}%) · "
-                           f"elapsed {_fmt(elapsed)} · ETA {_fmt(eta)}")
-            sc = analyzer.analyze_image(str(p))
-            if sc:
-                s['scores'].append(sc)
-            s['analyzed'] = len(s['scores'])
-        s['progress'] = 100
-        s['status'] = f"Done · ranked {len(s['scores'])} {chain} · elapsed {_fmt(time.time()-t0)}"
+            def watch_others(done, total, photo):
+                ready = f"ranked {len(s['scores'])} {chain}" if names else 'no images to rank'
+                if s.get('cancel'):
+                    _say(s, f"Stopped · {ready} · scored {done} of {total} photos that are left out · "
+                            f"elapsed {clock.elapsed()}")
+                    raise Stopped
+                s['progress'] = int((len(names) + done + 1) / everything * 100)
+                _say(s, f"{'Your TOP photos are final' if names else 'No images to rank'} · "
+                        f"also scoring the photos that are left out: {photo.name} ({done+1}/{total}) · "
+                        f"elapsed {clock.elapsed()} · "
+                        f"ETA {clock.eta(len(names) + done, everything)}")
+
+            analysis.rank(names, s['scores'], watch)
+            analysis.rank_others(others, s['left_out'], watch_others)
+            s['progress'] = 100
+            if names:
+                _say(s, f"Done · ranked {len(s['scores'])} {chain} · elapsed {clock.elapsed()}"
+                        f"{_changed(analysis)}")
+            else:
+                _say(s, 'No images to rank' if analysis.settings.type == 'all'
+                     else f'No {ftype_label(ftype)} images to rank')
+    except Stopped:
+        pass
     except Exception as e:
         logger.error(f"rank failed: {e}", exc_info=True)
         s['status'] = f"Error: {e}"
@@ -1373,7 +1114,7 @@ function startStep(step){
   runningStep=step;
   document.getElementById('progressWrap').style.display='block';
   document.getElementById('gallery').innerHTML='';
-  lastRankSig='';renderedCount=0;photoIdx=0;lastStep=step;
+  lastRankSig='';lastCullSig='';renderedCount=0;photoIdx=0;lastStep=step;
   gPage=0;lastGallerySig='';document.getElementById('pager').style.display='none';
   showExportControls(false);
   setRemoved(0);
@@ -2000,6 +1741,10 @@ def api_run(step):
     problem = folder_problem(folder)
     if problem:
         return jsonify({'error': problem}), 400
+    try:
+        open_store().close()        # only now: this creates the data folder
+    except StoreError as e:
+        return jsonify({'error': str(e)}), 500
     state['folder'] = folder
     if folder and Path(folder).is_dir():
         save_recent(folder)
@@ -2089,16 +1834,20 @@ def api_toggle_status():
     data = request.get_json() or {}
     path = data.get('path', '')
     tier = data.get('tier', 'sharp')
-    if tier not in ('sharp', 'soft', 'blurry'):
+    if tier not in TIERS:
         tier = 'sharp'
     s = state['cull']
     photo = next((p for p in s['photos'] if p['path'] == path), None)
     if not photo:
         return jsonify({'error': 'photo not found'}), 404
+    try:
+        with open_store() as store:
+            store.set_mark(path, tier)
+    except StoreError as e:
+        return jsonify({'error': str(e)}), 500
     now_kept = tier != 'blurry'
     if now_kept != photo['kept']:
         _outdate_dedup(s.get('src_folder'))
-    remember_mark(s.get('src_folder') or Path(path).parent, path, tier)
     badge, bt = _badge_for(tier, False)
     photo.update({'tier': tier, 'kept': now_kept, 'rejected': not now_kept,
                   'badge': badge, 'badgeType': bt})

@@ -54,6 +54,9 @@ YOUR PHOTOS ARE NEVER CHANGED:
 
 NOTES:
 - 100% offline and local. Nothing is uploaded.
+- Photos are measured once. The results and the tiers you set by hand are in
+  %LOCALAPPDATA%\Photo Curator.
+  Delete that folder to start afresh. It has no copies of photos.
 - Uses port 5014 (50mm f/1.4). If something else already uses that port,
   edit the line  set "PHOTOCURATOR_PORT=5014"  in the .bat file.
 - "Choose folder" opens the standard Windows folder picker.
