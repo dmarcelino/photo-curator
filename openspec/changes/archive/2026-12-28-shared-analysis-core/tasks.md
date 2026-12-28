@@ -2,7 +2,7 @@
 
 ## 1. Safety net and package
 
-- [ ] 1.1 Add a test that records today's tiers, groups and TOP N with scores for a generated folder with sharp, soft, blurry, similar, HEIC and RAW photos. Verify that it passes on the unchanged code on macOS, Windows and Linux
+- [ ] 1.1 **Not verified on Windows with the unchanged code.** There it passes with the new code, against the values recorded from the old one. Add a test that records today's tiers, groups and TOP N with scores for a generated folder with sharp, soft, blurry, similar, HEIC and RAW photos. Verify that it passes on the unchanged code on macOS, Windows and Linux
 - [x] 1.2 Record in `design.md` how long Cull, Dedup and Rank take today for 250 generated 12-megapixel photos, a third of them blurry or similar, together with the command that was used
 - [x] 1.3 Move `raw_loader.py`, `photo_dedup_batch.py`, `photo_ranking_v3.py` and `photo_export.py` into `curator/` without other changes, and adapt imports. Verify that the full test suite passes and Git shows the files as renamed
 - [x] 1.4 Move the sharpness functions, listing, file types, pairs and folder checks from `photo_curator.py` into `curator/`. Verify that the full test suite passes, and with a new test that importing any module of the package doesn't load Flask or `photo_curator`
@@ -21,7 +21,7 @@
 
 - [x] 3.1 Add measuring with reuse for `cull`, `dedup`, `orb` and `rank`, saved per photo. Verify with tests that a second run decodes nothing, that raising one version repeats only that step, and that an unreadable photo is tried again
 - [x] 3.2 Save nothing for a photo that changes while it is measured, and report it. Verify with a test that replaces a photo during measuring
-- [ ] 3.3 Add a test with fixed expected values for each step, whose message says to raise the version. Verify that it fails when a formula is changed on purpose, and that it passes on macOS, Windows and Linux
+- [x] 3.3 Add a test with fixed expected values for each step, whose message says to raise the version. Verify that it fails when a formula is changed on purpose, and that it passes on macOS, Windows and Linux
 - [x] 3.4 Verify with a test that two processes that measure the same folder at the same time both finish, with the same values as one process alone
 
 ## 4. Deciding
@@ -54,4 +54,4 @@
 - [x] 7.1 Extend `packaging/smoke_test.py` with a run of the command line on the same photos, using the bundle's own Python. Verify that it passes for the Mac bundle on Python 3.9, and that it selects the same photos as the page
 - [x] 7.2 Extend `tests/test_originals.py` with the command line, for a finished, an interrupted and a failed run. Verify that the photo folder is unchanged in each
 - [x] 7.3 Repeat the measurement from 1.2 for a first and a second run, and record both in `design.md`. Verify that the time until the TOP N is final is at most 10% longer than before, or explain the difference there
-- [ ] 7.4 Verify that the full test suite and the bundle smoke tests pass on macOS, Windows and Linux in GitHub Actions
+- [ ] 7.4 **Partly verified.** The test suite passes on Windows and Linux in GitHub Actions, and on macOS only locally, because no GitHub macOS runner was available. The Mac bundle passes its smoke test locally; the Windows and Linux bundles were not built. Verify that the full test suite and the bundle smoke tests pass on macOS, Windows and Linux in GitHub Actions

@@ -2,8 +2,10 @@ import copy
 import time
 
 import pytest
+from fake_faces import ColourModel
 
 import photo_curator
+from curator import faces, folders
 
 _INITIAL_STATE = copy.deepcopy(photo_curator.state)
 
@@ -17,6 +19,7 @@ def app(tmp_path_factory, monkeypatch):
     monkeypatch.setenv('PHOTOCURATOR_DATA', str(private / 'data'))
     monkeypatch.setattr(photo_curator, 'RECENTS_FILE', private / 'recents.json')
     monkeypatch.setattr(photo_curator, 'THUMB_DIR', thumbs)
+    monkeypatch.setattr(folders, 'FACE_DIR', thumbs / 'faces')
     monkeypatch.setattr(photo_curator, 'state', copy.deepcopy(_INITIAL_STATE))
     return photo_curator
 
@@ -59,6 +62,19 @@ def rank(app):
         app.run_rank(str(folder), **options)
         assert not app.state['rank']['status'].startswith('Error')
         return [s.filename for s in app.state['rank']['scores']]
+    return run
+
+
+@pytest.fixture
+def people(app):
+    """Run People on a folder with a fake model. Returns the number of faces in
+    each photo."""
+    def run(folder, model=None):
+        model = model or ColourModel()
+        app.state['folder'] = str(folder)
+        app.run_people(str(folder), faces.CURRENT, model)
+        assert not app.state['people']['status'].startswith('Error')
+        return {name: len(those) for name, (_, those) in app.state['people']['found'].items()}
     return run
 
 

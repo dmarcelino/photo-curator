@@ -424,10 +424,10 @@ def test_a_second_ctrl_c_ends_it_at_once(folder, tmp_path):
 def test_doctor(command, as_json):
     code, out, err = command('doctor')
     assert (code, err) == (0, '')
-    assert [line.split()[0] for line in out.splitlines()] == ['ok'] * 5
+    assert [line.split()[0] for line in out.splitlines()] == ['ok'] * 6
     assert curator.__version__ in out and str(data_folder()) in out
     code, document = as_json('doctor')
-    assert code == 0 and document['ok'] and len(document['checks']) == 5
+    assert code == 0 and document['ok'] and len(document['checks']) == 6
 
 
 @pytest.mark.parametrize('flag, library', [('HAS_RAWPY', 'rawpy'), ('HAS_HEIF', 'pillow-heif')])

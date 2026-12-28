@@ -1,13 +1,14 @@
-"""The three steps, Cull, Dedup and Rank, for one photo folder.
+"""The three steps, Cull, Dedup and Rank, for one photo folder, and People, which
+is separate from them.
 
-The page runs one step at a time and shows it live; the command line runs all of
-them. Both get the same result, because everything is decided here and in
+The page runs one step at a time and shows it live; the command line runs the
+three steps. Both get the same result, because everything is decided here and in
 decide.py.
 """
 
 from dataclasses import dataclass, field
 
-from . import decide
+from . import decide, faces
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
 from .measure import PhotoProblem, features_of, measure, signature_of
@@ -49,15 +50,15 @@ class Analysis:
         self.marked = set()          # names of culled photos with a tier set by hand
         self.groups = None           # filled by dedup()
 
-    def _measured(self, names, step, watch):
+    def _measured(self, names, step, watch, *how):
         """Yield (name, values or None) for each photo."""
         for done, name in enumerate(names):
             watch(done, len(names), self.photos[name])
-            yield name, self._measure(name, step)
+            yield name, self._measure(name, step, *how)
 
-    def _measure(self, name, step):
+    def _measure(self, name, step, *how):
         try:
-            return measure(self.store, self.photos[name], step)
+            return measure(self.store, self.photos[name], step, *how)
         except PhotoProblem as problem:
             self.problems.setdefault(name, str(problem))
             return None
@@ -118,6 +119,15 @@ class Analysis:
             values = self._measure(name, 'rank')
             if values:
                 scores.append(self._score(name, values))
+
+    # ------------------------------------------------------------------ people
+    def people(self, entry, model, found, watch):
+        """Find the faces in all photos of the folder, whatever the other steps
+        say about them, into the dictionary `found`: {name: its faces}."""
+        for name, values in self._measured(self.photos, entry.step, watch, entry.version,
+                                           faces.measuring(model)):
+            if values is not None:         # it can be empty: a photo without faces
+                found[name] = faces.from_saved(values)
 
     def _score(self, name, values):
         return PhotoScoreV3(name, str(self.photos[name].path), **values)

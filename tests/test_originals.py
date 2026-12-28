@@ -1,14 +1,16 @@
 """The photo folder is only ever read: no step, failure or mistaken click may
 change anything in it."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from fake_faces import a_face
 from helpers import OLD_SIG_CACHE, blurred, raw_photo, save, scene, snapshot
 
-from curator import cli, export as exporting, images
+from curator import cli, export as exporting, faces, images
 from curator.ranking import AdvancedPhotoAnalyzer
 
 
@@ -52,15 +54,36 @@ def test_a_folder_without_write_permission(folder, output, cull, dedup, rank, ex
         folder.chmod(0o755)       # so that pytest can clean up
 
 
+def test_people_changes_nothing_and_exports_no_faces(folder, output, cull, dedup, rank, export,
+                                                     people, client, app):
+    """Every photo gets a face, so there is face data for each of them."""
+    before = snapshot(folder)
+    face = a_face('someone')
+    assert set(people(folder, lambda bgr: [face]).values()) == {1}
+    (person,) = client.get('/api/people').json['people']
+    assert len(person) == 6 and client.get(person[0]['thumb']).status_code == 200
+    cull(folder), dedup(folder), rank(folder)
+    results = [export(output, profile) for profile in ('whatsapp-hd', 'originals')]
+    assert snapshot(folder) == before
+    exported = [p for p in output.rglob('*') if p.is_file()]
+    assert len(exported) == 8
+    vector = faces._to_saved(face)['vector'].encode()
+    content = b''.join(p.read_bytes() for p in exported) + json.dumps(results).encode()
+    assert vector[:24] not in content and face.vector[:6].tobytes() not in content
+    assert b'face' not in json.dumps(results).encode()
+    for original in output.glob('*Original*/*'):
+        assert original.read_bytes() == (folder / original.name.split('_', 1)[1]).read_bytes()
+
+
 @pytest.mark.parametrize('step, reader', [
-    ('cull', 'imread_bgr'), ('dedup', 'imread_gray'), ('rank', None)])
+    ('cull', 'imread_bgr'), ('dedup', 'imread_gray'), ('rank', None), ('people', 'imread_bgr')])
 def test_a_stopped_run(folder, request, app, monkeypatch, step, reader):
     owner, name = (images, reader) if reader else (AdvancedPhotoAnalyzer, 'analyze_image')
     read = getattr(owner, name)
 
-    def stop_then_read(*args):
+    def stop_then_read(*args, **options):
         app.state[step]['cancel'] = True
-        return read(*args)
+        return read(*args, **options)
     monkeypatch.setattr(owner, name, stop_then_read)
     before = snapshot(folder)
     request.getfixturevalue(step)(folder)

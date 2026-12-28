@@ -2,8 +2,16 @@
 
 Photo Curator is a **100% local** desktop tool. It runs a small Flask server bound
 to `127.0.0.1` and opens a browser tab against it. No data leaves your machine:
-no uploads, no telemetry, no external APIs. Neither the app nor its page makes
-any outbound request, and the page's security policy blocks them.
+no uploads, no telemetry, no external APIs. The page makes no outbound request,
+and its security policy blocks them.
+
+There is one exception to working offline, and it only happens when you run it:
+`python3 -m curator models install people` downloads two model files for the
+optional People view from OpenCV's collection on GitHub
+(`media.githubusercontent.com`). The request contains the address of the file and
+the version of Python, and nothing about you, your photos or your folders. As with
+any download, GitHub sees your IP address. With `--from FOLDER`, the command uses
+files that you already have, and makes no request.
 
 This document describes the threat model and the mitigations in place.
 
@@ -39,6 +47,7 @@ server hardening (the app is single-user and loopback-only).
 | Path traversal / arbitrary read (2) | The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
 | Network exposure (3) | The server binds explicitly to `127.0.0.1`, never `0.0.0.0`. It is unreachable from the network. |
 | Dependency vulnerabilities (4) | Dependencies are pinned to exact versions in `requirements.txt`. Scan them with `pip-audit -r requirements.txt`. |
+| Changed or damaged model files (4) | The addresses point to one fixed version, and the app knows the size and the SHA-256 checksum of each file. A file that differs is not installed. The files are checked again each time they are loaded, and OpenCV only gets the content that was checked. |
 | Accidental data loss (5) | The photo folder is only ever read: the app has no operation that creates, changes, moves or deletes anything in it. "Blurry" and "duplicate" are labels. The app's data, cache and settings live elsewhere, and a photo folder that contains them is refused. Exports go to a **new** folder in an output folder that must lie outside the photo folder (symbolic links and other spellings of the path are resolved first), so nothing that already exists is overwritten or removed. |
 | Private details in shared photos | The WhatsApp HD profile writes pixels and an sRGB profile only: no GPS location, EXIF, XMP, IPTC, comments or thumbnails. The Original files profile keeps all of it, and the page warns about that. |
 | Response hardening | Security headers on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Content-Security-Policy that allows the local app only. |
@@ -47,8 +56,8 @@ server hardening (the app is single-user and loopback-only).
 
 | What | Where | Content |
 |---|---|---|
-| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. No copies of photos, and no GPS locations. |
-| Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and full-size JPEGs of photos you looked at |
+| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. If you use People: the model files and [face data](#face-data). No copies of photos, and no GPS locations. |
+| Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and full-size JPEGs of photos you looked at, and in the subfolder `faces` thumbnails of faces, if you use People |
 | Recent folders | `.photo_curator_recents.json` in your home folder | Paths of the last eight photo folders |
 
 On macOS and Linux, the data folder is created so that only your user account
@@ -57,6 +66,29 @@ open. The data is not encrypted.
 
 To delete any of it, quit the app and delete the folder or file. Nothing of it
 is needed to open your photos or exports.
+
+### Face data
+
+If you use the optional People view, the app saves for each face where it is in
+the photo and a list of 128 numbers that describes it, to compare it with other
+faces. Such a description can be used to recognise a person, so treat the data
+folder as sensitive. The app has no names for the faces, compares only faces of
+the same photo folder, and never writes face data into exports or results.
+
+To delete all of it, quit the app and run this in the app's folder:
+
+```bash
+python3 -m curator models remove people
+```
+
+It deletes the model files, the face data and the face thumbnails, and rewrites
+the saved data so that nothing of the faces is left in the file. The tiers you set
+by hand and all other measurements are kept. It can't reach these copies:
+
+- Damaged data that the app kept aside: files in the data folder whose names start
+  with `photo-curator-damaged`. The command lists them. Delete them yourself if
+  you don't need them.
+- Backups of your computer, such as Time Machine.
 
 ## Verifying your download
 
