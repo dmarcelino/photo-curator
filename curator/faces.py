@@ -64,8 +64,18 @@ class Entry:
         """The name of the measurement, so that models never share their data."""
         return STEP_PREFIX + self.id
 
+    @property
+    def sharpness_step(self):
+        """How sharp the faces are is another measurement, of the faces that this
+        version of the models found."""
+        return self.step + ':sharpness'
 
-STEP_PREFIX = 'faces:'
+    @property
+    def sharpness_version(self):
+        return self.version * 1000 + _SHARPNESS_VERSION
+
+
+STEP_PREFIX = 'faces:'         # `models remove people` deletes every such measurement
 
 
 # --------------------------------------------------------------------------- #
@@ -93,6 +103,52 @@ def from_saved(values):
     """The Faces in what was measured for a photo."""
     return [Face(tuple(v['box']), tuple(v['landmarks']), v['pixels'], v['confidence'],
                  np.frombuffer(base64.b64decode(v['vector']), '<f4')) for v in values]
+
+
+# --------------------------------------------------------------------------- #
+#  How sharp a face is
+# --------------------------------------------------------------------------- #
+_SHARPNESS_VERSION = 2         # raise it if the same face would get another value
+# Small enough to average out the noise of dark photos, which looks like detail.
+_SHORT_SIDE = 40
+
+# From this value on, a face is sharp enough to show a person. It belongs to
+# sharpness(), whatever the model.
+SHARP_ENOUGH = 150.0
+
+
+def sharpness(gray, face):
+    """The contrast-normalised sharpness of a face in the grey values of the full-size
+    photo. Large faces are reduced to one size, so that near and distant ones are
+    comparable, and a small one isn't enlarged, which would blur it."""
+    height, width = gray.shape
+    left, top, w, h = face.box
+    x, y = min(round(left * width), width - 1), min(round(top * height), height - 1)
+    part = gray[y:max(y + 1, round((top + h) * height)), x:max(x + 1, round((left + w) * width))]
+    scale = _SHORT_SIDE / min(part.shape)
+    if scale < 1:
+        size = max(1, round(part.shape[1] * scale)), max(1, round(part.shape[0] * scale))
+        part = cv2.resize(part, size, interpolation=cv2.INTER_AREA)
+    if min(part.shape) < 3:
+        return 0.0
+    # Like sharpness_score(), but without the pixels at the edge: they have no neighbours
+    # on one side, which counts as detail, and there are many of them in a small picture.
+    detail = cv2.Laplacian(part, cv2.CV_64F)[1:-1, 1:-1]
+    return float(detail.var() / (part.astype(np.float64).var() + 1e-6) * 1000)
+
+
+def measuring_sharpness(those):
+    """The function that measure() needs for the sharpness of `those` faces, which
+    were found in the photo. It returns a number for each, in the same order."""
+    def values(path):
+        if not those:
+            return [], True                  # nothing to look at
+        bgr = images.imread_bgr(str(path), reduced=False)
+        if bgr is None:
+            return None, False
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        return [round(sharpness(gray, face), 1) for face in those], True
+    return values
 
 
 # --------------------------------------------------------------------------- #

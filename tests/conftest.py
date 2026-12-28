@@ -2,10 +2,10 @@ import copy
 import time
 
 import pytest
-from fake_faces import ColourModel
+from fake_faces import ColourModel, entry
 
 import photo_curator
-from curator import faces, folders
+from curator import faces, folders, models
 
 _INITIAL_STATE = copy.deepcopy(photo_curator.state)
 
@@ -63,6 +63,16 @@ def rank(app):
         assert not app.state['rank']['status'].startswith('Error')
         return [s.filename for s in app.state['rank']['scores']]
     return run
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """An installed model, that finds coloured squares."""
+    model = ColourModel()
+    monkeypatch.setattr(faces, 'CURRENT', entry(model))
+    monkeypatch.setattr(models, 'is_installed', lambda entry: True)
+    monkeypatch.setattr(models, 'load', lambda entry: entry.load({}))
+    return model
 
 
 @pytest.fixture

@@ -28,13 +28,17 @@ def a_face(who, box=(0.1, 0.1, 0.2, 0.2), pixels=100, length=128):
                 vector=unit(rng.normal(size=length)))
 
 
-def face_photo(path, *people, seed=1, size=(400, 300), **options):
-    """A photo with a square of 60 pixels for each person."""
+def face_photo(path, *people, seed=1, size=(400, 300), blurred=(), **options):
+    """A photo with a square of 60 pixels for each person. It has fine lines, so that
+    it counts as sharp, except for those who are `blurred`."""
     img = scene(seed, size).convert('L').convert('RGB')       # no other colours
     draw = ImageDraw.Draw(img)
     for i, who in enumerate(people):
         left = 20 + 90 * i
-        draw.rectangle((left, 100, left + 59, 159), fill=PEOPLE[who][::-1])
+        colour = PEOPLE[who][::-1]
+        draw.rectangle((left, 100, left + 59, 159), fill=colour)
+        for x in range(left, left + 60, 4) if who not in blurred else ():
+            draw.rectangle((x, 100, x + 1, 159), fill=tuple(abs(c - 24) for c in colour))
     return save(path, img, **options)
 
 

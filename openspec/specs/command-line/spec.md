@@ -33,7 +33,7 @@ The command `run` SHALL offer the page's settings for strictness, adaptive thres
 - **THEN** the photo is not selected
 
 ### Requirement: Refusals before the work starts
-The command `run` SHALL check its options, the photo folder and the output folder before it measures any photo.
+The command `run` SHALL check its options, the photo folder and the output folder before it measures any photo. With People Coverage, it SHALL also check that people recognition can be used.
 
 #### Scenario: Output folder inside the photo folder
 - **WHEN** the output folder is the photo folder or lies inside it
@@ -42,6 +42,10 @@ The command `run` SHALL check its options, the photo folder and the output folde
 #### Scenario: Photo folder that doesn't exist
 - **WHEN** the photo folder doesn't exist
 - **THEN** the command stops at once and names the folder
+
+#### Scenario: People recognition is not installed
+- **WHEN** the user runs the command with People Coverage and the model files are missing or damaged
+- **THEN** the command stops at once, names the command that installs them, and the exit code is 1
 
 ### Requirement: Output for scripts
 With the option `--json`, a command SHALL write one JSON document with its complete result to the standard output. Progress and messages SHALL always go to the standard error output.
@@ -84,7 +88,7 @@ The app SHALL save for every `run` its settings, start and end time, outcome and
 - **THEN** its record has the settings that were really used and how it ended
 
 ### Requirement: Checking the installation
-The command `doctor` SHALL report the app and Python versions, whether RAW and HEIC photos can be read, and whether the data folder can be used. It SHALL NOT open any photo of the user.
+The command `doctor` SHALL report the app and Python versions, whether RAW and HEIC photos can be read, whether the data folder can be used, and whether people recognition is installed. It SHALL NOT open any photo of the user.
 
 #### Scenario: Everything works
 - **WHEN** all checks pass
@@ -97,3 +101,60 @@ The command `doctor` SHALL report the app and Python versions, whether RAW and H
 #### Scenario: Data folder can't be used
 - **WHEN** the data folder can't be written to
 - **THEN** the check fails, names the folder, and the exit code is 1
+
+#### Scenario: People recognition is not installed
+- **WHEN** the model files are not installed
+- **THEN** the check passes, says that this is optional, and names the command that installs them
+
+#### Scenario: People recognition is damaged
+- **WHEN** a model file is incomplete or was changed
+- **THEN** this is shown as a warning with what to do about it, and the exit code is 0
+
+### Requirement: Installing people recognition
+The command `models install people` SHALL say what it downloads, from where, how large it is and under which licences, and then install the model files without asking anything. It SHALL install only files that are exactly the expected ones.
+
+#### Scenario: First installation
+- **WHEN** the user runs the command with a network connection
+- **THEN** the files are installed in the app's data folder, and People works without another step
+
+#### Scenario: Already installed
+- **WHEN** the correct files are already installed
+- **THEN** the command says so, downloads nothing and ends with 0
+
+#### Scenario: Unexpected file
+- **WHEN** a downloaded file differs from the expected one
+- **THEN** it is not installed, the message names the file, and the exit code is 1
+
+#### Scenario: No network or interrupted
+- **WHEN** the download fails or the user interrupts it
+- **THEN** no incomplete file is used later, and the message says how to try again
+
+#### Scenario: Files from a folder
+- **WHEN** the user gives a folder that contains the model files
+- **THEN** they are checked and installed from there without a network connection
+
+### Requirement: Removing people recognition
+The command `models remove people` SHALL delete the model files, all saved face data and the face thumbnails, and nothing else.
+
+#### Scenario: Remove
+- **WHEN** the user runs the command after using People
+- **THEN** it says what was deleted, manual marks and other measurements are kept, and the exit code is 0
+
+#### Scenario: Nothing to remove
+- **WHEN** people recognition was never installed or used
+- **THEN** the command says so and ends with 0
+
+### Requirement: Run with People Coverage
+The command `run` SHALL offer People Coverage and how alike two faces must be, with the same limits and defaults as the page. The result SHALL say how many people were found, how many are covered and how many are not.
+
+#### Scenario: Someone is not covered
+- **WHEN** a run with People Coverage finishes and two people are not covered
+- **THEN** the message and the JSON document say how many are not covered, and the exit code is the same as without People Coverage
+
+#### Scenario: Same selection as the page
+- **WHEN** the same folder is processed with God Mode and with `run`, both with People Coverage and the same settings
+- **THEN** both select the same photos in the same order
+
+#### Scenario: How alike without People Coverage
+- **WHEN** the user sets how alike faces must be, but doesn't switch People Coverage on
+- **THEN** the command stops at once, explains that the option has no effect alone, and the exit code is 2

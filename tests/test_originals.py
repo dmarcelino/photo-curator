@@ -75,6 +75,35 @@ def test_people_changes_nothing_and_exports_no_faces(folder, output, cull, dedup
         assert original.read_bytes() == (folder / original.name.split('_', 1)[1]).read_bytes()
 
 
+def test_people_coverage_changes_nothing_and_exports_no_faces(folder, output, cull, dedup, export,
+                                                              client, app, model, monkeypatch):
+    """Every photo has a face, and two photos are the same file. The first run is
+    stopped while it looks for faces."""
+    before = snapshot(folder)
+    face, seen = a_face('someone', (0.1, 0.1, 0.8, 0.8)), []
+
+    def find(bgr):
+        seen.append(bgr)
+        app.state['rank']['cancel'] = len(seen) == 2
+        return [face]
+    cull(folder), dedup(folder)
+    app.state['people_coverage'] = True
+    for expected, applied in (('Stopped', False), ('Done', True)):
+        app.run_rank(str(folder), model=find)
+        page = client.get('/api/progress/rank').json
+        assert page['status'].startswith(expected) and page['coverage']['applied'] == applied
+        results = [export(output, profile) for profile in ('whatsapp-hd', 'originals')]
+        assert snapshot(folder) == before
+    assert len(seen) == 5 and page['coverage']['people'] == 1
+
+    exported = [p for p in output.rglob('*') if p.is_file()]
+    assert len(exported) == 16
+    vector = faces._to_saved(face)['vector'].encode()
+    content = b''.join(p.read_bytes() for p in exported) + json.dumps(results).encode()
+    assert vector[:24] not in content and face.vector[:6].tobytes() not in content
+    assert b'face' not in json.dumps(results).encode()
+
+
 @pytest.mark.parametrize('step, reader', [
     ('cull', 'imread_bgr'), ('dedup', 'imread_gray'), ('rank', None), ('people', 'imread_bgr')])
 def test_a_stopped_run(folder, request, app, monkeypatch, step, reader):
@@ -154,6 +183,21 @@ def test_an_interrupted_command(folder, output, monkeypatch, module, reader):
     monkeypatch.setattr(module, reader, interrupt_then_read)
     before = snapshot(folder)
     assert cli.main(['run', str(folder), '--output', str(output)]) == 130
+    assert snapshot(folder) == before
+
+
+@pytest.mark.parametrize('stop', [False, True])
+def test_a_command_with_people_coverage(folder, output, monkeypatch, model, stop):
+    interrupts, create = [], cli._Interrupt
+    monkeypatch.setattr(cli, '_Interrupt', lambda: interrupts.append(create()) or interrupts[0])
+
+    def find(bgr):
+        interrupts[0].asked = stop
+        return [a_face('someone', (0.1, 0.1, 0.8, 0.8))]
+    monkeypatch.setattr(cli.models, 'load', lambda entry: find)
+    before = snapshot(folder)
+    code = cli.main(['run', str(folder), '--output', str(output), '--people-coverage'])
+    assert code == (130 if stop else 0) and len(list(output.glob('*/*'))) == (0 if stop else 4)
     assert snapshot(folder) == before
 
 

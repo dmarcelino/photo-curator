@@ -5,11 +5,13 @@ settings give a new result at once.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
 from .folders import collapse_raw_jpg_pairs, filter_ftype
+from .images import is_raw
 
 CATEGORIES = ['composition', 'technical', 'sharpness', 'color', 'aesthetic']
 
@@ -69,6 +71,32 @@ def without_other_types(names, settings):
     return kept, reasons, pairs
 
 
+def left_out(names, can_be_selected, marks, settings, ranked=()):
+    """The names of the photos that the user left out: marked blurry by hand, or not
+    of the chosen file type or RAW+JPG setting. So not those that only Cull calls
+    blurry. Of a pair, the half that was `ranked` or else `can_be_selected` stays,
+    whatever the setting, which can be newer than the last Dedup."""
+    everything, names = names, [name for name in names if marks.get(name) != 'blurry']
+    ranked = set(names).intersection(ranked)
+    halves = {_other_half(name) for name in ranked}
+    first = ranked.union(name for name in can_be_selected if _half(name) not in halves)
+    kept, _, _ = without_other_types([n for n in names if n in first], settings)
+    others, _, _ = without_other_types([n for n in names if n not in first], settings)
+    if settings.pairs != 'both':
+        halves = {_other_half(name) for name in kept}
+        others = [name for name in others if _half(name) not in halves]
+    return set(everything).difference(kept, others)
+
+
+def _half(name):
+    return Path(name).stem.lower(), is_raw(name)
+
+
+def _other_half(name):
+    stem, raw = _half(name)
+    return stem, not raw
+
+
 # --------------------------------------------------------------------------- #
 #  Selection
 # --------------------------------------------------------------------------- #
@@ -82,7 +110,11 @@ def ranked(scores, weights):
     return sorted(scores, key=lambda s: weighted_overall(s, weights), reverse=True)
 
 
-REASONS = ('selected', 'blurry', 'similar', 'other type', 'pair', 'below top', 'unreadable')
+REASONS = ('selected', 'blurry', 'similar', 'other type', 'pair', 'below top', 'made room',
+           'unreadable')
+
+FOR_COVERAGE = 'so that everyone appears'
+WITH_BLURRED_FACE = 'so that everyone appears, although the face is blurred'
 
 
 @dataclass
@@ -90,31 +122,46 @@ class Decision:
     """Whether a photo was selected, and why."""
     name: str
     reason: str                         # one of REASONS
-    detail: str = ''                    # for `unreadable`: what is wrong
+    # For `unreadable`, what is wrong. For `selected`, whether it is for People
+    # Coverage. Never who is in the photo.
+    detail: str = ''
     rank: Optional[int] = None          # for `selected`
-    represented_by: Optional[str] = None      # for `similar`
+    represented_by: Optional[str] = None      # for `similar`, and `made room` if there is one
 
 
-def select(names, reasons, problems, best_of, scores, settings):
+def select(names, reasons, problems, best_of, scores, settings, coverage=None):
     """A Decision for each of `names`.
 
     reasons   {name: `blurry`, `other type` or `pair`}
     problems  {name: why it could not be measured}
     best_of   {name: the photo that represents its group}
-    scores    the scores of the photos that can be selected"""
-    selected = {s.filename: rank for rank, s in
-                enumerate(ranked(scores, settings.weights)[:settings.top], 1)}
-    result = []
-    for name in names:
+    scores    the scores of the photos that can be selected
+    coverage  the selection with People Coverage, instead of the standard one"""
+    chosen = coverage.selected if coverage else [
+        s.filename for s in ranked(scores, settings.weights)[:settings.top]]
+    selected = {name: rank for rank, name in enumerate(chosen, 1)}
+    # People Coverage can choose another photo of a group, or a second one.
+    representing = {}
+    for name in chosen:
+        representing.setdefault(best_of.get(name, name), name)
+
+    def decide(name):
+        group = best_of.get(name, name)
         if name in selected:
-            decision = Decision(name, 'selected', rank=selected[name])
-        elif name in problems:
-            decision = Decision(name, 'unreadable', problems[name])
-        elif name in reasons:
-            decision = Decision(name, reasons[name])
-        elif best_of.get(name, name) != name:
-            decision = Decision(name, 'similar', represented_by=best_of[name])
-        else:
-            decision = Decision(name, 'below top')
-        result.append(decision)
-    return result
+            return Decision(name, 'selected', _detail(name, coverage), rank=selected[name])
+        if coverage and name in coverage.made_room:
+            return Decision(name, 'made room', represented_by=representing.get(group))
+        if name in problems:
+            return Decision(name, 'unreadable', problems[name])
+        if name in reasons:
+            return Decision(name, reasons[name])
+        if representing.get(group, group) != name:
+            return Decision(name, 'similar', represented_by=representing.get(group, group))
+        return Decision(name, 'below top')
+    return [decide(name) for name in names]
+
+
+def _detail(name, coverage):
+    if not coverage or name not in coverage.chosen:
+        return ''
+    return WITH_BLURRED_FACE if name in coverage.blurred else FOR_COVERAGE

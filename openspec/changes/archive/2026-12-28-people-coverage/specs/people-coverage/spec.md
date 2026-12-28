@@ -1,0 +1,170 @@
+# Spec Delta
+
+## Purpose
+
+Chooses the photos of a gathering so that everyone who was recognised appears in the selection, and tells the user who doesn't and why.
+
+## ADDED Requirements
+
+### Requirement: Optional People Coverage
+The user SHALL be able to switch People Coverage on for the selection, on the page and on the command line. It SHALL be off by default, and the selection SHALL then be the standard selection.
+
+#### Scenario: Off
+- **WHEN** the user doesn't switch People Coverage on
+- **THEN** the TOP N is the standard selection, and the app doesn't look for faces
+
+#### Scenario: On in God Mode
+- **WHEN** the user switches People Coverage on and starts God Mode
+- **THEN** the selection takes the people into account without another step by the user
+
+#### Scenario: Switched off again
+- **WHEN** the user switches People Coverage off after Rank has finished
+- **THEN** the page shows the standard selection at once
+
+#### Scenario: No faces in the folder
+- **WHEN** People Coverage is on and no person is recognised in the folder
+- **THEN** the selection is the standard selection, and the app says that no people were found
+
+### Requirement: Missing people recognition
+If People Coverage is on and people recognition is not installed or damaged, the app SHALL say so before it measures any photo, and SHALL NOT continue with the standard selection instead.
+
+#### Scenario: Not installed
+- **WHEN** the user switches People Coverage on and the model files are not installed
+- **THEN** the app names the command that installs them, and starts neither a run nor a download
+
+### Requirement: The same people as in the People view
+People Coverage SHALL use the people that the People view shows for the same folder and the same setting for how alike faces must be. Faces that are too small to compare or only partly visible SHALL NOT count as people.
+
+#### Scenario: Other setting for how alike faces must be
+- **WHEN** the user changes on the People view how alike faces must be, and goes back to Rank
+- **THEN** the selection follows the new groups, and no photo is decoded for finding faces
+
+#### Scenario: People after Rank
+- **WHEN** Rank with People Coverage has finished, and the user opens the People view for the same folder
+- **THEN** it shows the people at once, without another start
+
+#### Scenario: Small face in the background
+- **WHEN** someone only appears with faces that are too small to compare
+- **THEN** no photo is chosen for them, and they are not counted as not covered
+
+### Requirement: Everyone once
+The selection SHALL first aim to show every person at least once. If there are not enough places for everyone, people who appear in several photos SHALL come before people who appear in only one.
+
+#### Scenario: Person outside the standard selection
+- **WHEN** the only photos of a person have a score that is too low for the TOP N
+- **THEN** the best suitable one of them is in the selection, and the selection still has N photos
+
+#### Scenario: More people than places
+- **WHEN** there is one place left, one missing person is in five different photos and another in only one
+- **THEN** the place goes to a photo of the person who is in five
+
+#### Scenario: Group photo
+- **WHEN** there are fewer places than people, and one photo shows several people who are not covered yet
+- **THEN** that photo is preferred to a photo of only one of them
+
+### Requirement: Everyone twice if possible
+Once everyone who can be covered appears, the selection SHALL aim to show every person in a second photo, as far as there are suitable photos and places.
+
+#### Scenario: Enough places
+- **WHEN** a person has three suitable photos that are not similar to each other, and there are places left
+- **THEN** at least two of them are in the selection
+
+#### Scenario: Only one suitable photo
+- **WHEN** a person has only one suitable photo
+- **THEN** they count as covered, and no place stays empty because of them
+
+### Requirement: Similar photos count once
+Photos in the same group of similar photos SHALL count as one appearance. The selection SHALL contain only one photo of a group, unless someone who has no other suitable photo would otherwise be missing.
+
+#### Scenario: Burst
+- **WHEN** a person appears only in five similar photos
+- **THEN** they count as someone who appears in one photo
+
+#### Scenario: Photo of a group with more people
+- **WHEN** the best photo of a group misses someone who is not covered yet, and another photo of the group shows everyone
+- **THEN** the other photo can represent the group in the selection
+
+#### Scenario: Two photos of a group
+- **WHEN** two people have no other suitable photo than a different one of the same group each, and there are places
+- **THEN** both photos are in the selection
+
+### Requirement: Sharp faces
+The app SHALL measure how sharp each face is, apart from how sharp the photo is. A photo SHALL count as an appearance of a person only if their face in it is sharp enough, except as described for people without a sharp face.
+
+#### Scenario: Sharp background
+- **WHEN** a photo is sharp in the background, but the face of a person in it is blurred
+- **THEN** the photo doesn't count as an appearance of that person
+
+#### Scenario: Blurry photo with a sharp face
+- **WHEN** Cull labels a photo blurry, and it has the only sharp enough face of a person
+- **THEN** the photo can be chosen for that person
+
+### Requirement: People without a sharp face
+If someone who appears in several photos has no face that is sharp enough, the selection SHALL use the photo with their least blurred face, and the page SHALL mark that photo. Someone who appears in only one photo with a blurred face SHALL NOT get a place, and SHALL be reported as not covered.
+
+#### Scenario: In several photos
+- **WHEN** all faces of a person in three different photos are blurred
+- **THEN** the photo with the least blurred one can be chosen for them, and is marked as having a blurred face
+
+#### Scenario: In one photo
+- **WHEN** a person appears in one photo only, and their face is blurred
+- **THEN** no place is used for them, and they are listed as not covered
+
+### Requirement: The user's decisions win
+People Coverage SHALL NOT choose a photo that the user marked blurry by hand, removed from the selection, or left out with the file type or RAW+JPG setting.
+
+#### Scenario: Removed photo
+- **WHEN** the user removes a photo that was chosen for someone
+- **THEN** the selection is made again without it, and shows the person in another suitable photo if there is one
+
+#### Scenario: Marked blurry
+- **WHEN** the only photo of a person was marked blurry by hand
+- **THEN** it is not in the selection, and the person is listed as not covered
+
+### Requirement: Filling the other places
+The places that are not needed for coverage SHALL be filled by score with photos that can be in the standard selection. Among those, photos of people who appear less often than average SHALL be preferred slightly, and photos of people who appear more often SHALL be put back slightly. Photos without people SHALL keep their score.
+
+#### Scenario: Nearly equal scores
+- **WHEN** two photos have nearly the same score, and one shows someone who appears seldom and the other someone who appears often
+- **THEN** the first one is chosen
+
+#### Scenario: Clearly better photo
+- **WHEN** a photo of someone who appears often has a much better score
+- **THEN** it is chosen
+
+### Requirement: Size, order and repeatability
+The selection SHALL never have more than N photos. It SHALL be ordered by score, like the standard selection. The same photos, marks and settings SHALL always give the same selection.
+
+#### Scenario: Too few places
+- **WHEN** N places are not enough to show everyone
+- **THEN** the selection has N photos, and the app reports how many people are not covered
+
+#### Scenario: Export
+- **WHEN** the user exports the selection
+- **THEN** the export has the photos that the page shows, in the same order
+
+### Requirement: Showing what is covered
+The page SHALL say how many people are covered, mark the photos that were chosen for coverage, and show a face of each person who is not covered, with the reason. Selecting such a face SHALL open its photo.
+
+#### Scenario: Someone is not covered
+- **WHEN** a person is not in the selection
+- **THEN** the page shows their face and whether places were missing, their only face is blurred, the user left out their photos, or their photos couldn't be read
+
+#### Scenario: Everyone is covered
+- **WHEN** everyone who was recognised is in the selection
+- **THEN** the page says so, and that people the app didn't recognise can still be missing
+
+### Requirement: Results don't reveal who is in a photo
+The output of `run` and its saved record SHALL contain only the numbers of people who were found, covered and not covered. They SHALL NOT say which photos show the same person.
+
+#### Scenario: Photo chosen for a person
+- **WHEN** `run` chooses a photo so that someone appears
+- **THEN** the output says that it was chosen for coverage, but not for whom
+
+### Requirement: Incomplete analysis
+The app SHALL apply People Coverage only when all photos were processed for it, except those that can't be read. Until then, it SHALL show the standard selection and say that people are not taken into account yet.
+
+#### Scenario: Stopped while looking for faces
+- **WHEN** the user stops Rank with People Coverage before the faces of all photos are measured
+- **THEN** the page shows the standard selection and says that People Coverage is not applied
+- **AND** the next run continues with the photos that are not done yet

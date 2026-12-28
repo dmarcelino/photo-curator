@@ -15,16 +15,6 @@ from curator import faces, folders, images, models
 
 
 @pytest.fixture
-def model(monkeypatch):
-    """An installed model, that finds coloured squares."""
-    model = ColourModel()
-    monkeypatch.setattr(faces, 'CURRENT', entry(model))
-    monkeypatch.setattr(models, 'is_installed', lambda entry: True)
-    monkeypatch.setattr(models, 'load', lambda entry: entry.load({}))
-    return model
-
-
-@pytest.fixture
 def folder(tmp_path):
     folder = tmp_path / 'photos'
     face_photo(folder / '1.png', 'red', 'blue')

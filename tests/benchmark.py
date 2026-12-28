@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Time Cull, Dedup, Rank and People on 250 generated 12-megapixel photos, a
-third of them blurry or similar to another. Not a test: pytest doesn't collect it.
+"""Time Cull, Dedup, Rank, People and People Coverage on 250 generated 12-megapixel
+photos, a third of them blurry or similar to another. Not a test: pytest doesn't
+collect it.
 
     python tests/benchmark.py <folder for the photos> [--app <folder of the app>]
 
 Generates the photos the first time. With --app, another version of the app can
 be timed on the same photos. Its data goes to a new temporary folder; pass
 --data <folder> twice in a row to time a second run. People uses the models in
---models <folder>. The photos have no faces, so telling faces apart isn't timed.
+--models <folder>. The photos have no faces, so telling faces apart isn't timed. For
+People Coverage, which is Rank with its extra work, each photo gets two prepared faces
+in addition to looking for real ones.
 """
 
 import argparse
+import dataclasses
 import logging
 import os
 import sys
@@ -67,7 +71,7 @@ def main():
         start = time.perf_counter()
         function(folder, *options)
         times[step] = time.perf_counter() - start
-        print(f'{step:<6}{times[step]:6.1f} s   {app.state[step]["status"]}')
+        print(f'{step:<6}{times[step]:6.1f} s   {app.state[step]["status"]}', flush=True)
 
     timed('cull', app.run_cull, 1.0, True, True)
     timed('dedup', app.run_dedup, 0.8)
@@ -96,6 +100,25 @@ def main():
         images.imread_bgr = lambda path, **how: decoded.append(path) or read(path, **how)
         timed('people', app.run_people, entry, model)
         print(f'People decoded {len(decoded)} photos')
+
+        sys.path.insert(0, str(HERE))
+        from fake_faces import a_face
+        count = iter(range(10 ** 6))
+
+        def with_prepared(bgr):
+            i = next(count)
+            return model(bgr) + [a_face(f'{i % 30}', (0.1, 0.1, 0.2, 0.3), 800),
+                                 a_face(f'{i * 7 % 50} too', (0.5, 0.5, 0.1, 0.15), 400)]
+        # An entry of its own, so that nothing of People is reused.
+        faces.CURRENT = dataclasses.replace(entry, id='benchmark')
+        app.state['people_coverage'] = True
+        decoded.clear()
+        timed('rank', app.run_rank, 'all', 'both', with_prepared)
+        start = time.perf_counter()
+        covered = app.ranking()['coverage']
+        print(f'People Coverage decoded {len(decoded)} times. Selecting took '
+              f'{time.perf_counter() - start:.3f} s, and covers {covered["covered"]} of '
+              f'{covered["people"]} people')
 
 
 if __name__ == '__main__':

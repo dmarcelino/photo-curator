@@ -7,7 +7,7 @@ and its security policy blocks them.
 
 There is one exception to working offline, and it only happens when you run it:
 `python3 -m curator models install people` downloads two model files for the
-optional People view from OpenCV's collection on GitHub
+optional people recognition from OpenCV's collection on GitHub
 (`media.githubusercontent.com`). The request contains the address of the file and
 the version of Python, and nothing about you, your photos or your folders. As with
 any download, GitHub sees your IP address. With `--from FOLDER`, the command uses
@@ -56,8 +56,8 @@ server hardening (the app is single-user and loopback-only).
 
 | What | Where | Content |
 |---|---|---|
-| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. If you use People: the model files and [face data](#face-data). No copies of photos, and no GPS locations. |
-| Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and full-size JPEGs of photos you looked at, and in the subfolder `faces` thumbnails of faces, if you use People |
+| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. If you use People or People Coverage: the model files and [face data](#face-data). No copies of photos, and no GPS locations. |
+| Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and full-size JPEGs of photos you looked at, and in the subfolder `faces` thumbnails of faces, if you use People or People Coverage |
 | Recent folders | `.photo_curator_recents.json` in your home folder | Paths of the last eight photo folders |
 
 On macOS and Linux, the data folder is created so that only your user account
@@ -69,11 +69,17 @@ is needed to open your photos or exports.
 
 ### Face data
 
-If you use the optional People view, the app saves for each face where it is in
-the photo and a list of 128 numbers that describes it, to compare it with other
-faces. Such a description can be used to recognise a person, so treat the data
-folder as sensitive. The app has no names for the faces, compares only faces of
-the same photo folder, and never writes face data into exports or results.
+If you use the optional People view or People Coverage, the app saves for each
+face where it is in the photo and a list of 128 numbers that describes it, to
+compare it with other faces. Such a description can be used to recognise a
+person, so treat the data folder as sensitive. With People Coverage, the app also
+saves a number for how sharp each face is. The app has no names for the faces,
+compares only faces of the same photo folder, and never writes face data into
+exports or results.
+
+With People Coverage, the result of a command line run and its saved record have
+the numbers of people who were found and covered, and say which photos were
+chosen so that everyone appears. They don't say which photos show the same person.
 
 To delete all of it, quit the app and run this in the app's folder:
 

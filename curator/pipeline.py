@@ -1,5 +1,5 @@
-"""The three steps, Cull, Dedup and Rank, for one photo folder, and People, which
-is separate from them.
+"""The three steps, Cull, Dedup and Rank, for one photo folder, and finding people,
+which the selection only uses with People Coverage.
 
 The page runs one step at a time and shows it live; the command line runs the
 three steps. Both get the same result, because everything is decided here and in
@@ -7,11 +7,14 @@ decide.py.
 """
 
 from dataclasses import dataclass, field
+from typing import Optional
 
 from . import decide, faces
+from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
 from .measure import PhotoProblem, features_of, measure, signature_of
+from .people import everyone
 from .ranking import PhotoScoreV3
 
 DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
@@ -30,6 +33,8 @@ class Settings:
     weights: dict = field(default_factory=lambda: dict(DEFAULT_WEIGHTS))
     top: int = 50
     profile: str = 'whatsapp-hd'
+    people_coverage: bool = False
+    alike: float = faces.CURRENT.alike      # two faces, to be the same person
 
 
 class Stopped(Exception):
@@ -129,8 +134,32 @@ class Analysis:
             if values is not None:         # it can be empty: a photo without faces
                 found[name] = faces.from_saved(values)
 
+    def face_sharpness(self, entry, found, sharpness, watch):
+        """Measure how sharp the faces in `found` are, into the dictionary
+        `sharpness`: {name: a number for each of its faces}."""
+        for done, (name, those) in enumerate(found.items()):
+            watch(done, len(found), self.photos[name])
+            values = self._measure(name, entry.sharpness_step, entry.sharpness_version,
+                                   faces.measuring_sharpness(those))
+            if values is not None:
+                sharpness[name] = values
+
+    def left_out(self, can_be_selected, ranked=()):
+        """The photos that the user left out, as decide.left_out() says."""
+        return decide.left_out(self.photos, can_be_selected, self.store.marks(self.folder),
+                               self.settings, ranked)
+
     def _score(self, name, values):
         return PhotoScoreV3(name, str(self.photos[name].path), **values)
+
+
+def with_everyone(scores, others, weights, top, groups, left_out, found, sharpness, alike):
+    """The selection with People Coverage, for the page and the command line: its Coverage,
+    and the people that this is about. For the arguments, see choose(); `found` is
+    {name: its faces}."""
+    people, _, _ = everyone(found, alike, faces.CURRENT.smallest)
+    return choose(scores, others, weights, top, groups, left_out, people, sharpness,
+                  faces.SHARP_ENOUGH), people
 
 
 @dataclass
@@ -141,15 +170,19 @@ class Result:
     marked: set                  # names of the photos whose tier was set by hand
     groups: dict                 # {name: the photo that represents its group}
     scores: dict                 # {name: PhotoScoreV3}
+    coverage: Optional[Coverage] = None      # with People Coverage
+    # Names of photos that could be read, but not searched for faces.
+    no_faces: list = field(default_factory=list)
 
     def selected(self):
         """Best first."""
         return sorted((d for d in self.decisions if d.rank), key=lambda d: d.rank)
 
 
-def run(store, folder, settings, watch):
+def run(store, folder, settings, watch, model=None):
     """All three steps, as God Mode runs them. `watch(step, done, total, photo)`
-    is called before every photo."""
+    is called before every photo. People Coverage needs the loaded model of
+    faces.CURRENT."""
     def step(name):
         return lambda *progress: watch(name, *progress)
 
@@ -167,9 +200,17 @@ def run(store, folder, settings, watch):
     left_out = [name for name in tiers if name not in set(best)]
     analysis.rank_others(left_out, others, step('others'))
     groups = {name: c.best for name, c in analysis.groups.group_of.items()}
+    covered, problems = None, dict(analysis.problems)
+    if settings.people_coverage:
+        found, sharpness = {}, {}
+        analysis.people(faces.CURRENT, model, found, step('faces'))
+        analysis.face_sharpness(faces.CURRENT, found, sharpness, step('sharpness'))
+        covered, _ = with_everyone(scores, others, settings.weights, settings.top, groups,
+                                   analysis.left_out(sharp_enough), found, sharpness,
+                                   settings.alike)
     return Result(
-        decisions=decide.select(analysis.photos, reasons, analysis.problems, groups,
-                                scores, settings),
+        decisions=decide.select(analysis.photos, reasons, problems, groups,
+                                scores, settings, covered),
         tiers=tiers, marked=analysis.marked, groups=groups,
-        scores={s.filename: s for s in scores + others})
-
+        scores={s.filename: s for s in scores + others}, coverage=covered,
+        no_faces=[name for name in analysis.problems if name not in problems])

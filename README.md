@@ -31,6 +31,7 @@ Built for photographers who come home from a trip with a few thousand frames and
 - [Run](#run)
 - [Workflow](#workflow)
 - [People](#people)
+- [People Coverage](#people-coverage)
 - [Command line](#command-line)
 - [How it works](#how-it-works)
 - [Platform notes](#platform-notes)
@@ -189,7 +190,7 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 
 ## People
 
-The **People** tab shows who is in which photos of a folder. It is separate from the three steps: it can run at any time, looks at every readable photo, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank or God Mode.
+The **People** tab shows who is in which photos of a folder. It is separate from the three steps: it can run at any time, looks at every readable photo, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
 
 - **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window.
 - **In one photo** — people who were not recognised in another photo.
@@ -200,9 +201,44 @@ The **People** tab shows who is in which photos of a folder. It is separate from
 
 People have no names. Photo Curator doesn't guess names, ages or relationships, and doesn't connect people from different folders. The numbers, such as *Person 3*, can change when you move the slider or add photos.
 
+### People Coverage
+
+The TOP N has the photos with the best scores, so someone who was there can be missing from it. Switch **People Coverage** on in the Rank step, and Photo Curator selects photos so that everyone it recognises appears. It works for any gathering, and also in God Mode. It is off by default, and needs [people recognition](#installing-it).
+
+1. **Everyone once.** Photos that show the most people who are still missing come first. If there are not enough places, people in several photos come before people in only one.
+2. **Similar photos** count once. Another photo of a group can represent it if it shows more people, and a second one is only added for someone who would be missing otherwise.
+3. **Everyone twice**, if there are suitable photos and places.
+4. **Tidying up.** Photos that nobody needs any more are dropped, and others are replaced by better ones that show the same people.
+5. **The other places** go to the best scores. Photos of people who appear less often than average are slightly preferred, by at most 5 of 100 points.
+
+Photos that were chosen this way have the label **For coverage**. Above the photos, the page says how many people appear, and shows a face of everyone who doesn't, with the reason: no place left, their only face is blurred, you left out their photos, or a photo couldn't be read. Select the face to open the photo. **Keep TOP N**, the weights, the switch and **✕ Remove** change the selection at once, and so does **How alike faces must be** in People.
+
+- **Run Dedup before Rank**, as God Mode does. Without it, each photo of a burst counts as another appearance.
+- A photo counts for someone only if their face is sharp enough, whatever the rest of the photo is like. So a photo that Cull calls blurry can be chosen if a face in it is sharp. For someone in several photos without a sharp face, the least blurred one is used and labelled **Blurred face**.
+- Photos that you marked blurry by hand, removed or left out with the file type or the RAW+JPG setting are never chosen.
+- The first time, Rank takes longer, because it looks for faces in all photos. Until that is done, the page shows the photos with the best scores.
+
+On the command line, `--alike` is the slider of the People view:
+
+```bash
+python3 -m curator run ~/Pictures/Christmas --people-coverage
+python3 -m curator run ~/Pictures/Christmas --top 30 --people-coverage --alike 0.45
+```
+
+The result says how many people were found, covered and not covered, and which photos were chosen so that everyone appears, but not who is in them.
+
+**Known limits**
+
+- It can only cover people it recognises. Someone whose face is never found, is too small or is only partly visible can still be missing.
+- Strangers count too, and one person who was recognised as two needs places for both. Remove photos you don't want, or move the slider in People.
+- Closed eyes and unfortunate expressions are not noticed.
+- A photo can be chosen for someone in the background although people in front are out of focus. The app can't tell whether that was intended.
+- Photos are chosen step by step. In rare cases with few places, other photos could have shown more people.
+- Beards, glasses and make-up make a face look sharper to the app, and smooth skin less sharp. In very dark photos, noise can still make a blurred face look sharp.
+
 ### Installing it
 
-People is optional and needs two model files, 39 MB in total. They are not part of Photo Curator, and it never downloads them by itself. For now, installing them needs the version [from source](#%EF%B8%8F-run-from-source):
+People and People Coverage are optional and need two model files, 39 MB in total. They are not part of Photo Curator, and it never downloads them by itself. For now, installing them needs the version [from source](#%EF%B8%8F-run-from-source):
 
 ```bash
 python3 -m curator models install people
@@ -245,7 +281,7 @@ python3 -m curator run --help
 
 Press Ctrl-C to stop. The same command then continues where it stopped. With `--json`, the standard output is one JSON document with the settings, the decision for every photo and the export; progress and messages go to the standard error output.
 
-`models install people` and `models remove people` install and remove what the [People](#people) view needs.
+`models install people` and `models remove people` install and remove what [People](#people) and [People Coverage](#people-coverage) need. With `--people-coverage`, `run` selects photos so that everyone appears.
 
 To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used and people recognition is installed:
 
@@ -256,7 +292,7 @@ python3 -m curator doctor
 | Exit code | Meaning |
 |---|---|
 | 0 | Everything succeeded |
-| 1 | Failed, or there was nothing to select |
+| 1 | Failed, there was nothing to select, or people recognition is needed and not installed |
 | 2 | Wrong option, photo folder or output folder; nothing was done |
 | 3 | Finished, but some photos could not be read or exported |
 | 130 | Stopped with Ctrl-C |
@@ -272,6 +308,7 @@ python3 -m curator doctor
 | Cull | `var(Laplacian) / var(image)` on a 1024px copy | Resolution-independent; normalizes out contrast so haze ≠ blur. Threshold is adjustable. |
 | Dedup | 192-bit perceptual hash (avg + dual difference hash) + ORB confirm | Global clustering; EXIF-timed bursts get a relaxed bar; keeps the sharpest frame. RAW+JPG pairs can pre-collapse to one. |
 | Rank | Weighted focus / lighting / contrast / color / composition | Per-photo radar + TOP-N average profile. |
+| People Coverage | `var(Laplacian) / var(image)` of each face, reduced to 40 px on its shorter side, without the outermost pixels | Optional. Tells whether a face is sharp enough to count, apart from the rest of the photo. |
 | People | YuNet at 2048 and 640 px, then SFace on the full-size photo, with OpenCV | Optional. Groups are merged by the average similarity of their faces; two faces in one photo are never the same person. |
 | Export | Pillow, with LittleCMS for colours | Upright, converted to sRGB, resized with Lanczos, 4:4:4. Each file is read back before it gets its final name. |
 
@@ -288,7 +325,7 @@ Photo Curator keeps what it measured, the tiers you set by hand and a record of 
 | Linux | `$XDG_DATA_HOME/photo-curator`, usually `~/.local/share/photo-curator` |
 
 - It has the names of your photos and folders, and numbers about each photo, but no copies of photos. Expect about 2 KB per photo, and about 10 KB more for photos that are hard to tell apart.
-- If you use [People](#people), it also has the model files and, for every face, its position and a numeric description, about 1 KB per face. This is sensitive: see [SECURITY.md](SECURITY.md#face-data). `models remove people` deletes it and keeps the rest.
+- If you use [People](#people) or [People Coverage](#people-coverage), it also has the model files and, for every face, its position, its sharpness and a numeric description, about 1 KB per face. This is sensitive: see [SECURITY.md](SECURITY.md#face-data). `models remove people` deletes it and keeps the rest.
 - Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand survive renaming a photo within its folder, but **not moving the folder**.
 - To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand are gone, and every photo is measured again.
 - If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.

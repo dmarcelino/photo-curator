@@ -1,4 +1,4 @@
-"""Grouping faces into anonymous people.
+"""Grouping faces into anonymous people, for the People view and the selection.
 
 Compares numbers only: it opens no file and doesn't know which model they come
 from. When in doubt, one person becomes two groups, and not two people one.
@@ -34,6 +34,22 @@ def grouped(samples, alike, smallest):
     people = [[large[i] for i in members] for members in _merge(large, alike)]
     # Each group has one face per photo. Equal ones stay in the order of their first photo.
     return sorted(people, key=len, reverse=True), small
+
+
+def everyone(faces, alike, smallest):
+    """(people, partly, small) for {photo: its faces}: the people as in grouped(), the
+    faces that are only partly visible, and the small ones.
+
+    Models can take what is left of a face for somebody else, so a group of only
+    such faces isn't another person."""
+    people, small = grouped([Sample(photo, number, face.pixels, face.vector)
+                             for photo, those in faces.items()
+                             for number, face in enumerate(those)], alike, smallest)
+
+    def partly_visible(person):
+        return all(faces[s.photo][s.number].cut_off for s in person)
+    return ([person for person in people if not partly_visible(person)],
+            [s for person in people if partly_visible(person) for s in person], small)
 
 
 def _merge(samples, alike):

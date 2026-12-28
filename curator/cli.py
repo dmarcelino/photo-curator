@@ -30,7 +30,8 @@ OK, FAILED, MISUSED, INCOMPLETE, INTERRUPTED = 0, 1, 2, 3, 130
 STRICTNESS, SIMILARITY, WEIGHT, TOP = (0.6, 1.6), (0.5, 0.95), (0, 50), (1, 500)
 
 STEPS = {'cull': 'Culling', 'dedup': 'Finding duplicates', 'rank': 'Ranking',
-         'others': 'Scoring the photos that are left out', 'export': 'Exporting'}
+         'others': 'Scoring the photos that are left out', 'faces': 'Looking for faces',
+         'sharpness': 'Checking how sharp the faces are', 'export': 'Exporting'}
 
 CONTINUES = 'Everything that was measured is saved: run the same command again to continue.'
 
@@ -127,6 +128,13 @@ def _parser():
                    help='how much a score counts, from {} to {}; repeat it for more than one '
                         '(default: {})'.format(*WEIGHT, ' '.join(
                             f'{k}={v}' for k, v in DEFAULT_WEIGHTS.items())))
+    p.add_argument('--people-coverage', action='store_true',
+                   help='select photos so that everyone who is recognised appears; needs people '
+                        'recognition (see: models)')
+    p.add_argument('--alike', type=_number(float, faces.CURRENT.alike_range), metavar='X',
+                   help='with --people-coverage: how alike two faces must be to be the same '
+                        'person, from {} to {} (default: {})'.format(
+                            *faces.CURRENT.alike_range, faces.CURRENT.alike))
     p.add_argument('--json', action='store_true', help='write the complete result as JSON')
     p.set_defaults(function=_run)
 
@@ -223,6 +231,8 @@ def _missing_support(folder):
 
 
 def _refusal(args):
+    if args.alike is not None and not args.people_coverage:
+        return '--alike has no effect alone. Add --people-coverage, or leave it out.'
     if not os.path.isdir(args.photos):
         return f'The photo folder does not exist: {args.photos}'
     try:
@@ -241,16 +251,26 @@ def _run(args):
     settings = Settings(
         strictness=args.strictness, adaptive=args.adaptive, rescue=args.rescue,
         similarity=args.similarity, type=args.type, pairs=args.pairs,
-        weights={**DEFAULT_WEIGHTS, **dict(args.weight)}, top=args.top, profile=args.profile)
+        weights={**DEFAULT_WEIGHTS, **dict(args.weight)}, top=args.top, profile=args.profile,
+        people_coverage=args.people_coverage,
+        alike=faces.CURRENT.alike if args.alike is None else args.alike)
     folder = os.path.abspath(args.photos)
     output = os.path.abspath(args.output) if args.output is not None else None
     document = {'version': __version__, 'folder': folder, 'output': output,
                 'settings': asdict(settings), 'outcome': None, 'message': '', 'warnings': [],
-                'counts': {}, 'photos': [], 'export': None}
+                'counts': {}, 'people': None, 'photos': [], 'export': None}
 
     def warn(text):
         document['warnings'].append(text)
         say(text)
+
+    model = None
+    if settings.people_coverage:
+        try:
+            model = models.load(faces.CURRENT)
+        except ModelError as error:
+            return _finish(args, document, FAILED, 'failed', (
+                f"People Coverage can't be used: {error}. Install it with: {models.INSTALL}"))
 
     interrupt, progress = _Interrupt(), _Progress()
     try:
@@ -262,7 +282,8 @@ def _run(args):
             record = store.start_run({'folder': folder, 'output': output, **asdict(settings)})
             code, outcome, message = FAILED, 'failed', 'Photo Curator stopped unexpectedly.'
             try:
-                code, outcome, message = _process(store, settings, document, interrupt, progress)
+                code, outcome, message = _process(store, settings, document, interrupt, progress,
+                                                  model, warn)
             except (StoreError, OSError) as error:
                 message = _text_of(error)
             finally:
@@ -276,7 +297,10 @@ def _run(args):
         code, outcome, message = FAILED, 'failed', _text_of(error)
     finally:
         interrupt.restore()
+    return _finish(args, document, code, outcome, message)
 
+
+def _finish(args, document, code, outcome, message):
     document.update(outcome=outcome, message=message)
     if args.json:
         _write_json(document)
@@ -293,7 +317,7 @@ def _text_of(error):
     return str(error)
 
 
-def _process(store, settings, document, interrupt, progress):
+def _process(store, settings, document, interrupt, progress, model, warn):
     """Fill in the document. Returns the exit code, the outcome and a message."""
     def watch(step, done, total, photo):
         if interrupt.asked:
@@ -301,7 +325,7 @@ def _process(store, settings, document, interrupt, progress):
         progress.show(step, done, total, photo.name)
 
     try:
-        result = run(store, document['folder'], settings, watch)
+        result = run(store, document['folder'], settings, watch, model)
         if interrupt.asked:
             raise Stopped
     except Stopped:
@@ -318,6 +342,9 @@ def _process(store, settings, document, interrupt, progress):
             'score': round(weighted_overall(score, settings.weights), 1) if score else None})
     counts = Counter(d.reason for d in result.decisions)
     document['counts'] = {'photos': len(result.decisions), **counts}
+    if result.no_faces:
+        progress.clear()
+        warn(f'{_photos(len(result.no_faces))} could not be searched for faces.')
     if not paths:
         return FAILED, 'failed', ('There are no photos in this folder.' if not result.decisions
                                   else 'None of the photos in this folder can be selected.')
@@ -326,6 +353,12 @@ def _process(store, settings, document, interrupt, progress):
     message = f'Selected {len(paths)} of {_photos(len(result.decisions))}.'
     if unreadable:
         message += f' {_photos(unreadable)} could not be read.'
+    if result.coverage:
+        # Only numbers: neither this nor the saved record says who is in which photo.
+        found, missing = result.coverage.people, len(result.coverage.missing)
+        document['people'] = {'found': found, 'covered': found - missing, 'not_covered': missing}
+        message += (f' People found: {found}, covered: {found - missing}, not covered: {missing}.'
+                    if found else ' No people were found.')
     if document['output'] is None:
         return INCOMPLETE if unreadable else OK, 'finished', message
 
@@ -352,7 +385,8 @@ def _photos(count):
 def _list_photos(document):
     selected = sorted((p for p in document['photos'] if p['rank']), key=lambda p: p['rank'])
     for p in selected:
-        print(f"{p['rank']:>3}  {p['score']:5.1f}  {printable(p['name'])}")
+        print(f"{p['rank']:>3}  {p['score']:5.1f}  {printable(p['name'])}"
+              + (f"  ({p['detail']})" if p['detail'] else ''))
     export = document['export'] or {'failed': [], 'notes': []}
     for title, lines in (
             ('Could not be read', [(p['name'], p['detail']) for p in document['photos']
