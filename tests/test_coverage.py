@@ -6,10 +6,11 @@ import time
 from collections import defaultdict
 
 import pytest
+from fake_faces import a_face
 
 from curator import coverage, decide
 from curator.coverage import BLURRED, LEFT_OUT, NO_PLACE, Photo, cover
-from curator.pipeline import Settings
+from curator.pipeline import DEFAULT_WEIGHTS, Settings, with_everyone
 from curator.ranking import PhotoScoreV3
 
 SHARP, SOFT, SOFTER = 60, 10, 5              # the limit is LIMIT
@@ -391,3 +392,68 @@ def test_the_half_of_a_pair_that_is_ranked_is_not_left_out():
     # A ranked half that is marked blurry afterwards makes room for the other one.
     assert decide.left_out(names, names, {'1.cr2': 'blurry'}, settings, ranked) == {
         '1.cr2', '2.jpg'}
+
+
+# --------------------------------------------------------------------- ignored people
+
+def with_ignored(photos, top, *ignored, left_out=()):
+    """(the Coverage without the people in `ignored`, who the others are) for {name: (score,
+    {who: how sharp the face is})}, as the page and the command line make it."""
+    found = {name: [a_face(who) for who in shown] for name, (_, shown) in photos.items()}
+    marks = {name: {n for n, who in enumerate(shown) if who in ignored}
+             for name, (_, shown) in photos.items()}
+    result, people, _ = with_everyone(
+        [PhotoScoreV3(name, name, *[score] * 5) for name, (score, _) in photos.items()], [],
+        DEFAULT_WEIGHTS, top, {}, set(left_out), found,
+        {name: list(shown.values()) for name, (_, shown) in photos.items()}, 0.4, marks)
+    return result, [next(who for who in photos[person[0].photo][1]
+                         if (a_face(who).vector == person[0].vector).all()) for person in people]
+
+
+CLEAR, UNCLEAR = 300, 20                     # the limit for faces is 150
+VIEWS = {f'view{i}': (90 - i, {}) for i in range(3)}
+
+
+def test_an_ignored_person_alone_in_a_weak_photo():
+    photos = {**VIEWS, 'ann': (30, {'ann': CLEAR}), 'zoe': (20, {'zoe': CLEAR})}
+    result, _ = with_ignored(photos, 3)
+    assert result.selected == ['view0', 'ann', 'zoe'] and result.ignored == 0
+    result, who = with_ignored(photos, 3, 'zoe')
+    assert result.selected == ['view0', 'view1', 'ann'] and who == ['ann']
+    assert (result.people, result.covered, result.missing, result.ignored) == (1, 1, {}, 1)
+
+
+def test_an_ignored_person_together_with_someone_who_counts():
+    photos = {**VIEWS, 'both': (30, {'zoe': CLEAR, 'ann': CLEAR}), 'ann': (20, {'ann': CLEAR})}
+    result, _ = with_ignored(photos, 1, 'zoe')
+    assert result.selected == ['both'] and result.missing == {} and result.ignored == 1
+
+
+def test_an_ignored_person_in_one_of_the_best_photos():
+    """It fills a place with its own score, also if they are in many of them."""
+    photos = {**{f'zoe{i}': (90 - i, {'zoe': CLEAR}) for i in range(4)}, 'view': (86.5, {}),
+              'ann': (30, {'ann': CLEAR})}
+    result, _ = with_ignored(photos, 5, 'zoe')
+    assert result.selected == ['zoe0', 'zoe1', 'zoe2', 'zoe3', 'ann']
+    assert result.chosen == {'ann'} and result.made_room == {'view'}
+    # If they count, the view is preferred to one more photo of them.
+    assert 'view' in with_ignored(photos, 5)[0].selected
+
+
+def test_an_ignored_person_is_never_missing_or_the_reason_for_a_label():
+    photos = {**VIEWS, 'zoe1': (30, {'zoe': UNCLEAR}), 'zoe2': (20, {'zoe': UNCLEAR}),
+              'max': (10, {'max': UNCLEAR}), 'eve': (10, {'eve': CLEAR}),
+              'ann': (30, {'ann': CLEAR}), 'bob': (20, {'bob': UNCLEAR})}
+    result, who = with_ignored(photos, 9, left_out=['eve'])
+    assert result.blurred and {who[person] for person in result.missing} == {'max', 'eve', 'bob'}
+    result, who = with_ignored(photos, 9, 'zoe', 'max', 'eve', left_out=['eve'])
+    assert result.blurred == set() and result.ignored == 3
+    assert {who[person]: why for person, why in result.missing.items()} == {'bob': BLURRED}
+
+
+def test_everyone_is_ignored():
+    photos = {**VIEWS, 'ann': (30, {'ann': CLEAR}), 'zoe': (89.5, {'zoe': CLEAR})}
+    result, who = with_ignored(photos, 3, 'ann', 'zoe')
+    assert result.selected == ['view0', 'zoe', 'view1'] and who == []
+    assert (result.people, result.ignored, result.missing) == (0, 2, {})
+    assert result.chosen == result.made_room == set()

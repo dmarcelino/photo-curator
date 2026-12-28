@@ -59,6 +59,21 @@ def known(folder):
         return {name: f and f['was'] for name, f in found.items()}, db.marks(folder)
 
 
+def ignore(folder, *faces, on=True, step='faces:x', version=1):
+    """Ignore faces, each a file name and a number."""
+    with open_store() as db:
+        photos = listed(db, folder)
+        db.set_ignored([(photos[name], number) for name, number in faces], step, version, on)
+
+
+def ignored(folder, step='faces:x', version=1):
+    """The ignored faces after a restart, once the folder was listed again."""
+    restart()
+    with open_store() as db:
+        listed(db, folder)
+        return db.ignored_faces(folder, step, version)
+
+
 # ---------------------------------------------------------------------- data folder
 
 @pytest.mark.parametrize('system, env, expected', [
@@ -161,9 +176,30 @@ def test_an_upgrade_keeps_everything(folder, monkeypatch):
         *store.UPGRADES, lambda db: db.execute('ALTER TABLE photo ADD COLUMN people INTEGER')])
     assert known(folder) == expected and expected[1] == {'a.jpg': 'blurry'}
     with sqlite3.connect(file()) as db:
-        assert db.execute('PRAGMA user_version').fetchone() == (2,)
+        assert db.execute('PRAGMA user_version').fetchone() == (len(store.UPGRADES),)
         assert db.execute('SELECT people FROM photo').fetchall() == [(None,)] * 3
     db.close()
+
+
+def test_an_upgrade_from_format_1(folder, monkeypatch):
+    """The format before people could be ignored."""
+    def content(db):
+        return [db._query(f'SELECT * FROM {table}') for table in ('photo', 'measurement', 'mark',
+                                                                  'run')]
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'UPGRADES', store.UPGRADES[:1])
+        learn(folder)
+        with open_store() as db:
+            db.set_mark(folder / 'a.jpg', 'soft')
+            db.end_run(db.start_run({'top': 5}), 'finished', 'Done', [{'name': 'a.jpg'}])
+            before = content(db)
+            assert all(before) and db._query('PRAGMA user_version') == [(1,)]
+    restart()
+    with open_store() as db:
+        assert content(db) == before and db._query('PRAGMA user_version') == [(2,)]
+        assert db.ignored_faces(folder, 'faces:x', 1) == {}
+    ignore(folder, ('a.jpg', 0))
+    assert ignored(folder) == {'a.jpg': {0}}
 
 
 def test_a_failed_upgrade_changes_nothing(folder, monkeypatch):
@@ -395,3 +431,76 @@ def test_a_name_that_is_not_unicode(folder):
     with open_store() as db:
         db.set_mark(folder / odd, 'soft')
     assert known(folder) == ({'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg', odd: odd}, {odd: 'soft'})
+
+
+# -------------------------------------------------------------------- ignored faces
+
+@pytest.fixture
+def with_ignored(folder):
+    """The photo folder, processed, with two faces in a.jpg and one in b.jpg ignored."""
+    learn(folder)
+    ignore(folder, ('a.jpg', 0), ('a.jpg', 2), ('b.jpg', 1))
+    return folder
+
+
+def test_ignoring_and_undoing(with_ignored):
+    assert ignored(with_ignored) == {'a.jpg': {0, 2}, 'b.jpg': {1}}
+    ignore(with_ignored, ('a.jpg', 0), ('c.jpg', 5))               # one of them again
+    assert ignored(with_ignored) == {'a.jpg': {0, 2}, 'b.jpg': {1}, 'c.jpg': {5}}
+    ignore(with_ignored, ('a.jpg', 0), ('b.jpg', 1), ('b.jpg', 7), on=False)
+    assert ignored(with_ignored) == {'a.jpg': {2}, 'c.jpg': {5}}
+
+
+def test_ignored_faces_of_another_model_or_version(with_ignored):
+    assert ignored(with_ignored, step='faces:y') == ignored(with_ignored, version=2) == {}
+    ignore(with_ignored, ('a.jpg', 0), ('c.jpg', 4), version=2)
+    ignore(with_ignored, ('a.jpg', 0), version=2, on=False)
+    assert ignored(with_ignored) == {'a.jpg': {0, 2}, 'b.jpg': {1}}
+    assert ignored(with_ignored, version=2) == {'c.jpg': {4}}
+
+
+def test_ignored_faces_in_a_renamed_photo(with_ignored):
+    (with_ignored / 'a.jpg').rename(with_ignored / 'z.jpg')
+    assert ignored(with_ignored) == {'z.jpg': {0, 2}, 'b.jpg': {1}}
+
+
+def test_ignored_faces_in_a_photo_that_was_edited(with_ignored):
+    save(with_ignored / 'a.jpg', scene(7, (150, 100)))
+    assert ignored(with_ignored) == {'b.jpg': {1}}
+    with open_store() as db:
+        assert db._query('SELECT count(*) FROM ignored_face') == [(1,)]
+
+
+def test_ignored_faces_do_not_count_in_another_folder(with_ignored, tmp_path):
+    copy = tmp_path / 'copy'
+    shutil.copytree(with_ignored, copy)
+    learn(copy)
+    assert ignored(copy) == {} and ignored(with_ignored) == {'a.jpg': {0, 2}, 'b.jpg': {1}}
+    ignore(copy, ('b.jpg', 1))
+    ignore(copy, ('b.jpg', 1), on=False)
+    assert ignored(with_ignored) == {'a.jpg': {0, 2}, 'b.jpg': {1}}
+
+
+@pytest.mark.parametrize('on', [True, False])
+def test_ignoring_all_faces_or_none(with_ignored, on):
+    """The last photo was replaced and measured again since its faces were found."""
+    with open_store() as db:
+        before = listed(db, with_ignored)
+        save(with_ignored / 'c.jpg', scene(7, (150, 100)))
+        learn(with_ignored)
+        faces = [(before['a.jpg'], 0), (before['b.jpg'], 3), (before['c.jpg'], 0)]
+        with pytest.raises(StoreError, match='c.jpg has changed'):
+            db.set_ignored(faces, 'faces:x', 1, on)
+    assert ignored(with_ignored) == {'a.jpg': {0, 2}, 'b.jpg': {1}}
+
+
+def test_ignoring_after_the_data_folder_was_deleted(with_ignored):
+    with open_store() as db:
+        photos = listed(db, with_ignored)
+    shutil.rmtree(data_folder())
+    (with_ignored / 'b.jpg').unlink()
+    with open_store() as db:
+        db.set_ignored([(photos['a.jpg'], 1)], 'faces:x', 1, True)
+        with pytest.raises(StoreError, match='b.jpg has changed'):
+            db.set_ignored([(photos['b.jpg'], 1)], 'faces:x', 1, True)
+    assert ignored(with_ignored) == {'a.jpg': {1}}

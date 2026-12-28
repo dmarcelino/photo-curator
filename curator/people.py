@@ -52,6 +52,18 @@ def everyone(faces, alike, smallest):
             [s for person in people if partly_visible(person) for s in person], small)
 
 
+def without_ignored(people, ignored):
+    """(those who count, those whom the user ignores), both in the order of `people`, for
+    {photo: the numbers of its ignored faces}.
+
+    One face that isn't ignored is enough to count. So if a loose limit joins somebody who
+    matters with an ignored stranger, nobody silently disappears."""
+    def is_ignored(person):
+        return all(s.number in ignored.get(s.photo, ()) for s in person)
+    return ([person for person in people if not is_ignored(person)],
+            [person for person in people if is_ignored(person)])
+
+
 def _merge(samples, alike):
     """Lists of positions in `samples`, in the order of their first one."""
     if not samples:

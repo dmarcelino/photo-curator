@@ -10,7 +10,7 @@ import os
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import islice
 from typing import Optional
 
@@ -19,7 +19,7 @@ from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
 from .measure import PhotoProblem, features_of, measure, signature_of
-from .people import everyone
+from .people import everyone, without_ignored
 from .ranking import PhotoScoreV3
 
 DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
@@ -233,17 +233,25 @@ class Analysis:
         return decide.left_out(self.photos, can_be_selected, self.store.marks(self.folder),
                                self.settings, ranked)
 
+    def ignored_faces(self, entry):
+        """{name: the numbers of the faces that the user ignores}, as it is now."""
+        return self.store.ignored_faces(self.folder, entry.step, entry.version)
+
     def _score(self, name, values):
         return PhotoScoreV3(name, str(self.photos[name].path), **values)
 
 
-def with_everyone(scores, others, weights, top, groups, left_out, found, sharpness, alike):
+def with_everyone(scores, others, weights, top, groups, left_out, found, sharpness, alike,
+                  ignored):
     """The selection with People Coverage, for the page and the command line: its Coverage,
-    and the people that this is about. For the arguments, see choose(); `found` is
-    {name: its faces}."""
+    the people that this is about, and separately those whom the user ignores. For the
+    arguments, see choose(); `found` is {name: its faces}, and `ignored` {name: the numbers
+    of those that are ignored}."""
     people, _, _ = everyone(found, alike, faces.CURRENT.smallest)
-    return choose(scores, others, weights, top, groups, left_out, people, sharpness,
-                  faces.SHARP_ENOUGH), people
+    people, not_counted = without_ignored(people, ignored)
+    result = choose(scores, others, weights, top, groups, left_out, people, sharpness,
+                    faces.SHARP_ENOUGH)
+    return replace(result, ignored=len(not_counted)), people, not_counted
 
 
 @dataclass
@@ -289,9 +297,9 @@ def run(store, folder, settings, watch, model=None):
         found, sharpness = {}, {}
         analysis.people(faces.CURRENT, model, found, step('faces'))
         analysis.face_sharpness(faces.CURRENT, found, sharpness, step('sharpness'))
-        covered, _ = with_everyone(scores, others, settings.weights, settings.top, groups,
-                                   analysis.left_out(sharp_enough), found, sharpness,
-                                   settings.alike)
+        covered, *_ = with_everyone(scores, others, settings.weights, settings.top, groups,
+                                    analysis.left_out(sharp_enough), found, sharpness,
+                                    settings.alike, analysis.ignored_faces(faces.CURRENT))
     return Result(
         decisions=decide.select(analysis.photos, reasons, problems, groups,
                                 scores, settings, covered),

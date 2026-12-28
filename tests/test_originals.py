@@ -105,6 +105,35 @@ def test_people_coverage_changes_nothing_and_exports_no_faces(folder, output, cu
     assert b'face' not in json.dumps(results).encode()
 
 
+def test_ignoring_people_changes_nothing_and_exports_no_faces(folder, output, cull, dedup, rank,
+                                                              export, client, app, model):
+    """Two people are in every photo, and one of them is ignored."""
+    before = snapshot(folder)
+    those = [a_face('someone', (0.1, 0.1, 0.3, 0.8)), a_face('stranger', (0.6, 0.1, 0.3, 0.8))]
+    cull(folder), dedup(folder)
+    app.state['people_coverage'] = True
+    app.run_people(str(folder), faces.CURRENT, lambda bgr: those)
+    ignored = client.get('/api/people').json['people'][1]
+    assert client.post('/api/people/ignore', json={
+        'faces': [{'path': f['path'], 'number': f['number']} for f in ignored],
+        'ignored': True}).json == {'ok': True}
+    rank(folder, model=lambda bgr: those)
+    page = client.get('/api/progress/rank').json['coverage']
+    assert (page['people'], len(page['ignored'])) == (1, 1)
+    results = [export(output, profile) for profile in ('whatsapp-hd', 'originals')]
+    assert snapshot(folder) == before
+
+    exported = [p for p in output.rglob('*') if p.is_file()]
+    assert len(exported) == 8
+    content = b''.join(p.read_bytes() for p in exported) + json.dumps(results).encode()
+    for face in those:
+        assert faces._to_saved(face)['vector'].encode()[:24] not in content
+        assert face.vector[:6].tobytes() not in content
+    assert not any(word in json.dumps(results) for word in ('face', 'ignore'))
+    for original in output.glob('*Original*/*'):
+        assert original.read_bytes() == (folder / original.name.split('_', 1)[1]).read_bytes()
+
+
 @pytest.mark.parametrize('step, reader', [
     ('cull', 'imread_bgr'), ('dedup', 'imread_gray'), ('rank', None), ('people', 'imread_bgr')])
 def test_a_stopped_run(folder, request, app, monkeypatch, step, reader):

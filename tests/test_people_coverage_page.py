@@ -1,6 +1,7 @@
 """People Coverage in Rank on the page, with a fake model."""
 
 import json
+import shutil
 import threading
 import time
 
@@ -68,7 +69,7 @@ def test_the_page_and_the_command_line_select_the_same(folder, client, model, ca
     assert [p['for_coverage'] for p in page['photos']] == [bool(p['detail']) for p in chosen]
     assert document['people'] == {
         'found': page['coverage']['people'], 'covered': page['coverage']['covered'],
-        'not_covered': len(page['coverage']['missing'])}
+        'not_covered': len(page['coverage']['missing']), 'ignored': 0}
 
 
 def test_what_the_page_says(folder, client, model):
@@ -226,7 +227,8 @@ def test_nobody_in_the_photos(tmp_path, client, model):
     standard = god_mode(client, tmp_path / 'photos', topn=2)
     page = start(client, 'rank', tmp_path / 'photos', topn=2, people_coverage=True)
     assert page['photos'] == standard['photos']
-    assert page['coverage'] == {'applied': True, 'people': 0, 'covered': 0, 'missing': []}
+    assert page['coverage'] == {'applied': True, 'people': 0, 'covered': 0, 'ignored': [],
+                                'missing': []}
 
 
 def test_the_models_are_missing(folder, client, app):
@@ -276,3 +278,108 @@ def test_photos_that_only_cull_left_out(tmp_path, client, model):
         start(client, step, tmp_path / 'photos')
     page = start(client, 'rank', tmp_path / 'photos', topn=5, people_coverage=True)
     assert '2.png' in names(page) and page['coverage']['covered'] == 1
+
+
+# --------------------------------------------------------------------- ignored people
+
+def ignore(client, *photos, ignored=True):
+    """Ignore everyone in the People view who is exactly in these photos, or no longer."""
+    answer = client.get('/api/people').json
+    ((*those,),) = [person for person in answer['people'] + answer['ignored']
+                    if tuple(f['name'] for f in person) == photos]
+    response = client.post('/api/people/ignore', json={
+        'faces': [{'path': f['path'], 'number': f['number']} for f in those], 'ignored': ignored})
+    assert response.json == {'ok': True}
+
+
+GREEN = ('red2.png', 'red3.png')
+
+
+@pytest.fixture
+def without_blue(folder):
+    """Now yellow is alone in the photo with the lowest score."""
+    face_photo(folder / 'both.png', 'yellow', seed=19)
+    return folder
+
+
+def test_the_selection_follows_at_once(without_blue, client, model, monkeypatch):
+    folder = without_blue
+    standard = god_mode(client, folder, topn=4)
+    page = start(client, 'rank', folder, topn=4, people_coverage=True)
+    assert 'both.png' in set(names(page)) - set(names(standard))
+    assert page['coverage']['people'] == 3
+    monkeypatch.setattr(images, 'imread_bgr', None)
+    ignore(client, 'both.png')
+    changed = client.get('/api/progress/rank').json
+    (yellow,) = client.get('/api/people').json['ignored']
+    assert 'both.png' not in names(changed) and changed['coverage'] == {
+        'applied': True, 'people': 2, 'covered': 2, 'missing': [], 'ignored': [
+            {**{k: yellow[0][k] for k in ('name', 'path', 'thumb')}, 'reason': 'Ignored'}]}
+    ignore(client, 'both.png', ignored=False)
+    assert client.get('/api/progress/rank').json == page
+    for photos in (('both.png',), GREEN, ('red1.png', *GREEN)):
+        ignore(client, *photos)
+    everyone = client.get('/api/progress/rank').json
+    assert everyone['photos'] == standard['photos'] and len(everyone['coverage']['ignored']) == 3
+    assert {**everyone['coverage'], 'ignored': []} == {
+        'applied': True, 'people': 0, 'covered': 0, 'missing': [], 'ignored': []}
+
+
+@pytest.mark.parametrize('top', [1, 4, 50])
+def test_the_same_selection_as_the_command_line_with_ignored_people(without_blue, client, model,
+                                                                    capsys, top):
+    god_mode(client, without_blue, topn=top, people_coverage=True)
+    ignore(client, 'both.png')
+    page = client.get('/api/progress/rank').json
+    capsys.readouterr()
+    assert cli.main(['run', str(without_blue), '--top', str(top), '--people-coverage',
+                     '--json']) == 0
+    document = json.loads(capsys.readouterr().out)
+    chosen = sorted((p for p in document['photos'] if p['rank']), key=lambda p: p['rank'])
+    assert names(page) == [p['name'] for p in chosen]
+    assert document['people'] == {
+        'found': 3, 'covered': page['coverage']['covered'],
+        'not_covered': len(page['coverage']['missing']), 'ignored': 1}
+    assert len(page['coverage']['ignored']) == 1
+    # Rank also uses it when it runs again.
+    again = start(client, 'rank', without_blue, topn=top, people_coverage=True)
+    assert again['photos'] == page['photos'] and again['coverage'] == page['coverage']
+
+
+def test_the_faces_of_those_who_are_missing(folder, client, model):
+    """Their position is among the people who count."""
+    god_mode(client, folder, topn=6, people_coverage=True)
+    ignore(client, *GREEN)
+    answer = client.get('/api/people').json
+    blue = next(f for person in answer['people'] for f in person
+                if f['name'] == 'both.png' and f['number'] == 0)      # blue is found first
+    page = client.get('/api/progress/rank').json
+    assert missing(page) == [('both.png', 'Only face is blurred')]
+    assert page['coverage']['missing'][0]['thumb'] == blue['thumb']
+    (green,) = page['coverage']['ignored']
+    assert green['name'] in GREEN and client.get(green['thumb']).status_code == 200
+
+
+def test_rank_of_another_folder_is_not_affected(folder, client, model, tmp_path):
+    """It has the same photos."""
+    other = tmp_path / 'other'
+    shutil.copytree(folder, other)
+    page = god_mode(client, other, topn=4, people_coverage=True)
+    start(client, 'people', folder)
+    ignore(client, *GREEN)
+    assert client.get('/api/progress/rank').json == page
+    assert page['coverage']['ignored'] == []
+    start(client, 'people', other)
+    ignore(client, *GREEN)
+    assert len(client.get('/api/progress/rank').json['coverage']['ignored']) == 1
+
+
+def test_the_selection_is_only_made_again_if_who_is_ignored_changed(folder, client, app, model,
+                                                                    monkeypatch):
+    god_mode(client, folder, people_coverage=True)
+    calls, function = [], app.with_everyone
+    monkeypatch.setattr(app, 'with_everyone', lambda *a: calls.append(a) or function(*a))
+    for ignored, count in ((True, 1), (True, 1), (False, 2), (False, 2)):
+        ignore(client, *GREEN, ignored=ignored)
+        client.get('/api/progress/rank'), client.get('/api/progress/rank')
+        assert len(calls) == count

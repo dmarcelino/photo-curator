@@ -47,7 +47,7 @@ from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_pre
                             open_image_pil)
 from curator.measure import CHANGED
 from curator.models import ModelError
-from curator.people import everyone
+from curator.people import everyone, without_ignored
 from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings, Stopped, with_everyone
 from curator.store import TIERS, StoreError, notice, open_store
 
@@ -188,7 +188,8 @@ state = {
     'rank':  {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None,
               'covered': None},
     # `found`: {name: (its Photo, its Faces)}, replaced as a whole when a run ends.
-    'people': {**_blank(), 'found': {}},
+    # `ignored`: {name: the numbers of its faces that the user ignores}, too.
+    'people': {**_blank(), 'found': {}, 'ignored': {}},
     'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
 }
 
@@ -648,8 +649,8 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
 #  RANK
 # --------------------------------------------------------------------------- #
 def with_people(topn):
-    """(what the selection is made from, its Coverage, the people) with People Coverage,
-    or None if it is off or Rank hasn't looked for everyone yet. The page asks often, so
+    """(what the selection is made from, and what with_everyone() returns) with People
+    Coverage, or None if it is off or Rank hasn't looked for everyone yet. The page asks often, so
     the last result is kept until something changes."""
     s = state['rank']
     known = s['people']
@@ -657,7 +658,7 @@ def with_people(topn):
         return None
     removed = frozenset(state['excluded'])
     left_out = known['left_out'] | {Path(path).name for path in removed}
-    made_from = (known, topn, state['alike'], left_out, dict(state['weights']))
+    made_from = (known, topn, state['alike'], left_out, dict(state['weights']), known['ignored'])
     last = s['covered']
     if last and last[0][0] is known and last[0][1:] == made_from[1:]:
         return last
@@ -666,7 +667,7 @@ def with_people(topn):
     s['covered'] = result = (made_from, *with_everyone(
         scores, others, made_from[4], topn, known['groups'], left_out,
         {name: those for name, (_, those) in known['found'].items()}, known['sharpness'],
-        state['alike']))
+        state['alike'], known['ignored']))
     return result
 
 
@@ -717,16 +718,18 @@ def who_appears():
             'People are not taken into account yet.' if s['running'] else
             'People Coverage is not applied, because Rank has not looked for all people yet. '
             'Press Start to do it. What is done already is not done again.')}
-    (known, *_), result, people = covered
+    (known, *_), result, people, ignored = covered
 
     def as_json(person, reason):
-        face = max(people[person], key=lambda f: known['sharpness'].get(f.photo, {f.number: 0})[
+        face = max(person, key=lambda f: known['sharpness'].get(f.photo, {f.number: 0})[
             f.number])
         photo, _ = known['found'][face.photo]
         return {'name': photo.name, 'path': str(photo.path),
-                'thumb': _face_url(photo, face.number), 'reason': WHY_MISSING[reason]}
+                'thumb': _face_url(photo, face.number), 'reason': reason}
     return {'applied': True, 'people': result.people, 'covered': result.covered,
-            'missing': [as_json(*item) for item in sorted(result.missing.items())]}
+            'missing': [as_json(people[person], WHY_MISSING[reason])
+                        for person, reason in sorted(result.missing.items())],
+            'ignored': [as_json(person, 'Ignored') for person in ignored]}
 
 
 def ranking():
@@ -826,16 +829,20 @@ def run_rank(folder, ftype='all', pair='both', model=None):
                     'checking how sharp the faces are in', scored + len(analysis.photos)))
                 with_photos = {name: (analysis.photos[name], those)
                                for name, those in found.items()}
-                state['people']['found'] = with_photos       # so that People shows the same
                 groups = analysis.groups.group_of if analysis.groups else {}
                 can_be_selected = list(analysis.photos if culled is None else culled)
-                s['people'] = {
-                    'found': with_photos, 'sharpness': sharpness,
-                    'groups': {name: c.best for name, c in groups.items()},
-                    'left_out': analysis.left_out(can_be_selected, names),
-                    # For a mark that is changed later.
-                    'left_out_with': lambda marks: decide.left_out(
-                        analysis.photos, can_be_selected, marks, analysis.settings, names)}
+                with _ignore_lock:
+                    ignored = analysis.ignored_faces(faces.CURRENT)
+                    s['people'] = {
+                        'found': with_photos, 'sharpness': sharpness, 'ignored': ignored,
+                        'groups': {name: c.best for name, c in groups.items()},
+                        'left_out': analysis.left_out(can_be_selected, names),
+                        # For a mark that is changed later.
+                        'left_out_with': lambda marks: decide.left_out(
+                            analysis.photos, can_be_selected, marks, analysis.settings, names)}
+                    # So that People shows the same.
+                    state['people'].update(found=with_photos, ignored=ignored,
+                                           src_folder=str(folder))
                 return len(set(analysis.problems) - before)
 
             not_searched = look_for_people() if model else 0
@@ -860,6 +867,11 @@ def run_rank(folder, ftype='all', pair='both', model=None):
 # --------------------------------------------------------------------------- #
 #  PEOPLE
 # --------------------------------------------------------------------------- #
+# Held while the marks of ignored faces are changed or read again, so that a slower request
+# doesn't bring back what a faster one has changed.
+_ignore_lock = threading.Lock()
+
+
 def people_problem():
     """Why People can't be used, or None."""
     try:
@@ -875,7 +887,7 @@ def run_people(folder, entry, model):
     steps, and changes nothing for them."""
     s = state['people']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'found': {}})
+              'found': {}, 'ignored': {}, 'src_folder': str(folder)})
     clock, found = _Clock(), {}
     try:
         with open_store() as store:
@@ -887,8 +899,10 @@ def run_people(folder, entry, model):
                         f"{sum(map(bool, found.values()))} of {len(found)} photos")
 
             def show():
-                s['found'] = {name: (analysis.photos[name], those)
-                              for name, those in found.items()}
+                with _ignore_lock:
+                    s.update(ignored=analysis.ignored_faces(entry),
+                             found={name: (analysis.photos[name], those)
+                                    for name, those in found.items()})
 
             def watch(done, total, photo):
                 if s.get('cancel'):
@@ -1062,13 +1076,16 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .people h2{font-size:15px;margin:22px 0 2px}.people h2:first-child{margin-top:4px}
   .people h2 span{color:var(--accent);margin-left:4px}
   .people p{margin:0 0 10px;font-size:12px;color:var(--muted)}
-  .person{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--border)}
-  .person-label{flex:0 0 84px;font-size:13px;font-weight:600}
+  .person{display:flex;align-items:flex-start;gap:12px;padding:8px 0;border-top:1px solid var(--border)}
+  .person-label{flex:0 0 clamp(84px,14vw,122px);font-size:13px;font-weight:600}
   .person-label span{display:block;font-size:12px;font-weight:400;color:var(--muted)}
-  .show-all{display:none;margin-top:5px;padding:0;border:none;background:none;color:var(--accent);font:inherit;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
-  .show-all:hover,.show-all:focus-visible{text-decoration:underline}
+  .show-all,.ignore{display:block;margin-top:2px;padding:2px 0;border:none;background:none;color:var(--accent);font:inherit;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
+  .show-all{display:none}
+  .show-all:hover,.show-all:focus-visible,.ignore:hover,.ignore:focus-visible{text-decoration:underline}
   .person.long .show-all,.person.open .show-all{display:block}
-  .person.open{align-items:flex-start}
+  .person-label .note{min-height:18px}
+  .single .ignore{width:84px;font-size:11px;text-align:center}
+  .ignored .face img,.face.ignored img{opacity:.35}
   .faces{display:flex;gap:8px;min-width:0;padding:3px}
   .person .faces{flex:1;overflow-x:auto}
   .person.open .faces{flex-wrap:wrap}
@@ -1081,7 +1098,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
   /* who appears in the TOP N */
   .appear{margin-bottom:14px;font-size:13px}
   .appear p{margin:0 0 8px}.appear .muted{color:var(--muted)}
-  .appear .faces{flex-wrap:wrap}
+  .appear .faces{flex-wrap:wrap;align-items:flex-start;max-height:280px;overflow-y:auto;margin-bottom:8px}   /* there can be many */
   .remove-btn{flex:0 0 auto;border:none;background:rgba(220,38,38,.12);color:#dc2626;border-radius:5px;font-size:10px;font-weight:700;padding:2px 7px;cursor:pointer;line-height:1.5}
   .remove-btn:hover{background:#dc2626;color:#fff}
   #removedBox{font-size:12px;color:var(--muted);margin-top:2px}#removedBox a{color:var(--accent);cursor:pointer;text-decoration:underline}
@@ -1259,14 +1276,14 @@ function settingsHTML(step){
   if(step==='people') return `<div class="wgroup"><label for="alike">How alike faces must be <b id="alikeVal">${alike.toFixed(2)}</b></label>
       <input type="range" id="alike" min="${PEOPLE.min}" max="${PEOPLE.max}" step="0.01" value="${alike}">
       <div class="slider-value">Lower = different people can become one · higher = one person can appear as two</div></div>
-      <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, also blurry ones and duplicates. Changes nothing in Cull, Dedup and Rank, unless People Coverage is on in Rank: then this slider also changes the selection.</div>`;
+      <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, also blurry ones and duplicates. Changes nothing in Cull, Dedup and Rank, unless People Coverage is on in Rank: then this slider and the people you ignore also change the selection.</div>`;
   // rank
   return `<div class="sidebar-title" style="margin-bottom:4px">⚖️ Scoring weights</div>
     <div class="panel-box" id="weightPanel"></div>
     <button class="btn-ghost" id="resetWeights" style="margin-top:8px">↺ Recommended defaults</button>
     <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" min="1" max="500" value="50"></div>
     <label class="check"><input type="checkbox" id="peopleCoverage" aria-describedby="coverageHelp"> People Coverage: show everyone</label>
-    <div class="slider-value" id="coverageHelp" style="margin-top:4px">Selects photos so that everyone who is recognised appears, twice if possible. Run Dedup first, so that similar photos count once. Needs people recognition.</div>
+    <div class="slider-value" id="coverageHelp" style="margin-top:4px">Selects photos so that everyone who is recognised appears, twice if possible. You can ignore people in the People tab. Run Dedup first, so that similar photos count once. Needs people recognition.</div>
     <div class="notice" id="coverageProblem" role="status"></div>`;
 }
 function renderWeights(){
@@ -1682,14 +1699,19 @@ function renderAppear(c){
   if(!c)return;
   const say=(text,cls)=>{const p=document.createElement('p');p.textContent=text;if(cls)p.className=cls;box.appendChild(p);};
   if(!c.applied){say('👥 '+c.message);return;}
-  if(!c.people){say('👥 No people were found, so these are the photos with the best scores.');return;}
-  const people=n=>n===1?'1 person':n+' people';
-  if(!c.missing.length)say(c.people===1?'👥 The only person who was recognised appears.':`👥 Everyone who was recognised appears: ${people(c.people)}.`);
-  else say(`👥 ${c.covered} of ${people(c.people)} appear${c.covered===1&&c.people===1?'s':''}. Not covered:`);
-  if(c.missing.length){
+  // Those who are missing come first. The label of each face says why it is here.
+  const list=[...c.missing,...c.ignored],show=()=>{
     const faces=document.createElement('div');faces.className='faces';
-    c.missing.forEach((_,i)=>faces.appendChild(faceButton(c.missing,i,c.missing[i].reason)));
-    box.appendChild(faces);}
+    list.forEach((f,i)=>faces.appendChild(faceButton(list,i,f.reason)).classList.toggle('ignored',i>=c.missing.length));
+    if(list.length)box.appendChild(faces);};
+  if(!c.people){
+    say(`👥 ${c.ignored.length?'You ignore everyone who was recognised':'No people were found'}, so these are the photos with the best scores.`);
+    show();return;}
+  const people=n=>n===1?'1 person':n+' people';
+  const who=c.ignored.length?"you don't ignore":'who was recognised',ignored=c.ignored.length?` You ignore ${people(c.ignored.length)}.`:'';
+  if(!c.missing.length)say((c.people===1?`👥 The only person ${who} appears.`:`👥 Everyone ${who} appears: ${people(c.people)}.`)+ignored);
+  else say(`👥 ${c.covered} of ${people(c.people)} appear${c.covered===1&&c.people===1?'s':''}.${ignored||' Not covered:'}`);
+  show();
   say('People who were not recognised can still be missing.','muted');
 }
 /* ---- people ---- */
@@ -1728,33 +1750,75 @@ window.addEventListener('resize',markLongRows);
 function openRow(row,open){
   row.classList.toggle('open',open);
   const b=row.querySelector('.show-all');b.textContent=open?'Show less':'Show all';b.setAttribute('aria-expanded',open);}
+const isIgnored=person=>person.every(f=>f.ignored);
+/* The button that ignores a person or undoes it. `box` has their faces and gets dimmed; it
+   stays where it is, or the next face would slide under the pointer. `show` says the rest. */
+function ignoreButton(box,person,name,show){
+  const b=document.createElement('button');let busy=false;b.className='ignore';
+  const update=()=>{const on=isIgnored(person);box.classList.toggle('ignored',on);
+    b.textContent=on?'Undo':'Ignore';b.setAttribute('aria-label',on?`Undo: ${name} is ignored`:'Ignore '+name);show(on);};
+  b.onclick=()=>{
+    if(busy)return;
+    const ignored=!isIgnored(person);busy=true;
+    fetch('/api/people/ignore',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ignored,faces:person.map(f=>({path:f.path,number:f.number}))})})
+      .then(r=>r.json()).then(d=>{
+        if(d.error){toast(d.error,'bad');return;}
+        box.style.minHeight=box.getBoundingClientRect().height+'px';      // also if what `show` says gets shorter
+        person.forEach(f=>{f.ignored=ignored;});update();
+        if(box.isConnected)countPeople();
+        // Meanwhile the page has asked for something that depends on it.
+        else if(currentStep==='rank')selectAgain();
+        else if(peopleShown)loadPeople();})
+      .catch(()=>toast("This couldn't be saved. Is Photo Curator still running?",'bad'))
+      .finally(()=>{busy=false;});};
+  update();return b;
+}
+let countPeople=()=>{};   // the numbers in the People view, without those who are ignored
 function renderPeople(d){
   const g=document.getElementById('gallery'),old={};
   peopleShown=true;
   // Rows change with the slider, so an open one is recognised by its faces.
   const open=new Set([...g.querySelectorAll('.person.open .face')].map(b=>b.dataset.src));
   document.getElementById('sPeople').textContent=d.people.length;
-  if(!d.people.length&&!d.partly.length&&!d.small.length){
+  if(!d.people.length&&!d.ignored.length&&!d.partly.length&&!d.small.length){
     g.innerHTML='<div class="empty"><div class="icon">👥</div><div>No faces found</div></div>';return;}
   const add=(parent,tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;
     if(text!=null)e.textContent=text;parent.appendChild(e);return e;};
   // Faces that are already on the page move to their new place without loading again.
   g.querySelectorAll('.face').forEach(b=>old[b.dataset.src]=b);
   const all=document.createElement('div');all.className='people';
-  const heading=(title,count,text)=>{add(all,'h2','',title+' ').appendChild(document.createElement('span')).textContent=count;add(all,'p','',text);};
+  const heading=(title,count,text)=>{const n=add(add(all,'h2','',title+' '),'span','',count);add(all,'p','',text);return n;};
   const face=(parent,list,i,label)=>parent.appendChild(faceButton(list,i,label,old));
-  const several=d.people.filter(p=>p.length>1),once=d.people.slice(several.length).map(p=>p[0]);
+  const rows=(people,first)=>people.forEach((p,k)=>{
+    const name='Person '+(first+k),row=add(all,'div','person'),label=add(row,'div','person-label',name);
+    add(label,'span','',p.length+' photos');
+    const more=add(label,'button','show-all');more.title='Faces of '+name;
+    more.onclick=()=>{openRow(row,!row.classList.contains('open'));markLongRows();};
+    const note=document.createElement('span');note.className='note';
+    label.append(ignoreButton(row,p,name,on=>{const n=p.filter(f=>f.ignored).length;
+      note.textContent=on?'Ignored':n?`${n} of ${p.length} faces ignored`:'';}),note);
+    const strip=add(row,'div','faces');p.forEach((_,i)=>face(strip,p,i));
+    openRow(row,p.some(f=>open.has(f.thumb)));});
+  const singles=(people,first)=>{const box=add(all,'div','faces'),list=people.map(p=>p[0]);
+    people.forEach((p,i)=>{
+      const name='Person '+(first+i),single=add(box,'div','single'),b=face(single,list,i,name);
+      single.appendChild(ignoreButton(single,p,name,on=>faceButton(list,i,on?'Ignored':name,{[p[0].thumb]:b})));});};
+  const split=people=>[people.filter(p=>p.length>1),people.filter(p=>p.length===1)];
+  const [several,once]=split(d.people),[severalIgnored,onceIgnored]=split(d.ignored),counts=[];
   if(several.length){
-    heading('In several photos',several.length,'Each row is one person. Select a face to open its photo.');
-    several.forEach((p,k)=>{const row=add(all,'div','person'),label=add(row,'div','person-label','Person '+(k+1));
-      add(label,'span','',p.length+' photos');
-      const more=add(label,'button','show-all');more.title='Faces of person '+(k+1);
-      more.onclick=()=>{openRow(row,!row.classList.contains('open'));markLongRows();};
-      const strip=add(row,'div','faces');p.forEach((_,i)=>face(strip,p,i));
-      openRow(row,p.some(f=>open.has(f.thumb)));});}
+    counts.push([heading('In several photos',several.length,'Each row is one person. Select a face to open its photo.'),several,false]);
+    rows(several,1);}
   if(once.length){
-    heading('In one photo',once.length,'Each face is one person who was not recognised in another photo.');
-    const box=add(all,'div','faces');once.forEach((_,i)=>face(box,once,i,'Person '+(several.length+i+1)));}
+    counts.push([heading('In one photo',once.length,'Each face is one person who was not recognised in another photo.'),once,false]);
+    singles(once,several.length+1);}
+  if(d.ignored.length){
+    counts.push([heading('Ignored',d.ignored.length,"People Coverage selects no photos for them. Someone counts again when a face that you didn't ignore joins theirs."),d.ignored,true]);
+    rows(severalIgnored,d.people.length+1);
+    if(onceIgnored.length)singles(onceIgnored,d.people.length+severalIgnored.length+1);}
+  countPeople=()=>{
+    counts.forEach(([n,people,ignored])=>{n.textContent=people.filter(p=>isIgnored(p)===ignored).length;});
+    document.getElementById('sPeople').textContent=[...d.people,...d.ignored].filter(p=>!isIgnored(p)).length;};
   if(d.partly.length){
     heading('Only partly visible',d.partly.length,'Faces at the edge of a photo that are not alike enough to one that is completely visible. They can be of a person above, and the same person can be in here more than once.');
     const box=add(all,'div','faces');d.partly.forEach((_,i)=>face(box,d.partly,i));}
@@ -2306,23 +2370,63 @@ def api_people_problem():
 @app.route('/api/people')
 def api_people():
     """The people in the photos of the last run, with how `alike` their faces must
-    be. Only compares what is in memory, so the page can ask whenever that changes."""
+    be, and separately those whom the user ignores. Only compares what is in memory, so
+    the page can ask whenever that changes."""
     entry = faces.CURRENT
     alike = request.args.get('alike', entry.alike, type=float)
     problem = _alike_problem(alike)
     if problem:
         return jsonify({'error': problem}), 400
-    found = state['people']['found']
+    found, marks = state['people']['found'], state['people']['ignored']
     people, partly, small = everyone({name: those for name, (_, those) in found.items()},
                                      alike, entry.smallest)
+    people, ignored = without_ignored(people, marks)
 
     def as_json(sample):
         photo, _ = found[sample.photo]
-        return {'name': photo.name, 'path': str(photo.path),
+        return {'name': photo.name, 'path': str(photo.path), 'number': sample.number,
+                'ignored': sample.number in marks.get(sample.photo, ()),
                 'thumb': _face_url(photo, sample.number)}
     return jsonify({'people': [[as_json(s) for s in person] for person in people],
+                    'ignored': [[as_json(s) for s in person] for person in ignored],
                     'partly': [as_json(s) for s in partly],
                     'small': [as_json(s) for s in small]})
+
+
+@app.route('/api/people/ignore', methods=['POST'])
+def api_ignore_people():
+    """Ignore `faces` that the People view shows, or no longer. The page names the faces
+    and not a person, because the slider can have changed who is a person meanwhile."""
+    data = request.get_json() or {}
+    asked, ignored = data.get('faces'), data.get('ignored')
+    if not isinstance(asked, list) or not asked or not isinstance(ignored, bool):
+        return jsonify({'error': 'Say which faces, and whether to ignore them'}), 400
+    those = [_known_face(face) for face in asked]
+    if None in those:
+        return jsonify({'error': 'Photo Curator no longer has these faces. '
+                                 'Please run People again'}), 404
+    entry = faces.CURRENT
+    try:
+        with _ignore_lock, open_store() as store:
+            store.set_ignored(those, entry.step, entry.version, ignored)
+            # The selection follows at once. Each has its own folder: they can differ.
+            for known, folder in ((state['people'], state['people']['src_folder']),
+                                  (state['rank']['people'], state['rank'].get('src_folder'))):
+                if known:
+                    known['ignored'] = store.ignored_faces(folder, entry.step, entry.version)
+    except StoreError as e:
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'ok': True})
+
+
+def _known_face(face):
+    """(its Photo, its number) of a face in the People view that a request names, or None."""
+    face = face if isinstance(face, dict) else {}
+    path, number = face.get('path'), face.get('number')
+    if not isinstance(path, str) or type(number) is not int:
+        return None
+    photo, those = state['people']['found'].get(Path(path).name, (None, []))
+    return (photo, number) if 0 <= number < len(those) and str(photo.path) == path else None
 
 
 @app.route('/api/weights', methods=['POST'])
