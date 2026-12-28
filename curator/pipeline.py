@@ -9,7 +9,7 @@ decide.py. It doesn't depend on how many photos are measured at the same time ei
 import os
 import threading
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from itertools import islice
 from typing import Optional
@@ -97,9 +97,17 @@ class Analysis:
                 watch(done, len(names), self.photos[name])
                 for other in islice(coming, most - len(taken_on)):
                     taken_on.append(self._start(pool, unless_failed, other))
-                use(name, taken_on.popleft().result())
+                use(name, self._result(taken_on.popleft()))
         finally:
             pool.shutdown(cancel_futures=True)
+
+    @staticmethod
+    def _result(photo):
+        # On Windows, Python can't react to Ctrl-C while it waits for another thread. So
+        # wait a moment at a time, or a second Ctrl-C has no effect before the photo is done.
+        while not photo.done():
+            wait([photo], timeout=0.1)
+        return photo.result()
 
     @staticmethod
     def _start(pool, work, name):
