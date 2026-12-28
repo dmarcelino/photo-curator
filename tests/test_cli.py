@@ -145,6 +145,7 @@ def test_every_option_is_used(folder, as_json):
     assert document['settings'] == {
         'strictness': 0.6, 'adaptive': False, 'rescue': False, 'similarity': 0.95,
         'type': 'ext:jpg', 'pairs': 'raw', 'top': 2, 'profile': 'originals',
+        'people_coverage': False, 'alike': 0.4,
         'weights': {**DEFAULT_WEIGHTS, 'sharpness': 50, 'color': 0}}
     assert len(selected(document)) == 2
     assert reasons(document)['phone.heic'] == 'other type'
@@ -159,7 +160,8 @@ def test_every_option_is_used(folder, as_json):
     (['--type', 'ext:gif'], 'ext:nef'), (['--pairs', 'none'], '--pairs'),
     (['--weight', 'sharpness=51'], 'from 0 to 50'), (['--weight', 'taste=3'], 'aesthetic'),
     (['--profile', 'tiktok'], 'whatsapp-hd'), (['--output', 'missing'], 'does not exist'),
-    (['--output', ''], 'output folder')])
+    (['--output', ''], 'output folder'), (['--alike', '0.5'], '--people-coverage'),
+    (['--people-coverage', '--alike', '0.29'], 'from 0.3 to 0.6')])
 def test_wrong_options_are_refused_first(folder, command, monkeypatch, options, message):
     monkeypatch.setattr(measure, '_STEPS', {})        # measuring would fail
     code, out, err = command('run', folder, *options, '--json')

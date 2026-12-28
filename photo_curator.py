@@ -14,7 +14,9 @@ Ranking Studio:
              Remove/Restore from both the grid and the lightbox.
 
 PEOPLE is separate from these steps: it shows who is in which photos of the
-folder, and needs model files that are installed with the command line.
+folder, and needs model files that are installed with the command line. With
+People Coverage, which is off by default, Rank also looks for people and selects
+photos so that everyone appears.
 
 Steps feed each other: Rank uses Dedup survivors if present, else Cull
 survivors, else the whole folder. "Blurry" and "duplicate" are only labels: the
@@ -37,7 +39,7 @@ from urllib.parse import quote
 from flask import Flask, render_template_string, request, jsonify, send_file, abort
 from PIL import Image, ImageOps
 
-from curator import decide, faces, folders, images, models
+from curator import coverage, decide, faces, folders, images, models
 from curator.decide import CATEGORIES, weighted_overall
 from curator.export import PROFILES, export_photos, output_problem
 from curator.folders import IMG_EXTS, RECENTS_FILE, THUMB_DIR, fmt_of, ftype_label
@@ -45,8 +47,8 @@ from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_pre
                             open_image_pil)
 from curator.measure import CHANGED
 from curator.models import ModelError
-from curator.people import Sample, grouped
-from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings, Stopped
+from curator.people import everyone
+from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings, Stopped, with_everyone
 from curator.store import TIERS, StoreError, notice, open_store
 
 logging.basicConfig(level=logging.INFO)
@@ -176,10 +178,15 @@ state = {
     'weights': dict(DEFAULT_WEIGHTS),
     'topn': 50,
     'excluded': set(),
+    'people_coverage': False,
+    'alike': faces.CURRENT.alike,
     'cull':  {**_blank(), 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': []},
     'dedup': {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None},
     # `scores` are of the photos that can be in the TOP N, `left_out` of the others.
-    'rank':  {**_blank(), 'scores': [], 'left_out': [], 'total': 0},
+    # `people` is what People Coverage needs, once it is complete, and `covered` the
+    # last selection made with it.
+    'rank':  {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None,
+              'covered': None},
     # `found`: {name: (its Photo, its Faces)}, replaced as a whole when a run ends.
     'people': {**_blank(), 'found': {}},
     'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
@@ -640,13 +647,41 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
 # --------------------------------------------------------------------------- #
 #  RANK
 # --------------------------------------------------------------------------- #
-def build_topn(weights=None, topn=None):
-    weights = weights or state['weights']
+def with_people(topn):
+    """(what the selection is made from, its Coverage, the people) with People Coverage,
+    or None if it is off or Rank hasn't looked for everyone yet. The page asks often, so
+    the last result is kept until something changes."""
+    s = state['rank']
+    known = s['people']
+    if not state['people_coverage'] or not known:
+        return None
+    removed = frozenset(state['excluded'])
+    left_out = known['left_out'] | {Path(path).name for path in removed}
+    made_from = (known, topn, state['alike'], left_out, dict(state['weights']))
+    last = s['covered']
+    if last and last[0][0] is known and last[0][1:] == made_from[1:]:
+        return last
+    scores = [x for x in s['scores'] if x.path not in removed]
+    others = s['left_out'] + [x for x in s['scores'] if x.path in removed]
+    s['covered'] = result = (made_from, *with_everyone(
+        scores, others, made_from[4], topn, known['groups'], left_out,
+        {name: those for name, (_, those) in known['found'].items()}, known['sharpness'],
+        state['alike']))
+    return result
+
+
+def build_topn(topn=None):
     topn = topn or state['topn']
-    excluded = state['excluded']
-    scores = [s for s in state['rank']['scores'] if s.path not in excluded]
+    rank_state, weights, excluded = state['rank'], state['weights'], state['excluded']
+    covered = with_people(topn)
+    if covered:
+        by_name = {s.filename: s for s in rank_state['scores'] + rank_state['left_out']}
+        top = [by_name[name] for name in covered[1].selected]
+    else:
+        top = decide.ranked([s for s in rank_state['scores'] if s.path not in excluded],
+                            weights)[:topn]
     out = []
-    for rank, s in enumerate(decide.ranked(scores, weights)[:topn], 1):
+    for rank, s in enumerate(top, 1):
         ov = weighted_overall(s, weights)
         out.append({
             'name': s.filename, 'path': s.path, 'thumb': thumb_url(s.path),
@@ -659,14 +694,52 @@ def build_topn(weights=None, topn=None):
                        'Dynamic range': round(s.dynamic_range), 'Tonal range': round(s.tonal),
                        'White balance': round(s.white_balance), 'Noise (clean)': round(s.noise),
                        'Colorfulness': round(s.colorfulness), 'Color harmony': round(s.harmony)},
+            'for_coverage': bool(covered) and s.filename in covered[1].chosen,
+            'blurred_face': bool(covered) and s.filename in covered[1].blurred,
         })
     return out
 
 
-def run_rank(folder, ftype='all', pair='both'):
+WHY_MISSING = {coverage.NO_PLACE: 'No place left', coverage.BLURRED: 'Only face is blurred',
+               coverage.LEFT_OUT: 'You left out their photos',
+               coverage.UNREADABLE: "Photo couldn't be read"}
+
+
+def who_appears():
+    """For the page: who appears in the TOP N, or why that isn't known. None without
+    People Coverage, or if nothing was ranked."""
+    s = state['rank']
+    if not state['people_coverage'] or not (s['running'] or s['scores'] or s['left_out']):
+        return None
+    covered = with_people(state['topn'])
+    if not covered:
+        return {'applied': False, 'message': (
+            'People are not taken into account yet.' if s['running'] else
+            'People Coverage is not applied, because Rank has not looked for all people yet. '
+            'Press Start to do it. What is done already is not done again.')}
+    (known, *_), result, people = covered
+
+    def as_json(person, reason):
+        face = max(people[person], key=lambda f: known['sharpness'].get(f.photo, {f.number: 0})[
+            f.number])
+        photo, _ = known['found'][face.photo]
+        return {'name': photo.name, 'path': str(photo.path),
+                'thumb': _face_url(photo, face.number), 'reason': WHY_MISSING[reason]}
+    return {'applied': True, 'people': result.people, 'covered': result.covered,
+            'missing': [as_json(*item) for item in sorted(result.missing.items())]}
+
+
+def ranking():
+    return {'photos': build_topn(), 'coverage': who_appears()}
+
+
+def run_rank(folder, ftype='all', pair='both', model=None):
+    """With the loaded model of faces.CURRENT, it also finds out what People Coverage
+    needs."""
     s = state['rank']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'scores': [], 'left_out': [], 'total': 0, 'src_folder': str(folder)})
+              'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
+              'src_folder': str(folder)})
     state['excluded'] = set()
     clock = _Clock()
     try:
@@ -702,7 +775,7 @@ def run_rank(folder, ftype='all', pair='both'):
             if culled is not None:
                 skip.update(state['cull']['unread'])
             others = [name for name in analysis.photos if name not in skip]
-            everything = len(names) + len(others)
+            everything = len(names) + len(others) + (2 * len(analysis.photos) if model else 0)
             s['total'] = len(names)
 
             def watch(done, total, photo):
@@ -721,17 +794,57 @@ def run_rank(folder, ftype='all', pair='both'):
                             f"elapsed {clock.elapsed()}")
                     raise Stopped
                 s['progress'] = int((len(names) + done + 1) / everything * 100)
-                _say(s, f"{'Your TOP photos are final' if names else 'No images to rank'} · "
+                final = ('People are not taken into account yet' if model
+                         else 'Your TOP photos are final' if names else 'No images to rank')
+                _say(s, f"{final} · "
                         f"also scoring the photos that are left out: {photo.name} ({done+1}/{total}) · "
                         f"elapsed {clock.elapsed()} · "
                         f"ETA {clock.eta(len(names) + done, everything)}")
 
             analysis.rank(names, s['scores'], watch)
             analysis.rank_others(others, s['left_out'], watch_others)
+
+            def look_for_people():
+                before, found, sharpness = set(analysis.problems), {}, {}
+                scored = len(names) + len(others)
+
+                def watching(text, start):
+                    def watch_people(done, total, photo):
+                        if s.get('cancel'):
+                            _say(s, f"Stopped · ranked {len(s['scores'])} {chain} · People "
+                                    f"Coverage is not applied · {text} {done} of {total} photos "
+                                    f"· elapsed {clock.elapsed()}")
+                            raise Stopped
+                        s['progress'] = int((start + done + 1) / everything * 100)
+                        _say(s, f"People are not taken into account yet · {text} {photo.name} "
+                                f"({done+1}/{total}) · elapsed {clock.elapsed()} · "
+                                f"ETA {clock.eta(start + done, everything)}")
+                    return watch_people
+                analysis.people(faces.CURRENT, model, found, watching(
+                    'looking for faces in', scored))
+                analysis.face_sharpness(faces.CURRENT, found, sharpness, watching(
+                    'checking how sharp the faces are in', scored + len(analysis.photos)))
+                with_photos = {name: (analysis.photos[name], those)
+                               for name, those in found.items()}
+                state['people']['found'] = with_photos       # so that People shows the same
+                groups = analysis.groups.group_of if analysis.groups else {}
+                can_be_selected = list(analysis.photos if culled is None else culled)
+                s['people'] = {
+                    'found': with_photos, 'sharpness': sharpness,
+                    'groups': {name: c.best for name, c in groups.items()},
+                    'left_out': analysis.left_out(can_be_selected, names),
+                    # For a mark that is changed later.
+                    'left_out_with': lambda marks: decide.left_out(
+                        analysis.photos, can_be_selected, marks, analysis.settings, names)}
+                return len(set(analysis.problems) - before)
+
+            not_searched = look_for_people() if model else 0
             s['progress'] = 100
-            if names:
+            if names or (model and s['left_out']):
                 _say(s, f"Done · ranked {len(s['scores'])} {chain} · elapsed {clock.elapsed()}"
-                        f"{_changed(analysis)}")
+                        + (f" · couldn't look for faces in {not_searched} "
+                           f"photo{'' if not_searched == 1 else 's'}" if not_searched else '')
+                        + _changed(analysis))
             else:
                 _say(s, 'No images to rank' if analysis.settings.type == 'all'
                      else f'No {ftype_label(ftype)} images to rank')
@@ -818,10 +931,13 @@ _face_lock = threading.Lock()     # the faces of a photo are asked for all at on
 
 
 def face_file(path, number, size=160):
-    """A thumbnail of a face that People found in the photo, or None. The first
+    """A thumbnail of a face that People or Rank found in the photo, or None. The first
     request for a photo makes those of all its faces, because decoding is slow."""
-    photo, those = state['people']['found'].get(Path(path).name, (None, []))
-    if not 0 <= number < len(those) or str(photo.path) != path:
+    for found in (state['people']['found'], (state['rank']['people'] or {}).get('found', {})):
+        photo, those = found.get(Path(path).name, (None, []))
+        if 0 <= number < len(those) and str(photo.path) == path:
+            break
+    else:
         return None
     key = hashlib.md5(f'{path}:{photo.mtime}:{faces.CURRENT.step}:'
                       f'{faces.CURRENT.version}'.encode()).hexdigest()
@@ -934,6 +1050,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .rank-num{position:absolute;top:6px;left:6px;background:var(--accent);color:#fff;min-width:24px;height:24px;padding:0 6px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;z-index:5}
   .badge{position:absolute;top:6px;right:6px;color:#fff;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700;z-index:5}
   .badge.good{background:var(--good)} .badge.bad{background:var(--bad)}
+  .badge.cover{background:#7c3aed}
   .status-toggle{position:absolute;bottom:34px;right:6px;z-index:6;border:none;border-radius:5px;padding:4px 8px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(0,0,0,.62);color:#fff}
   .status-toggle:hover{background:rgba(0,0,0,.85)}
   .photo-img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
@@ -961,6 +1078,10 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .face:hover img,.face:focus-visible img{box-shadow:0 0 0 3px var(--accent)}
   .face:focus{outline:none}
   .command{display:inline-block;padding:9px 13px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;user-select:all}
+  /* who appears in the TOP N */
+  .appear{margin-bottom:14px;font-size:13px}
+  .appear p{margin:0 0 8px}.appear .muted{color:var(--muted)}
+  .appear .faces{flex-wrap:wrap}
   .remove-btn{flex:0 0 auto;border:none;background:rgba(220,38,38,.12);color:#dc2626;border-radius:5px;font-size:10px;font-weight:700;padding:2px 7px;cursor:pointer;line-height:1.5}
   .remove-btn:hover{background:#dc2626;color:#fff}
   #removedBox{font-size:12px;color:var(--muted);margin-top:2px}#removedBox a{color:var(--accent);cursor:pointer;text-decoration:underline}
@@ -1069,6 +1190,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
     </div>
     <div class="filter-bar" id="filterBar" style="display:none"></div>
     <div class="pager" id="pager" style="display:none"></div>
+    <div class="appear" id="appear" role="status" style="display:none"></div>
     <div class="gallery" id="gallery"><div class="empty"><div class="icon">🎞️</div><div>Pick a folder, then Start</div></div></div>
   </div>
 </div>
@@ -1107,7 +1229,10 @@ const CATCOLORS=CATS.map((_,i)=>catColor(i,CATS.length));
 const DEFAULTS={aesthetic:30,composition:22,technical:20,sharpness:16,color:12};
 let weights={...DEFAULTS};
 const PEOPLE={{ people|tojson }};
+let topn=50, peopleCoverage=false, rankedFolder=null;   // rankedFolder: what Rank finished with
 let alike=PEOPLE.alike, alikeTimer=null, peopleRequest=0, peopleShown=false;
+let peopleFolder=null;   // whose faces are all known, from People or from Rank
+let runFolder=null, runCoverage=false;   // of the step that runs: both can change meanwhile
 
 /* theme */
 const tt=document.getElementById('themeToggle');
@@ -1134,12 +1259,15 @@ function settingsHTML(step){
   if(step==='people') return `<div class="wgroup"><label for="alike">How alike faces must be <b id="alikeVal">${alike.toFixed(2)}</b></label>
       <input type="range" id="alike" min="${PEOPLE.min}" max="${PEOPLE.max}" step="0.01" value="${alike}">
       <div class="slider-value">Lower = different people can become one · higher = one person can appear as two</div></div>
-      <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, also blurry ones and duplicates. Changes nothing in Cull, Dedup and Rank.</div>`;
+      <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, also blurry ones and duplicates. Changes nothing in Cull, Dedup and Rank, unless People Coverage is on in Rank: then this slider also changes the selection.</div>`;
   // rank
   return `<div class="sidebar-title" style="margin-bottom:4px">⚖️ Scoring weights</div>
     <div class="panel-box" id="weightPanel"></div>
     <button class="btn-ghost" id="resetWeights" style="margin-top:8px">↺ Recommended defaults</button>
-    <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" min="1" max="500" value="50"></div>`;
+    <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" min="1" max="500" value="50"></div>
+    <label class="check"><input type="checkbox" id="peopleCoverage" aria-describedby="coverageHelp"> People Coverage: show everyone</label>
+    <div class="slider-value" id="coverageHelp" style="margin-top:4px">Selects photos so that everyone who is recognised appears, twice if possible. Run Dedup first, so that similar photos count once. Needs people recognition.</div>
+    <div class="notice" id="coverageProblem" role="status"></div>`;
 }
 function renderWeights(){
   const wp=document.getElementById('weightPanel'); if(!wp)return;
@@ -1148,10 +1276,34 @@ function renderWeights(){
   CATS.forEach(([k])=>{const el=document.getElementById('w_'+k);
     el.oninput=()=>{weights[k]=parseInt(el.value);document.getElementById('wv_'+k).textContent=el.value;scheduleReweight();};});
 }
-function scheduleReweight(){clearTimeout(weightTimer);weightTimer=setTimeout(()=>{
-  fetch('/api/weights',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({weights,topn:parseInt((document.getElementById('topn')||{}).value)||50})})
-    .then(r=>r.json()).then(d=>renderRank(d.photos||[]));},140);}
+function scheduleReweight(){clearTimeout(weightTimer);weightTimer=setTimeout(selectAgain,140);}
+/* Everything that changes the selection without measuring anything. Resolves to whether
+   the app has it. */
+let selectRequest=0, selecting=Promise.resolve(true);
+function selectAgain(){
+  clearTimeout(weightTimer);weightTimer=null;
+  const n=++selectRequest;
+  return selecting=fetch('/api/weights',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({weights,topn,people_coverage:peopleCoverage,alike})})
+    .then(r=>r.json()).then(d=>{
+      if(n!==selectRequest||currentStep!=='rank')return !d.error;   // outdated
+      if(d.error){toast(d.error,'bad');return false;}
+      // Keep the explanation of the step if this folder wasn't ranked: the app still has
+      // the ranking of the folder before.
+      if(!document.querySelector('#gallery .photo-card')&&(!d.photos.length||folder!==rankedFolder))return true;
+      renderRanking(d);
+      if(!isRunning)showExportControls(d.photos.length>0);
+      return true;})
+    .catch(()=>{toast("The selection couldn't be updated. Is Photo Curator still running?",'bad');return false;});
+}
+/* Without the model files, say what to install. Returns whether they are missing. */
+async function checkCoverage(){
+  if(!peopleCoverage)return false;
+  const d=await fetch('/api/people/problem').then(r=>r.json()), box=document.getElementById('coverageProblem');
+  if(box&&peopleCoverage)box.innerHTML=d.problem?`⚠️ ${esc(d.problem)} Install it with this command, and then press <b>Start</b>:<br><code>${esc(PEOPLE.install)}</code>`:'';
+  if(box&&d.problem)box.scrollIntoView({block:'nearest'});
+  return !!d.problem;
+}
 function applyStepStats(){
   // Show only the stat rows relevant to the current step so irrelevant zeros
   // (e.g. Sharp/Blurry/Unique while Ranking) don't look like errors.
@@ -1170,6 +1322,14 @@ function renderSettings(){
   if(al)al.oninput=()=>{alike=parseFloat(al.value);document.getElementById('alikeVal').textContent=alike.toFixed(2);
     clearTimeout(alikeTimer);if(peopleShown)alikeTimer=setTimeout(loadPeople,140);};
   if(currentStep==='rank'){renderWeights();
+    const tn=document.getElementById('topn'),pc=document.getElementById('peopleCoverage');
+    tn.value=topn;
+    tn.oninput=()=>{const n=Number(tn.value);if(Number.isInteger(n)&&n>=1&&n<=500){topn=n;scheduleReweight();}};
+    tn.onchange=()=>{tn.value=topn;};      // what isn't a number from 1 to 500 doesn't count
+    pc.checked=peopleCoverage;
+    pc.onchange=()=>{peopleCoverage=pc.checked;document.getElementById('coverageProblem').innerHTML='';
+      checkCoverage();selectAgain();};
+    checkCoverage();
     const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights={...DEFAULTS};renderWeights();scheduleReweight();};}
 }
 
@@ -1185,7 +1345,10 @@ function activateStep(step){
   gPage=0;lastGallerySig='';gItems=[];document.getElementById('pager').style.display='none';
   setupFilterBar();
   peopleShown=false;
-  if(step==='people')checkPeople();
+  renderAppear(null);
+  if(step==='people'){if(folder&&folder===peopleFolder)loadPeople();else checkPeople();}
+  // The slider in People can have changed who counts as one person.
+  if(step==='rank'&&peopleCoverage&&!godMode&&folder===rankedFolder)selectAgain();
 }
 /* step tabs (blocked while a step is running) */
 document.querySelectorAll('.step').forEach(t=>t.onclick=()=>{
@@ -1260,7 +1423,7 @@ function setStartBtn(running){
   startBtn.classList.toggle('stopping',running);
 }
 function startStep(step){
-  runningStep=step;
+  runningStep=step;runFolder=folder;runCoverage=peopleCoverage;
   document.getElementById('progressWrap').style.display='block';
   document.getElementById('gallery').innerHTML='';
   lastRankSig='';lastCullSig='';renderedCount=0;photoIdx=0;lastStep=step;
@@ -1269,6 +1432,9 @@ function startStep(step){
   setRemoved(0);
   setStartBtn(true);
   peopleShown=false;
+  renderAppear(null);
+  if(step==='people')peopleFolder=null;else rankedFolder=null;
+  selectRequest++;                         // an answer about the last ranking is outdated
   if(step==='people')document.getElementById('sPeople').textContent=0;
   // Settings come from the active step's panel (activateStep switched it first).
   const opt=document.getElementById('opt');
@@ -1283,7 +1449,7 @@ function startStep(step){
       adaptive:ad?ad.checked:true, rescue:rs?rs.checked:true,
       ftype:step==='cull'?'all':cullType,
       pair:step==='cull'?'both':pairMode,
-      topn:parseInt((document.getElementById('topn')||{}).value)||50})})
+      topn,people_coverage:peopleCoverage,alike})})
     .then(r=>r.json()).then(d=>{
       if(d.error)refuseStep(step,d.error);
       else setTimeout(()=>poll(step),200);});
@@ -1293,6 +1459,7 @@ function refuseStep(step,reason){   /* the run never started */
   document.getElementById('progressWrap').style.display='none';
   document.getElementById('gallery').innerHTML=emptyHTML(step);
   if(step==='people')checkPeople();
+  if(step==='rank')checkCoverage();
   setStartBtn(false);runningStep=null;
   if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
 }
@@ -1314,6 +1481,12 @@ function setGodBtn(on){ godBtn.textContent=on?'■ Stop God Mode':'⚡ God Mode 
 async function godRun(){
   if(!folder){toast('Pick a folder first','bad');return;}
   if(isRunning){toast('Stop the current step first.','bad');return;}
+  // Else the user would only find out after Cull and Dedup.
+  if(await checkCoverage()){
+    activateStep('rank');
+    toast('People Coverage needs people recognition, which can\'t be used. Nothing was started.','bad');
+    return;}
+  if(isRunning||godMode)return;
   godMode=true;godAbort=false;setGodBtn(true);startBtn.disabled=true;
   try{
     for(const step of ['cull','dedup','rank']){
@@ -1342,7 +1515,7 @@ function poll(step){
     if('groups'in st)document.getElementById('sGroups').textContent=st.groups;
     if('faces'in st)document.getElementById('sFaces').textContent=st.faces;
     if(step==='people'){if(!d.running)loadPeople();}
-    else if(step==='rank')renderRank(d.photos||[]);
+    else if(step==='rank')renderRanking(d);
     else if(step==='cull')renderCullStep(d.photos||[]);
     else renderGallery(d.photos||[]);
     if(d.running)setTimeout(()=>poll(step),300);
@@ -1351,7 +1524,8 @@ function poll(step){
       // N (x%) / Soft … / Blurry …") instead of hiding it.
       document.getElementById('progressFill').style.width='100%';
       setStartBtn(false);runningStep=null;
-      if(step==='rank'&&photos.length)showExportControls(true);
+      if(d.progress===100&&(step==='people'||step==='rank'&&runCoverage))peopleFolder=runFolder;
+      if(step==='rank'){rankedFolder=runFolder;if(photos.length)showExportControls(true);}
       // God mode: let the orchestrator advance to the next step.
       if(godResolve){const r=godResolve;godResolve=null;r();}}
   });
@@ -1469,8 +1643,12 @@ function updatePager(){
   document.getElementById('pgPrev').onclick=()=>{if(gPage>0){gPage--;lastGallerySig='';renderGallery(gItems);window.scrollTo(0,0);}};
   document.getElementById('pgNext').onclick=()=>{if(gPage<pages-1){gPage++;lastGallerySig='';renderGallery(gItems);window.scrollTo(0,0);}};
 }
+const COVER_LABEL=p=>[p.for_coverage?'For coverage':'',p.blurred_face?'Blurred face':''].filter(Boolean).join(' · ');
+const COVER_TITLE=p=>[p.for_coverage?'Selected so that everyone appears':'',
+  p.blurred_face?'Someone has no sharper face in another photo':''].filter(Boolean).join('. ');
 function rankCard(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
   return `<div class="photo-card kept" data-i="${idx}" data-path="${path}"><div class="rank-num">${p.rank!=null?p.rank:idx+1}</div>
+    <div class="badge cover" title="${COVER_TITLE(p)}"${COVER_LABEL(p)?'':' hidden'}>${COVER_LABEL(p)}</div>
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
     <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span>
       <button class="remove-btn" data-path="${path}" title="Remove from ranking (does not delete the file)">✕ Remove</button></div>
@@ -1479,19 +1657,53 @@ function renderRank(items){
   photos=items;const g=document.getElementById('gallery');
   if(lastStep!==currentStep){g.innerHTML='';lastRankSig='';lastStep=currentStep;}
   if(!items.length){g.innerHTML=EMPTY;lastRankSig='';return;}
-  const sig=items.map(p=>p.rank+':'+p.path).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
+  const sig=items.map(p=>p.rank+':'+p.path+':'+COVER_LABEL(p)).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
   const emp=g.querySelector('.empty');if(emp)emp.remove();
   const existing={};g.querySelectorAll('.photo-card').forEach(n=>existing[n.dataset.path]=n);
   const frag=document.createDocumentFragment();
   items.forEach((p,idx)=>{let node=existing[p.path];
     if(node){const rn=node.querySelector('.rank-num');if(rn)rn.textContent=p.rank!=null?p.rank:idx+1;
-      const sc=node.querySelector('.photo-score');if(sc)sc.textContent=p.score;node.dataset.i=idx;delete existing[p.path];}
+      const sc=node.querySelector('.photo-score');if(sc)sc.textContent=p.score;
+      const cv=node.querySelector('.badge.cover');cv.textContent=COVER_LABEL(p);cv.title=COVER_TITLE(p);cv.hidden=!COVER_LABEL(p);
+      node.dataset.i=idx;delete existing[p.path];}
     else{const w=document.createElement('div');w.innerHTML=rankCard(p,idx);node=w.firstElementChild;}
     frag.appendChild(node);});
   Object.values(existing).forEach(n=>n.remove());g.appendChild(frag);
   document.getElementById('sShowing').textContent=items.length;
 }
+function renderRanking(d){renderRank(d.photos||[]);renderAppear(d.coverage);}
+/* Who appears in the TOP N, and the faces of those who don't. */
+let appearSig='';
+function renderAppear(c){
+  const box=document.getElementById('appear'),sig=JSON.stringify(c||null);
+  box.style.display=c?'block':'none';
+  if(sig===appearSig)return;
+  appearSig=sig;box.replaceChildren();
+  if(!c)return;
+  const say=(text,cls)=>{const p=document.createElement('p');p.textContent=text;if(cls)p.className=cls;box.appendChild(p);};
+  if(!c.applied){say('👥 '+c.message);return;}
+  if(!c.people){say('👥 No people were found, so these are the photos with the best scores.');return;}
+  const people=n=>n===1?'1 person':n+' people';
+  if(!c.missing.length)say(c.people===1?'👥 The only person who was recognised appears.':`👥 Everyone who was recognised appears: ${people(c.people)}.`);
+  else say(`👥 ${c.covered} of ${people(c.people)} appear${c.covered===1&&c.people===1?'s':''}. Not covered:`);
+  if(c.missing.length){
+    const faces=document.createElement('div');faces.className='faces';
+    c.missing.forEach((_,i)=>faces.appendChild(faceButton(c.missing,i,c.missing[i].reason)));
+    box.appendChild(faces);}
+  say('People who were not recognised can still be missing.','muted');
+}
 /* ---- people ---- */
+/* A face that opens its photo. `old` can have the button from before, whose image is loaded. */
+function faceButton(list,i,label,old){
+  const f=list[i];let b=old&&old[f.thumb];
+  if(!b){b=document.createElement('button');b.className='face';b.dataset.src=f.thumb;
+    const img=document.createElement('img');img.loading='lazy';img.decoding='async';img.alt='';img.src=f.thumb;b.appendChild(img);}
+  while(b.children.length>1)b.lastChild.remove();
+  if(label){const s=document.createElement('span');s.textContent=label;b.appendChild(s);}
+  b.title=f.name;b.setAttribute('aria-label',(label?label+', ':'')+'open '+f.name);
+  b.onclick=()=>{lbList=list;openLb(i);};
+  return b;
+}
 function checkPeople(){   /* explain what is missing, instead of how it works */
   fetch('/api/people/problem').then(r=>r.json()).then(d=>{
     if(!d.problem||currentStep!=='people'||isRunning)return;
@@ -1530,15 +1742,7 @@ function renderPeople(d){
   g.querySelectorAll('.face').forEach(b=>old[b.dataset.src]=b);
   const all=document.createElement('div');all.className='people';
   const heading=(title,count,text)=>{add(all,'h2','',title+' ').appendChild(document.createElement('span')).textContent=count;add(all,'p','',text);};
-  const face=(parent,list,i,label)=>{
-    const f=list[i];let b=old[f.thumb];
-    if(!b){b=document.createElement('button');b.className='face';b.dataset.src=f.thumb;
-      const img=add(b,'img');img.loading='lazy';img.decoding='async';img.alt='';img.src=f.thumb;}
-    while(b.children.length>1)b.lastChild.remove();
-    if(label)add(b,'span','',label);
-    b.title=f.name;b.setAttribute('aria-label',(label?label+', ':'')+'open '+f.name);
-    b.onclick=()=>{lbList=list;openLb(i);};
-    parent.appendChild(b);};
+  const face=(parent,list,i,label)=>parent.appendChild(faceButton(list,i,label,old));
   const several=d.people.filter(p=>p.length>1),once=d.people.slice(several.length).map(p=>p[0]);
   if(several.length){
     heading('In several photos',several.length,'Each row is one person. Select a face to open its photo.');
@@ -1598,6 +1802,7 @@ function renderCullStep(items){
 function cullSetTier(path,tier){
   fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,tier})}).then(r=>r.json()).then(d=>{
     if(d.error){toast(d.error,'bad');return;}
+    rankedFolder=null;                     // the ranking is outdated
     document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
     const pp=photos.find(x=>x.path===path);
     if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;}
@@ -1608,8 +1813,8 @@ function cullSetTier(path,tier){
 function setRemoved(n){removedCount=n;document.getElementById('removedN').textContent=n;
   document.getElementById('removedBox').style.display=n>0?'block':'none';
   document.getElementById('lbRestore').style.display=(n>0&&currentStep==='rank')?'inline-block':'none';}
-function removePhoto(path){fetch('/api/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}).then(r=>r.json()).then(d=>{renderRank(d.photos||[]);setRemoved(d.removed);});}
-function restoreAll(syncLb){fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({all:true})}).then(r=>r.json()).then(d=>{renderRank(d.photos||[]);setRemoved(d.removed);
+function removePhoto(path){fetch('/api/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}).then(r=>r.json()).then(d=>{renderRanking(d);setRemoved(d.removed);});}
+function restoreAll(syncLb){fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({all:true})}).then(r=>r.json()).then(d=>{renderRanking(d);setRemoved(d.removed);
   if(syncLb&&document.getElementById('lightbox').classList.contains('open')){lbList=photos.slice();if(lbIndex>=lbList.length)lbIndex=lbList.length-1;if(lbList.length)showLb();else closeLb();}});}
 document.getElementById('restoreAll').onclick=()=>restoreAll(false);
 
@@ -1617,6 +1822,7 @@ document.getElementById('restoreAll').onclick=()=>restoreAll(false);
 function toggleStatus(path,btn,cb){
   fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}).then(r=>r.json()).then(d=>{
     if(d.error){toast(d.error,'bad');return;}
+    rankedFolder=null;                     // the ranking is outdated
     document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sBlurry').textContent=d.blurry;
     if(cb)cb(d);});
 }
@@ -1656,7 +1862,7 @@ function showLb(){
     : (p.score!=null?'   ·   '+p.score:'');
   document.getElementById('lbCount').textContent=(lbIndex+1)+' / '+lbList.length+extra;
   const rm=document.getElementById('lbRemove'),rs=document.getElementById('lbRestore'),tg=document.getElementById('lbToggle');
-  rm.style.display=currentStep==='rank'?'inline-block':'none';
+  rm.style.display=(currentStep==='rank'&&p.rank!=null)?'inline-block':'none';
   rs.style.display=(currentStep==='rank'&&removedCount>0)?'inline-block':'none';
   tg.style.display=currentStep==='cull'?'inline-block':'none';
   if(currentStep==='cull')tg.textContent='⇄ '+(TIER_NAME[p.tier]||'Sharp')+' → '+(TIER_NAME[NEXT_TIER[p.tier||'sharp']]);
@@ -1696,9 +1902,9 @@ document.getElementById('lbClose').onclick=closeLb;
 document.getElementById('lightbox').addEventListener('click',e=>{if(e.target.id==='lightbox')closeLb();});
 document.getElementById('lbPrev').onclick=()=>{lbIndex=(lbIndex-1+lbList.length)%lbList.length;showLb();};
 document.getElementById('lbNext').onclick=()=>{lbIndex=(lbIndex+1)%lbList.length;showLb();};
-function lbRemoveCurrent(){const p=lbList[lbIndex];if(!p)return;
+function lbRemoveCurrent(){const p=lbList[lbIndex];if(!p||p.rank==null)return;   // not in the selection
   fetch('/api/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p.path})}).then(r=>r.json()).then(d=>{
-    renderRank(d.photos||[]);setRemoved(d.removed);lbList=photos.slice();
+    renderRanking(d);setRemoved(d.removed);lbList=photos.slice();
     if(!lbList.length){closeLb();return;}if(lbIndex>=lbList.length)lbIndex=lbList.length-1;showLb();});}
 document.getElementById('lbRemove').onclick=lbRemoveCurrent;
 document.getElementById('lbRestore').onclick=()=>restoreAll(true);
@@ -1706,6 +1912,7 @@ document.getElementById('lbToggle').onclick=()=>{const p=lbList[lbIndex];if(!p)r
   const next=NEXT_TIER[p.tier||'sharp'];
   fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p.path,tier:next})}).then(r=>r.json()).then(d=>{
     if(d.error){toast(d.error,'bad');return;}
+    rankedFolder=null;                     // the ranking is outdated
     document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
     const pp=photos.find(x=>x.path===p.path);
     if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;}
@@ -1748,10 +1955,12 @@ exportBtn.onclick=()=>{
     fetch('/api/stop/export',{method:'POST'});return;}
   const profile=exportProfile.value, output=exportOutput.value.trim();
   exportBtn.disabled=true;
-  fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({profile,output,topn:parseInt((document.getElementById('topn')||{}).value)||50})})
-    .then(r=>r.json()).then(d=>{
+  // First what was changed just now, so that the export has the photos on the page.
+  (weightTimer?selectAgain():selecting.then(ok=>ok||selectAgain())).then(ok=>ok?fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({profile,output,topn})}).then(r=>r.json()):null)
+    .catch(()=>({error:"The export couldn't be started. Is Photo Curator still running?"})).then(d=>{
       exportBtn.disabled=false;
+      if(!d)return;                        // the reason was already shown
       if(d.error){toast(d.error,'bad');return;}
       remember('exportProfile',profile);remember('exportOutput',output);
       followExport();});
@@ -2004,20 +2213,53 @@ def api_run(step):
                                data.get('ftype', 'all'), data.get('pair', 'both')),
                          daemon=True).start()
     elif step == 'rank':
+        refused = _take_people_options(data)
+        if refused:
+            return jsonify({'error': refused}), 400
+        model = None
+        if state['people_coverage']:
+            try:
+                model = models.load(faces.CURRENT)
+            except ModelError:
+                return jsonify({'error': _how_to_install()}), 400
         state['topn'] = int(data.get('topn', 50))
         threading.Thread(target=run_rank,
                          args=(folder, data.get('ftype', 'all'),
-                               data.get('pair', 'both')), daemon=True).start()
+                               data.get('pair', 'both'), model), daemon=True).start()
     elif step == 'people':
         try:
             model = models.load(faces.CURRENT)
         except ModelError:
-            return jsonify({'error': f'{people_problem()} Install it with: {models.INSTALL}'}), 400
+            return jsonify({'error': _how_to_install()}), 400
         threading.Thread(target=run_people, args=(folder, faces.CURRENT, model),
                          daemon=True).start()
     else:
         return jsonify({'error': 'bad step'}), 404
     return jsonify({'ok': True})
+
+
+def _how_to_install():
+    return f'{people_problem()} Install it with: {models.INSTALL}'
+
+
+def _alike_problem(alike):
+    low, high = faces.CURRENT.alike_range
+    # NaN is refused too.
+    return None if low <= alike <= high else f'How alike must be from {low} to {high}'
+
+
+def _take_people_options(data):
+    """Remember whether People Coverage is on and how alike faces must be, if the
+    request says so. Returns why it can't be used, or None."""
+    try:
+        alike = float(data.get('alike', state['alike']))
+    except (TypeError, ValueError):
+        alike = float('nan')
+    problem = _alike_problem(alike)
+    if not problem:
+        state['alike'] = alike
+        state['people_coverage'] = bool(data.get('people_coverage', state['people_coverage']))
+    return problem
 
 
 @app.route('/api/stop/<step>', methods=['POST'])
@@ -2044,7 +2286,7 @@ def api_progress(step):
     if step == 'rank':
         s = state['rank']
         return jsonify({'running': s['running'], 'progress': s['progress'], 'status': s['status'],
-                        'photos': build_topn(), 'stats': {'images': s['total']}})
+                        'stats': {'images': s['total']}, **ranking()})
     if step == 'people':
         s = state['people']
         return jsonify({'running': s['running'], 'progress': s['progress'], 'status': s['status'],
@@ -2067,21 +2309,12 @@ def api_people():
     be. Only compares what is in memory, so the page can ask whenever that changes."""
     entry = faces.CURRENT
     alike = request.args.get('alike', entry.alike, type=float)
-    low, high = entry.alike_range
-    if not low <= alike <= high:       # NaN is refused too
-        return jsonify({'error': f'How alike must be from {low} to {high}'}), 400
+    problem = _alike_problem(alike)
+    if problem:
+        return jsonify({'error': problem}), 400
     found = state['people']['found']
-    people, small = grouped(
-        [Sample(name, number, face.pixels, face.vector)
-         for name, (_, those) in found.items()
-         for number, face in enumerate(those)], alike, entry.smallest)
-
-    # Models can take what is left of a face for somebody else, so a group of only
-    # such faces isn't shown as another person.
-    def partly_visible(person):
-        return all(found[s.photo][1][s.number].cut_off for s in person)
-    partly = [s for person in people if partly_visible(person) for s in person]
-    people = [person for person in people if not partly_visible(person)]
+    people, partly, small = everyone({name: those for name, (_, those) in found.items()},
+                                     alike, entry.smallest)
 
     def as_json(sample):
         photo, _ = found[sample.photo]
@@ -2094,11 +2327,15 @@ def api_people():
 
 @app.route('/api/weights', methods=['POST'])
 def api_weights():
+    """Everything that changes the selection without measuring anything."""
     data = request.get_json() or {}
+    problem = _take_people_options(data)
+    if problem:
+        return jsonify({'error': problem}), 400
     w = data.get('weights') or {}
     state['weights'] = {k: float(w.get(k, DEFAULT_WEIGHTS[k])) for k in CATEGORIES}
     state['topn'] = int(data.get('topn', state['topn']))
-    return jsonify({'ok': True, 'photos': build_topn()})
+    return jsonify({'ok': True, **ranking()})
 
 
 @app.route('/api/exclude', methods=['POST'])
@@ -2106,7 +2343,7 @@ def api_exclude():
     data = request.get_json() or {}
     if data.get('path'):
         state['excluded'].add(data['path'])
-    return jsonify({'ok': True, 'removed': len(state['excluded']), 'photos': build_topn()})
+    return jsonify({'ok': True, 'removed': len(state['excluded']), **ranking()})
 
 
 @app.route('/api/restore', methods=['POST'])
@@ -2116,7 +2353,7 @@ def api_restore():
         state['excluded'].clear()
     elif data.get('path'):
         state['excluded'].discard(data['path'])
-    return jsonify({'ok': True, 'removed': len(state['excluded']), 'photos': build_topn()})
+    return jsonify({'ok': True, 'removed': len(state['excluded']), **ranking()})
 
 
 @app.route('/api/toggle-status', methods=['POST'])
@@ -2135,9 +2372,14 @@ def api_toggle_status():
     try:
         with open_store() as store:
             store.set_mark(path, tier)
+            marks = store.marks(s['src_folder'])
     except StoreError as e:
         return jsonify({'error': str(e)}), 500
     now_kept = tier != 'blurry'
+    known = state['rank']['people']
+    if known and state['rank']['src_folder'] == s.get('src_folder'):
+        # People Coverage follows the marks at once, also before Rank runs again.
+        known['left_out'] = known['left_out_with'](marks)
     if now_kept != photo['kept']:
         _outdate_dedup(s.get('src_folder'))
     badge, bt = _badge_for(tier, False)

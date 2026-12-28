@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from fake_faces import ColourModel, a_face, drawn_face, entry, face_photo
 from helpers import blurred, raw_photo, save, scene
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from curator import faces, images, models
 from curator.measure import CHANGED, UNREADABLE
@@ -205,6 +205,98 @@ def test_a_model_that_fails_for_one_photo(folder):
         return colours(bgr)
     found, problems = find(folder, fail_once)
     assert set(found) == {'nobody.png', 'red.png'} and problems == {'both.png': UNREADABLE}
+
+
+# --------------------------------------------------------------- how sharp a face is
+
+FACE = (0.16, 0.15, 0.68, 0.7)               # where the face is in drawn_face()
+
+
+def drawn_sharpness(pixels, blur=0):
+    """Of a drawn face of this size. `blur` is in % of its width."""
+    img = drawn_face(round(pixels / FACE[2]))
+    if blur:
+        img = img.filter(ImageFilter.GaussianBlur(pixels * blur / 100))
+    return faces.sharpness(np.asarray(img.convert('L')), a_face('someone', FACE, pixels))
+
+
+@pytest.mark.parametrize('pixels', [40, 64, 100, 250, 800])
+def test_sharp_and_blurred_faces_are_on_different_sides(pixels):
+    assert drawn_sharpness(pixels) > 1.1 * faces.SHARP_ENOUGH
+    assert drawn_sharpness(pixels, 5) < faces.SHARP_ENOUGH / 1.3
+
+
+def test_the_same_face_at_two_sizes_is_about_as_sharp():
+    for blur in (0, 2, 5):
+        near, distant = drawn_sharpness(800, blur), drawn_sharpness(100, blur)
+        assert near == pytest.approx(distant, rel=0.25)
+
+
+@pytest.mark.parametrize('pixels', [250, 800])
+def test_noise_does_not_make_a_blurred_face_sharp(pixels):
+    """In a dark photo, noise is strong compared with the contrast of the face."""
+    img = drawn_face(round(pixels / FACE[2])).convert('L')
+    img = np.asarray(img.filter(ImageFilter.GaussianBlur(pixels * 0.06))) * 0.35
+    noise = np.random.default_rng(1).normal(0, 4, img.shape)
+    noisy = (img + noise).clip(0, 255).astype(np.uint8)
+    assert faces.sharpness(noisy, a_face('someone', FACE, pixels)) < faces.SHARP_ENOUGH
+
+
+def test_a_blurred_face_in_front_of_a_sharp_background():
+    photo = scene(1, (800, 600))
+    face = drawn_face(300)
+    photo.paste(face.filter(ImageFilter.GaussianBlur(12)), (20, 100))
+    photo.paste(face, (450, 100))
+    gray = np.asarray(photo.convert('L'))
+    blurry, sharp = (faces.sharpness(gray, a_face('x', (
+        (left + FACE[0] * 300) / 800, (100 + FACE[1] * 375) / 600, FACE[2] * 300 / 800,
+        FACE[3] * 375 / 600))) for left in (20, 450))
+    assert blurry < faces.SHARP_ENOUGH < sharp
+
+
+@pytest.mark.parametrize('box', [(0, 0, 1, 1), (0.9999, 0.9999, 0.0001, 0.0001), (0, 0, 0, 0),
+                                 (0.5, 0, 0.0001, 1)])
+def test_the_sharpness_of_odd_boxes(box):
+    assert faces.sharpness(np.asarray(scene(1).convert('L')), a_face('x', box)) >= 0
+
+
+def measured_sharpness(folder, model, **changes):
+    found, sharpness = {}, {}
+    with open_store() as store:
+        analysis = Analysis(store, folder, Settings())
+        analysis.people(entry(**changes), model, found, lambda *progress: None)
+        analysis.face_sharpness(entry(**changes), found, sharpness, lambda *progress: None)
+    return sharpness
+
+
+def test_the_sharpness_is_saved_for_each_face(folder, monkeypatch):
+    model, read, decoded = ColourModel(), images.imread_bgr, []
+    monkeypatch.setattr(images, 'imread_bgr',
+                        lambda path, **how: decoded.append(Path(path).name) or read(path, **how))
+    face_photo(folder / 'both.png', 'red', 'blue', blurred=['blue'])
+    first = measured_sharpness(folder, model)
+    red, blue = first['both.png']
+    assert blue < faces.SHARP_ENOUGH < red and first['nobody.png'] == []
+    # Once for the model, and once more if there are faces.
+    assert sorted(decoded) == ['both.png', 'both.png', 'nobody.png', 'red.png', 'red.png']
+
+    decoded.clear()
+    assert measured_sharpness(folder, model) == first and decoded == []
+    face_photo(folder / 'red.png', 'red', blurred=['red'])           # a changed photo
+    assert measured_sharpness(folder, model)['red.png'][0] < faces.SHARP_ENOUGH
+    assert decoded == ['red.png', 'red.png']
+    decoded.clear()
+    measured_sharpness(folder, model, version=2)                     # another version
+    assert len(decoded) == 5
+
+
+def test_the_sharpness_is_face_data(folder):
+    measured_sharpness(folder, ColourModel())
+    with open_store() as store:
+        steps = {step for step, in store._query('SELECT step FROM measurement')}
+        assert steps == {'faces:colours', 'faces:colours:sharpness'}
+        assert store.delete_measurements(faces.STEP_PREFIX)
+        assert store._query('SELECT * FROM measurement') == []
 
 
 @pytest.mark.parametrize('box, cut_off', [
