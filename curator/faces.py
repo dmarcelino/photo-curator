@@ -5,6 +5,7 @@ it CURRENT: grouping, saved data and the page work with any entry.
 """
 
 import base64
+import threading
 from dataclasses import dataclass
 from typing import Callable, Tuple
 
@@ -50,7 +51,8 @@ class Entry:
     """A set of models that belong together, and the limits that suit them.
 
     `load` gets {file name: content} and returns the loaded model: a function that
-    takes the upright pixels of a photo (BGR) and returns its Faces."""
+    takes the upright pixels of a photo (BGR) and returns its Faces. Several threads
+    can call it at once."""
     id: str
     version: int                         # raise it if the same photo would give other faces
     files: Tuple[ModelFile, ...]
@@ -213,8 +215,14 @@ class _YuNetSFace:
         self._detector = cv2.FaceDetectorYN.create(
             'onnx', detector, np.empty(0, np.uint8), (320, 320), _CONFIDENCE, _OVERLAP)
         self._recogniser = cv2.dnn.readNetFromONNX(recogniser)
+        # Both keep the size of the photo or the current face between calls.
+        self._lock = threading.Lock()
 
     def __call__(self, bgr):
+        with self._lock:
+            return self._faces(bgr)
+
+    def _faces(self, bgr):
         height, width = bgr.shape[:2]
         faces = []
         for row in merged(self._detected(bgr)):

@@ -63,7 +63,8 @@ def test_stopping_after_the_top_n(folder, cull, dedup, rank, client, app, monkey
     assert len(left_out(app)) < 3 and top(client) == complete
 
 
-def test_the_top_n_is_shown_while_the_others_are_scored(folder, cull, rank, client, app, monkeypatch):
+def test_the_top_n_is_shown_while_the_others_are_scored(folder, cull, rank, client, app, monkeypatch,
+                                                        one_at_a_time):
     cull(folder)
     seen, read = [], images.imread_bgr
 

@@ -5,7 +5,7 @@ import pytest
 from fake_faces import ColourModel, entry
 
 import photo_curator
-from curator import faces, folders, models
+from curator import faces, folders, models, pipeline
 
 _INITIAL_STATE = copy.deepcopy(photo_curator.state)
 
@@ -29,6 +29,12 @@ def client(app):
     client = app.app.test_client()
     client.environ_base['HTTP_HOST'] = f'127.0.0.1:{app.PORT}'
     return client
+
+
+@pytest.fixture
+def one_at_a_time(monkeypatch):
+    """For tests that depend on which photo is being measured."""
+    monkeypatch.setattr(pipeline, 'photos_at_once', lambda: 1)
 
 
 @pytest.fixture

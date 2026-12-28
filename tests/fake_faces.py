@@ -2,6 +2,7 @@
 people, so the tests say which faces a photo has."""
 
 import dataclasses
+import threading
 import zlib
 
 import cv2
@@ -47,9 +48,11 @@ class ColourModel:
 
     def __init__(self):
         self.calls = 0
+        self._lock = threading.Lock()
 
     def __call__(self, bgr):
-        self.calls += 1
+        with self._lock:
+            self.calls += 1
         height, width = bgr.shape[:2]
         found = []
         for who, colour in PEOPLE.items():

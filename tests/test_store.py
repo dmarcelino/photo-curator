@@ -5,6 +5,7 @@ import os
 import shutil
 import sqlite3
 import stat
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -122,6 +123,33 @@ def test_a_new_file(folder):
     learn(folder)
     assert known(folder) == ({'a.jpg': 'a.jpg', 'b.jpg': 'b.jpg', 'c.jpg': 'c.jpg'}, {})
     assert store.notice() == ''
+
+
+def test_eight_threads_at_once(folder):
+    """All use one store, and all remember the same three photos too."""
+    def work(thread):
+        known_before = []
+        for i in range(50):
+            for photo in photos[thread]:
+                known_before.append(db.measurement(photo, f'{thread}-{i}', 1))
+                db.save_measurement(photo, f'{thread}-{i}', 1, [thread, i, photo.name])
+                assert db.measurement(photo, f'{thread}-{i}', 1) == [thread, i, photo.name]
+            db.marks(folder)
+        return known_before
+    with open_store() as db:
+        photos = [list(listed(db, folder).values()) for _ in range(8)]
+        for photo in sum(photos, []):
+            photo.identity = identity(photo.path)
+        with ThreadPoolExecutor(8) as pool:
+            assert set(sum(pool.map(work, range(8)), [])) == {None}
+    restart()
+    with open_store() as db:
+        assert db._query('SELECT count(*) FROM photo') == [(3,)]
+        assert db._query('SELECT count(*) FROM measurement') == [(8 * 50 * 3,)]
+        for photo in listed(db, folder).values():
+            for thread in range(8):
+                for i in range(50):
+                    assert db.measurement(photo, f'{thread}-{i}', 1) == [thread, i, photo.name]
 
 
 def test_an_upgrade_keeps_everything(folder, monkeypatch):

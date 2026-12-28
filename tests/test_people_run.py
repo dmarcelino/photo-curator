@@ -91,7 +91,7 @@ def test_a_second_run_measures_nothing(folder, command, model, monkeypatch):
 
 
 @pytest.mark.parametrize('step', ['faces', 'sharpness'])
-def test_a_stopped_run_continues(folder, model, step):
+def test_a_stopped_run_continues(folder, model, step, one_at_a_time):
     def stop(now, done, total, photo):
         if (now, done) == (step, 2):
             raise Stopped
@@ -139,7 +139,7 @@ def test_a_photo_that_was_marked_blurry(folder, command, model):
     assert document['people'] == {'found': 3, 'covered': 1, 'not_covered': 2}
 
 
-def test_a_photo_that_cannot_be_searched(folder, command, monkeypatch, model):
+def test_a_photo_that_cannot_be_searched(folder, command, monkeypatch, model, one_at_a_time):
     """It is not reported as unreadable, because it has a score."""
     def fail_once(bgr):
         if not model.calls:

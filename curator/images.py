@@ -44,6 +44,11 @@ except ImportError:          # pragma: no cover
     pillow_heif = None
     HAS_HEIF = False
 
+# Load all of Pillow's formats now. It does that when it first needs them, but not safely
+# for several threads: one of them can then be told that a good TIFF or WebP is no image.
+Image.preinit()          # the usual formats first, the order that Pillow tries them in
+Image.init()
+
 # Pillow refuses images above twice this size, as a guard against files from
 # strangers. Its default is too low for 200-megapixel phones; this matches
 # OpenCV's limit, so every step reads the same photos.

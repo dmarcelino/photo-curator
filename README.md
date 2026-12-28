@@ -180,6 +180,8 @@ A typical pass on a full card is **Cull → Dedup → Rank** in order — each s
 
 In a hurry? Press **⚡ God Mode** to run all three automatically and jump straight to your ranked TOP N. Either way, **your photo folder is never changed** — every decision is a label that you can undo.
 
+To be faster, Photo Curator measures several photos at the same time: half as many as your computer has processor cores, and at most eight. That needs more memory while it works: with photos of 40 megapixels, about 2 GB with four at a time and 3 GB with eight, on the Mac where it was measured.
+
 When the ranking looks right, choose an export profile and an output folder in the Rank step and press **Export TOP photos**. See [Export](#4-export).
 
 ### Your photo folder is read-only

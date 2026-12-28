@@ -21,7 +21,7 @@ def folder(tmp_path):
 
 
 @pytest.fixture
-def stop_after(app, monkeypatch):
+def stop_after(app, monkeypatch, one_at_a_time):
     """Press Stop while the given stage reads its n-th photo."""
     def arrange(step, count):
         reader = {'cull': 'imread_bgr', 'dedup': 'imread_gray'}[step]
@@ -125,7 +125,8 @@ def test_rank_ignores_a_dedup_older_than_a_tier_change(folder, cull, dedup, rank
     assert rank(folder) == ['2.jpg', '2copy.jpg']
 
 
-def test_a_tier_change_during_dedup_counts_too(folder, cull, dedup, rank, client, app, monkeypatch):
+def test_a_tier_change_during_dedup_counts_too(folder, cull, dedup, rank, client, app, monkeypatch,
+                                               one_at_a_time):
     cull(folder)
     read, path = images.imread_gray, str(folder / '1.jpg')
 

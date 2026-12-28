@@ -160,8 +160,9 @@ def _version(file):
 
 
 def _connect(file):
+    # Store lets only one thread in at a time.
     db = sqlite3.connect(f'{file.as_uri()}?mode=rw', uri=True, timeout=_WAIT,
-                         isolation_level=None)
+                         isolation_level=None, check_same_thread=False)
     try:
         db.execute('PRAGMA journal_mode = WAL')
         db.execute('PRAGMA synchronous = NORMAL')
@@ -208,8 +209,8 @@ def _set_aside(file):
 
 
 def open_store():
-    """Open the saved data, and create or upgrade it if needed. For use in one
-    thread, and to be closed by it. Raises StoreError.
+    """Open the saved data, and create or upgrade it if needed. Several threads can
+    use it, and all have to be done before it is closed. Raises StoreError.
 
     Creates the data folder, so check first that it isn't in the photo folder."""
     folder = data_folder()
@@ -309,10 +310,12 @@ def _now():
 
 
 class Store:
-    """An open connection to the saved data."""
+    """An open connection to the saved data, for one or more threads."""
 
     def __init__(self, db, file):
         self._db, self._file = db, file
+        self._lock = threading.Lock()        # held for each query and each transaction
+        self._refused = []                   # why, for each time another program was in the way
 
     def close(self):
         self._db.close()
@@ -336,13 +339,29 @@ class Store:
             raise StoreError(f"Photo Curator can't use its data folder {self._file.parent}: "
                              f'{_explain(e)}') from e
 
+    @contextmanager
+    def _alone(self):
+        """Let one thread in at a time. If another program is in its way for too long, the
+        threads that waited behind it fail too, or each of them would wait as long."""
+        before = len(self._refused)
+        with self._lock:
+            if len(self._refused) > before:
+                raise StoreError(self._refused[-1])
+            try:
+                with self._errors():
+                    yield
+            except StoreError as e:
+                if 'locked' in str(e.__cause__):
+                    self._refused.append(str(e))
+                raise
+
     def _query(self, sql, *values):
-        with self._errors():
+        with self._alone():
             return self._db.execute(sql, values).fetchall()
 
     @contextmanager
     def _transaction(self):
-        with self._errors():
+        with self._alone():
             self._db.execute('BEGIN IMMEDIATE')
             try:
                 yield self._db
@@ -455,8 +474,7 @@ class Store:
     def delete_measurements(self, prefix):
         """Delete what every step whose name starts with `prefix` measured, and
         leave no trace of it in the files. Returns how many there were."""
-        with self._errors():
-            self._db.execute('PRAGMA secure_delete = ON')
+        self._query('PRAGMA secure_delete = ON')
         with self._transaction() as db:
             count = db.execute('DELETE FROM measurement WHERE substr(step, 1, ?) = ?',
                                (len(prefix), prefix)).rowcount

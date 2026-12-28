@@ -56,7 +56,7 @@ def test_a_run(folder, client, model):
     assert rows(client) == ([['1.png', '2.png', '3.png'], ['1.png'], ['2.png']], [])
 
 
-def test_another_limit_decodes_nothing(folder, client, model, monkeypatch):
+def test_another_limit_decodes_nothing(folder, client, model, monkeypatch, one_at_a_time):
     """The same person is a bit different in each photo."""
     centre = np.eye(128, dtype=np.float32)
 
@@ -118,7 +118,8 @@ def test_nothing_was_run_yet(client, model):
     assert rows(client) == ([], [])
 
 
-def test_a_stopped_run_shows_what_it_found_and_continues(folder, client, app, model, people):
+def test_a_stopped_run_shows_what_it_found_and_continues(folder, client, app, model, people,
+                                                         one_at_a_time):
     find = model.__call__
 
     def stop_after_two(bgr):

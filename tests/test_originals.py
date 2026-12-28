@@ -76,7 +76,8 @@ def test_people_changes_nothing_and_exports_no_faces(folder, output, cull, dedup
 
 
 def test_people_coverage_changes_nothing_and_exports_no_faces(folder, output, cull, dedup, export,
-                                                              client, app, model, monkeypatch):
+                                                              client, app, model, monkeypatch,
+                                                              one_at_a_time):
     """Every photo has a face, and two photos are the same file. The first run is
     stopped while it looks for faces."""
     before = snapshot(folder)

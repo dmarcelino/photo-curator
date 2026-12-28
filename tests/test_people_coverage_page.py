@@ -147,7 +147,7 @@ def test_someone_whose_only_photo_cannot_be_read_any_more(folder, client, model,
 
 
 @pytest.mark.parametrize('calls', [0, 3])
-def test_a_stopped_run(folder, client, app, model, calls):
+def test_a_stopped_run(folder, client, app, model, calls, one_at_a_time):
     standard = god_mode(client, folder, topn=4)
     find = type(model).__call__
 
@@ -195,7 +195,7 @@ def test_people_shows_the_same_and_decodes_nothing(folder, client, model, monkey
     assert client.get('/api/people').json['people'] == people
 
 
-def test_how_alike_faces_must_be(folder, client, monkeypatch, model):
+def test_how_alike_faces_must_be(folder, client, monkeypatch, model, one_at_a_time):
     import numpy as np
 
     def someone(bgr):              # each photo is a bit different: similarity 0.5
