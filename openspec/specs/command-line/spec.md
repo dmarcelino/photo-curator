@@ -1,0 +1,99 @@
+# command-line Specification
+
+## Purpose
+
+Lets users and scripts process a photo folder from a terminal, unattended and with the same results as the page.
+
+## Requirements
+
+### Requirement: Unattended run
+The command `run` SHALL cull, dedup and rank a photo folder and select the TOP N, without a browser and without asking anything.
+
+#### Scenario: Run without an output folder
+- **WHEN** the user runs the command with only a photo folder
+- **THEN** it lists the selected photos in order with their scores, and exports nothing
+
+#### Scenario: Run with an output folder
+- **WHEN** the user also gives an output folder
+- **THEN** the selected photos are exported there under the same rules as an export from the page, and the result names the new folder
+
+#### Scenario: Default export
+- **WHEN** an output folder is given without an export profile
+- **THEN** the WhatsApp HD profile is used
+
+### Requirement: Same settings and results as the page
+The command `run` SHALL offer the page's settings for strictness, adaptive thresholds, quality rescue, similarity, file type, RAW+JPG pairs, weights, TOP N and export profile, with the same defaults, and SHALL apply the tiers that the user set by hand.
+
+#### Scenario: Default settings
+- **WHEN** the same folder is processed with God Mode and with `run`, both with default settings
+- **THEN** both select the same photos in the same order
+
+#### Scenario: Manual marks
+- **WHEN** the user marked a photo blurry on the page and then uses `run` on that folder
+- **THEN** the photo is not selected
+
+### Requirement: Refusals before the work starts
+The command `run` SHALL check its options, the photo folder and the output folder before it measures any photo.
+
+#### Scenario: Output folder inside the photo folder
+- **WHEN** the output folder is the photo folder or lies inside it
+- **THEN** the command stops at once, explains why, and writes nothing
+
+#### Scenario: Photo folder that doesn't exist
+- **WHEN** the photo folder doesn't exist
+- **THEN** the command stops at once and names the folder
+
+### Requirement: Output for scripts
+With the option `--json`, a command SHALL write one JSON document with its complete result to the standard output. Progress and messages SHALL always go to the standard error output.
+
+#### Scenario: Result as JSON
+- **WHEN** a script runs the command with `--json` and reads the standard output
+- **THEN** it gets only valid JSON, with the settings, the counts, the decision for every photo, and the export result if there is one
+
+#### Scenario: File names with special characters
+- **WHEN** a photo's name contains accents or control characters
+- **THEN** the JSON has the exact name, and the readable list can't change the terminal's behaviour
+
+### Requirement: Exit codes
+Commands SHALL end with 0 when everything succeeded, 1 when they failed, 2 when they were used incorrectly, 3 when they finished but some photos could not be processed, and 130 when the user interrupted them.
+
+#### Scenario: One unreadable photo
+- **WHEN** a run finishes and one photo could not be read or exported
+- **THEN** the exit code is 3, and the output names the photo and the reason
+
+#### Scenario: Nothing to select
+- **WHEN** the folder contains no photos that can be selected
+- **THEN** the exit code is 1 and the message says so
+
+### Requirement: Interrupting a run
+When the user presses Ctrl-C, the command `run` SHALL stop after the current photo and keep everything it has finished.
+
+#### Scenario: Ctrl-C during the analysis
+- **WHEN** the user presses Ctrl-C while photos are being measured
+- **THEN** the command stops, says that running it again continues from there, and exports nothing
+
+#### Scenario: Ctrl-C during the export
+- **WHEN** the user presses Ctrl-C during the export
+- **THEN** the finished photos stay in the export folder and no incomplete photo is left
+
+### Requirement: Run records
+The app SHALL save for every `run` its settings, start and end time, outcome and the decision for every photo.
+
+#### Scenario: Finished run
+- **WHEN** a run ends in any way other than the app being killed
+- **THEN** its record has the settings that were really used and how it ended
+
+### Requirement: Checking the installation
+The command `doctor` SHALL report the app and Python versions, whether RAW and HEIC photos can be read, and whether the data folder can be used. It SHALL NOT open any photo of the user.
+
+#### Scenario: Everything works
+- **WHEN** all checks pass
+- **THEN** each check is listed as passed and the exit code is 0
+
+#### Scenario: RAW support is missing
+- **WHEN** RAW photos can't be read on this computer
+- **THEN** this is shown as a warning with what to do about it, and the exit code is 0
+
+#### Scenario: Data folder can't be used
+- **WHEN** the data folder can't be written to
+- **THEN** the check fails, names the folder, and the exit code is 1
