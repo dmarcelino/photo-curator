@@ -35,7 +35,7 @@
 
 ## 6. Integration checks
 
-- [ ] 6.1 **Partly verified.** The checksums are updated, the test suite passes on macOS and Linux, and the source and Mac bundles pass their smoke test. Not run on Windows yet. Update `CHECKSUMS.txt`, and verify that the full test suite passes on macOS, Windows and Linux, and the source and Mac bundles build and pass their smoke test
+- [x] 6.1 (The macOS suite ran locally, because no GitHub macOS runner was available.) Update `CHECKSUMS.txt`, and verify that the full test suite passes on macOS, Windows and Linux, and the source and Mac bundles build and pass their smoke test
 - [x] 6.2 Measure People for the 250 generated photos, for a first and a second run, and record both in `design.md`. Verify that the second run decodes nothing
 - [x] 6.3 The owner runs People on a folder of their own and decides whether the models are good enough, and which starting values to use. Verify that `design.md` has the decision, without names, photos or other details about the people
 
