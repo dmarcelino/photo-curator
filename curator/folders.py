@@ -11,6 +11,7 @@ from .store import data_folder
 # Where the page keeps its own files.
 RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
 THUMB_DIR = Path(tempfile.gettempdir()) / 'photocurator_thumbs'
+FACE_DIR = THUMB_DIR / 'faces'       # on their own, so that they can be deleted
 
 IMG_EXTS = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}
 if HAS_RAWPY:

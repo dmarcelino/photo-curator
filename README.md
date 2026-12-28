@@ -30,6 +30,7 @@ Built for photographers who come home from a trip with a few thousand frames and
 - [Install](#install)
 - [Run](#run)
 - [Workflow](#workflow)
+- [People](#people)
 - [Command line](#command-line)
 - [How it works](#how-it-works)
 - [Platform notes](#platform-notes)
@@ -186,6 +187,50 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 
 **Coming from an earlier version?** Earlier versions moved photos into `Blurred/` and `Duplicates/` inside your photo folder, and wrote exports to `TOP_N/` and `PhoneBG/` there. Those folders stay as they are, and Photo Curator doesn't look inside them. To include the moved photos again, drag them back into the photo folder with Finder or Explorer. If a photo with the same name is already there, keep both: they may be different photos.
 
+## People
+
+The **People** tab shows who is in which photos of a folder. It is separate from the three steps: it can run at any time, looks at every readable photo, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank or God Mode.
+
+- **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window.
+- **In one photo** — people who were not recognised in another photo.
+- **Only partly visible** — faces at the edge of a photo that are not alike enough to one that is completely visible. A cut-off face is often not recognised, so it can be of a person above.
+- **Too small to compare** — faces under 40 pixels, often in the background.
+
+**How alike faces must be** changes the groups at once, without looking at the photos again. When in doubt, Photo Curator shows one person as two instead of merging two people. If one person has several rows, move the slider to the left; if a row has different people, move it to the right.
+
+People have no names. Photo Curator doesn't guess names, ages or relationships, and doesn't connect people from different folders. The numbers, such as *Person 3*, can change when you move the slider or add photos.
+
+### Installing it
+
+People is optional and needs two model files, 39 MB in total. They are not part of Photo Curator, and it never downloads them by itself. For now, installing them needs the version [from source](#%EF%B8%8F-run-from-source):
+
+```bash
+python3 -m curator models install people
+```
+
+| File | What it does | Licence | Source |
+|---|---|---|---|
+| `face_detection_yunet_2026may.onnx` | YuNet finds faces | MIT | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_detection_yunet) |
+| `face_recognition_sface_2021dec.onnx` | SFace tells them apart | Apache 2.0 | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_recognition_sface) |
+
+This command is the only part of Photo Curator that uses the internet. It sends nothing about your photos or folders, and installs a file only if it is exactly the expected one. Without a network connection, download both files on another computer and name their folder:
+
+```bash
+python3 -m curator models install people --from ~/Downloads
+```
+
+To delete the model files, all face data and the face thumbnails, and nothing else, quit Photo Curator and run:
+
+```bash
+python3 -m curator models remove people
+```
+
+### Known limits
+
+- How well it works depends on your photos. Children, relatives who look alike, faces from the side, sunglasses and bad light are the hardest.
+- Someone who is in a photo twice, for example in a mirror or on a poster, is shown as two people.
+- Some RAW files don't say which way up their preview is. Those photos are read sideways, and faces in them can be missed.
+
 ## Command line
 
 If you [run from source](#%EF%B8%8F-run-from-source), you can also do all of this without the browser, for example from a script. `run` does the same as God Mode, with the same defaults, and uses the tiers that you set by hand on the page. Without `--output` it only lists the best photos:
@@ -200,7 +245,9 @@ python3 -m curator run --help
 
 Press Ctrl-C to stop. The same command then continues where it stopped. With `--json`, the standard output is one JSON document with the settings, the decision for every photo and the export; progress and messages go to the standard error output.
 
-To check whether RAW and HEIC photos can be read and the [data folder](#where-your-data-is) can be used:
+`models install people` and `models remove people` install and remove what the [People](#people) view needs.
+
+To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used and people recognition is installed:
 
 ```bash
 python3 -m curator doctor
@@ -225,6 +272,7 @@ python3 -m curator doctor
 | Cull | `var(Laplacian) / var(image)` on a 1024px copy | Resolution-independent; normalizes out contrast so haze ≠ blur. Threshold is adjustable. |
 | Dedup | 192-bit perceptual hash (avg + dual difference hash) + ORB confirm | Global clustering; EXIF-timed bursts get a relaxed bar; keeps the sharpest frame. RAW+JPG pairs can pre-collapse to one. |
 | Rank | Weighted focus / lighting / contrast / color / composition | Per-photo radar + TOP-N average profile. |
+| People | YuNet at 2048 and 640 px, then SFace on the full-size photo, with OpenCV | Optional. Groups are merged by the average similarity of their faces; two faces in one photo are never the same person. |
 | Export | Pillow, with LittleCMS for colours | Upright, converted to sRGB, resized with Lanczos, 4:4:4. Each file is read back before it gets its final name. |
 
 Every photo is measured once. Another run, also with other settings or after a restart, reuses the results, and so does a run that was stopped halfway. Only new and edited photos are measured again.
@@ -240,12 +288,13 @@ Photo Curator keeps what it measured, the tiers you set by hand and a record of 
 | Linux | `$XDG_DATA_HOME/photo-curator`, usually `~/.local/share/photo-curator` |
 
 - It has the names of your photos and folders, and numbers about each photo, but no copies of photos. Expect about 2 KB per photo, and about 10 KB more for photos that are hard to tell apart.
+- If you use [People](#people), it also has the model files and, for every face, its position and a numeric description, about 1 KB per face. This is sensitive: see [SECURITY.md](SECURITY.md#face-data). `models remove people` deletes it and keeps the rest.
 - Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand survive renaming a photo within its folder, but **not moving the folder**.
 - To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand are gone, and every photo is measured again.
 - If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.
 - To use another folder, set the environment variable `PHOTOCURATOR_DATA` before you start Photo Curator. It must be on a local disk, not on a network drive, and outside your photo folder.
 
-Thumbnails and previews are in your system's temporary folder, because they are quick to make again. The list of recent folders is in `.photo_curator_recents.json` in your home folder.
+Thumbnails, also of faces, and previews are in your system's temporary folder, because they are quick to make again. The list of recent folders is in `.photo_curator_recents.json` in your home folder.
 
 ## Platform notes
 

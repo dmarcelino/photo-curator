@@ -13,6 +13,9 @@ Ranking Studio:
              per-photo radar + sub-score breakdown, and non-destructive
              Remove/Restore from both the grid and the lightbox.
 
+PEOPLE is separate from these steps: it shows who is in which photos of the
+folder, and needs model files that are installed with the command line.
+
 Steps feed each other: Rank uses Dedup survivors if present, else Cull
 survivors, else the whole folder. "Blurry" and "duplicate" are only labels: the
 photo folder is never written to.
@@ -34,13 +37,15 @@ from urllib.parse import quote
 from flask import Flask, render_template_string, request, jsonify, send_file, abort
 from PIL import Image, ImageOps
 
-from curator import decide, folders
+from curator import decide, faces, folders, images, models
 from curator.decide import CATEGORIES, weighted_overall
 from curator.export import PROFILES, export_photos, output_problem
 from curator.folders import IMG_EXTS, RECENTS_FILE, THUMB_DIR, fmt_of, ftype_label
 from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview,
                             open_image_pil)
 from curator.measure import CHANGED
+from curator.models import ModelError
+from curator.people import Sample, grouped
 from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings, Stopped
 from curator.store import TIERS, StoreError, notice, open_store
 
@@ -175,6 +180,8 @@ state = {
     'dedup': {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None},
     # `scores` are of the photos that can be in the TOP N, `left_out` of the others.
     'rank':  {**_blank(), 'scores': [], 'left_out': [], 'total': 0},
+    # `found`: {name: (its Photo, its Faces)}, replaced as a whole when a run ends.
+    'people': {**_blank(), 'found': {}},
     'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
 }
 
@@ -445,6 +452,11 @@ def _changed(analysis):
     return f" · measured again next time, because it changed: {_files(names)}" if names else ''
 
 
+def _unread(analysis):
+    names = [name for name, reason in analysis.problems.items() if reason != CHANGED]
+    return f" · couldn't read {_files(names)}" if names else ''
+
+
 def run_cull(folder, strictness, adaptive, rescue_on):
     s = state['cull']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Scanning…',
@@ -487,11 +499,9 @@ def run_cull(folder, strictness, adaptive, rescue_on):
                         f"Blurry {s['blurry']} ({s['blurry']/k*100:.0f}%)")
 
             def summary():
-                unread = [n for n, reason in analysis.problems.items() if reason != CHANGED]
                 return (tiers_text()
                         + (f" · {len(analysis.marked)} marked by hand" if analysis.marked else '')
-                        + (f" · couldn't read {_files(unread)}" if unread else '')
-                        + _changed(analysis))
+                        + _unread(analysis) + _changed(analysis))
 
             def watch(done, total, photo):
                 # At most twice a second: with saved measurements, this is slower
@@ -735,6 +745,110 @@ def run_rank(folder, ftype='all', pair='both'):
 
 
 # --------------------------------------------------------------------------- #
+#  PEOPLE
+# --------------------------------------------------------------------------- #
+def people_problem():
+    """Why People can't be used, or None."""
+    try:
+        if models.is_installed(faces.CURRENT):
+            return None
+        return 'People recognition is not installed.'
+    except ModelError as e:
+        return f'People recognition is damaged: {e}.'
+
+
+def run_people(folder, entry, model):
+    """Find the faces in all photos of the folder. Reads nothing from the other
+    steps, and changes nothing for them."""
+    s = state['people']
+    s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
+              'found': {}})
+    clock, found = _Clock(), {}
+    try:
+        with open_store() as store:
+            analysis = Analysis(store, folder, Settings())
+
+            def summary():
+                count = sum(map(len, found.values()))
+                return (f"{count} face{'' if count == 1 else 's'} in "
+                        f"{sum(map(bool, found.values()))} of {len(found)} photos")
+
+            def show():
+                s['found'] = {name: (analysis.photos[name], those)
+                              for name, those in found.items()}
+
+            def watch(done, total, photo):
+                if s.get('cancel'):
+                    show()
+                    _say(s, f"Stopped at {done}/{total} · {summary()}{_unread(analysis)}"
+                            f"{_changed(analysis)} · elapsed {clock.elapsed()}")
+                    raise Stopped
+                s['progress'] = int((done + 1) / total * 100)
+                _say(s, f"Looking for faces in {photo.name} ({done+1}/{total}) · {summary()} · "
+                        f"elapsed {clock.elapsed()} · ETA {clock.eta(done, total)}")
+
+            analysis.people(entry, model, found, watch)
+            show()
+            s['progress'] = 100
+            _say(s, f"Done in {clock.elapsed()} · {summary()}{_unread(analysis)}"
+                    f"{_changed(analysis)}")
+    except Stopped:
+        pass
+    except Exception as e:
+        logger.error(f"people failed: {e}", exc_info=True)
+        s['status'] = f"Error: {e}"
+    finally:
+        s['running'] = False
+
+
+def _face_url(photo, number):
+    # The time makes it another address once the photo was edited.
+    return f'/api/face?path={quote(str(photo.path))}&number={number}&v={photo.mtime}'
+
+
+def _around(box, width, height):
+    """(left, top, side) of a square around a face in a photo of this size."""
+    left, top, w, h = box[0] * width, box[1] * height, box[2] * width, box[3] * height
+    side = max(1, min(round(1.5 * max(w, h)), width, height))
+    return (min(max(0, round(left + w / 2 - side / 2)), width - side),
+            min(max(0, round(top + h / 2 - side / 2)), height - side), side)
+
+
+_face_lock = threading.Lock()     # the faces of a photo are asked for all at once
+
+
+def face_file(path, number, size=160):
+    """A thumbnail of a face that People found in the photo, or None. The first
+    request for a photo makes those of all its faces, because decoding is slow."""
+    photo, those = state['people']['found'].get(Path(path).name, (None, []))
+    if not 0 <= number < len(those) or str(photo.path) != path:
+        return None
+    key = hashlib.md5(f'{path}:{photo.mtime}:{faces.CURRENT.step}:'
+                      f'{faces.CURRENT.version}'.encode()).hexdigest()
+    with _face_lock:
+        out = folders.FACE_DIR / f'{key}_{number}.jpg'
+        if out.exists():
+            return out
+        try:
+            if not photo.is_unchanged():       # the faces are somewhere else by now
+                return None
+            # Decoded like for the model, so that the boxes fit whatever the format.
+            bgr = images.imread_bgr(path, reduced=False)
+            if bgr is None:
+                return None
+            folders.FACE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for n, face in enumerate(those):
+                left, top, side = _around(face.box, bgr.shape[1], bgr.shape[0])
+                square = Image.fromarray(bgr[top:top + side, left:left + side, ::-1])
+                square.thumbnail((size, size), Image.Resampling.LANCZOS)
+                square.save(folders.FACE_DIR / f'{key}_{n}.jpg', format='JPEG', quality=85)
+            return out
+        except OSError as e:
+            logger.warning(f"face thumb fail {path}: {e}")
+            return None
+
+
+# --------------------------------------------------------------------------- #
 #  HTML
 # --------------------------------------------------------------------------- #
 HTML = r'''<!doctype html><html lang="en"><head>
@@ -826,6 +940,27 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .photo-info{padding:6px 8px}.pi-row{display:flex;align-items:center;gap:6px}
   .photo-name{flex:1;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .photo-score{font-size:15px;font-weight:700;color:var(--accent)}
+  /* people */
+  .people{grid-column:1/-1;min-width:0}
+  .people h2{font-size:15px;margin:22px 0 2px}.people h2:first-child{margin-top:4px}
+  .people h2 span{color:var(--accent);margin-left:4px}
+  .people p{margin:0 0 10px;font-size:12px;color:var(--muted)}
+  .person{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--border)}
+  .person-label{flex:0 0 84px;font-size:13px;font-weight:600}
+  .person-label span{display:block;font-size:12px;font-weight:400;color:var(--muted)}
+  .show-all{display:none;margin-top:5px;padding:0;border:none;background:none;color:var(--accent);font:inherit;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
+  .show-all:hover,.show-all:focus-visible{text-decoration:underline}
+  .person.long .show-all,.person.open .show-all{display:block}
+  .person.open{align-items:flex-start}
+  .faces{display:flex;gap:8px;min-width:0;padding:3px}
+  .person .faces{flex:1;overflow-x:auto}
+  .person.open .faces{flex-wrap:wrap}
+  .people>.faces{flex-wrap:wrap}
+  .face{flex:0 0 auto;width:84px;padding:0;border:none;background:none;color:var(--muted);font:inherit;font-size:11px;cursor:pointer}
+  .face img{display:block;width:84px;height:84px;object-fit:cover;border-radius:9px;background:var(--panel2)}
+  .face:hover img,.face:focus-visible img{box-shadow:0 0 0 3px var(--accent)}
+  .face:focus{outline:none}
+  .command{display:inline-block;padding:9px 13px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;user-select:all}
   .remove-btn{flex:0 0 auto;border:none;background:rgba(220,38,38,.12);color:#dc2626;border-radius:5px;font-size:10px;font-weight:700;padding:2px 7px;cursor:pointer;line-height:1.5}
   .remove-btn:hover{background:#dc2626;color:#fff}
   #removedBox{font-size:12px;color:var(--muted);margin-top:2px}#removedBox a{color:var(--accent);cursor:pointer;text-decoration:underline}
@@ -869,6 +1004,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
     <div class="step active" data-step="cull">1 · Cull</div>
     <div class="step" data-step="dedup">2 · Dedup</div>
     <div class="step" data-step="rank">3 · Rank</div>
+    <div class="step" data-step="people">People</div>
   </div>
   <div class="top-right">
     <button class="theme" id="themeToggle">🌙</button>
@@ -907,11 +1043,13 @@ HTML = r'''<!doctype html><html lang="en"><head>
       </div>
 
       <div class="panel-box">
-        <div class="stat-row" data-steps="cull dedup rank"><span>Images</span><span class="v" id="sImages">0</span></div>
+        <div class="stat-row" data-steps="cull dedup rank people"><span>Images</span><span class="v" id="sImages">0</span></div>
         <div class="stat-row" data-steps="cull"><span>Sharp</span><span class="v" id="sSharp">0</span></div>
         <div class="stat-row" data-steps="cull"><span>Soft (recoverable)</span><span class="v" id="sSoft" style="color:var(--warn)">0</span></div>
         <div class="stat-row" data-steps="cull"><span>Blurry</span><span class="v" id="sBlurry">0</span></div>
         <div class="stat-row" data-steps="dedup"><span>Unique (dedup)</span><span class="v" id="sGroups">0</span></div>
+        <div class="stat-row" data-steps="people"><span>Faces</span><span class="v" id="sFaces">0</span></div>
+        <div class="stat-row" data-steps="people"><span>People</span><span class="v" id="sPeople">0</span></div>
         <div class="stat-row" data-steps="cull dedup rank"><span>Showing</span><span class="v" id="sShowing">0</span></div>
         <div id="removedBox" style="display:none">Removed <b id="removedN">0</b> · <a id="restoreAll">restore all</a></div>
       </div>
@@ -968,6 +1106,8 @@ const catColor=(i,n)=>`hsl(${Math.round(i*360/(n||CATS.length))},80%,62%)`;
 const CATCOLORS=CATS.map((_,i)=>catColor(i,CATS.length));
 const DEFAULTS={aesthetic:30,composition:22,technical:20,sharpness:16,color:12};
 let weights={...DEFAULTS};
+const PEOPLE={{ people|tojson }};
+let alike=PEOPLE.alike, alikeTimer=null, peopleRequest=0, peopleShown=false;
 
 /* theme */
 const tt=document.getElementById('themeToggle');
@@ -991,6 +1131,10 @@ function settingsHTML(step){
         <option value="jpg">Keep JPG only</option>
       </select>
       <div class="slider-value">Same-name pairs (IMG_0001.CR2 + .JPG) collapse to one before dedup</div></div>`;
+  if(step==='people') return `<div class="wgroup"><label for="alike">How alike faces must be <b id="alikeVal">${alike.toFixed(2)}</b></label>
+      <input type="range" id="alike" min="${PEOPLE.min}" max="${PEOPLE.max}" step="0.01" value="${alike}">
+      <div class="slider-value">Lower = different people can become one · higher = one person can appear as two</div></div>
+      <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, also blurry ones and duplicates. Changes nothing in Cull, Dedup and Rank.</div>`;
   // rank
   return `<div class="sidebar-title" style="margin-bottom:4px">⚖️ Scoring weights</div>
     <div class="panel-box" id="weightPanel"></div>
@@ -1022,6 +1166,9 @@ function renderSettings(){
   if(opt&&val)opt.oninput=()=>{val.textContent=(currentStep==='dedup'||currentStep==='cull')?parseFloat(opt.value).toFixed(2):opt.value;};
   const pm=document.getElementById('pairMode');
   if(pm){pm.value=pairMode;pm.onchange=()=>{pairMode=pm.value;};}
+  const al=document.getElementById('alike');
+  if(al)al.oninput=()=>{alike=parseFloat(al.value);document.getElementById('alikeVal').textContent=alike.toFixed(2);
+    clearTimeout(alikeTimer);if(peopleShown)alikeTimer=setTimeout(loadPeople,140);};
   if(currentStep==='rank'){renderWeights();
     const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights={...DEFAULTS};renderWeights();scheduleReweight();};}
 }
@@ -1037,6 +1184,8 @@ function activateStep(step){
   lastRankSig='';renderedCount=0;photoIdx=0;lastStep=null;
   gPage=0;lastGallerySig='';gItems=[];document.getElementById('pager').style.display='none';
   setupFilterBar();
+  peopleShown=false;
+  if(step==='people')checkPeople();
 }
 /* step tabs (blocked while a step is running) */
 document.querySelectorAll('.step').forEach(t=>t.onclick=()=>{
@@ -1119,11 +1268,13 @@ function startStep(step){
   showExportControls(false);
   setRemoved(0);
   setStartBtn(true);
+  peopleShown=false;
+  if(step==='people')document.getElementById('sPeople').textContent=0;
   // Settings come from the active step's panel (activateStep switched it first).
   const opt=document.getElementById('opt');
   const ad=document.getElementById('cAdaptive'),rs=document.getElementById('cRescue');
   // Carry the Cull file-type filter (RAW only / JPG only) into Dedup & Rank.
-  if(step!=='cull'&&cullType!=='all'){
+  if(step!=='cull'&&step!=='people'&&cullType!=='all'){
     const tl=cullType.startsWith('ext:')?cullType.slice(4).toUpperCase():cullType.toUpperCase();
     toast('Continuing with '+tl+' files only — switch the Cull filter to "All types" to include everything','');
   }
@@ -1141,6 +1292,7 @@ function refuseStep(step,reason){   /* the run never started */
   toast(reason,'bad');
   document.getElementById('progressWrap').style.display='none';
   document.getElementById('gallery').innerHTML=emptyHTML(step);
+  if(step==='people')checkPeople();
   setStartBtn(false);runningStep=null;
   if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
 }
@@ -1188,7 +1340,9 @@ function poll(step){
     if('blurry'in st)document.getElementById('sBlurry').textContent=st.blurry;
     if('soft'in st)document.getElementById('sSoft').textContent=st.soft;
     if('groups'in st)document.getElementById('sGroups').textContent=st.groups;
-    if(step==='rank')renderRank(d.photos||[]);
+    if('faces'in st)document.getElementById('sFaces').textContent=st.faces;
+    if(step==='people'){if(!d.running)loadPeople();}
+    else if(step==='rank')renderRank(d.photos||[]);
     else if(step==='cull')renderCullStep(d.photos||[]);
     else renderGallery(d.photos||[]);
     if(d.running)setTimeout(()=>poll(step),300);
@@ -1237,7 +1391,11 @@ function emptyHTML(step){
     rank:['🏆','Step 3 · Rank','Surface your very best photos.',
       ['🎯 Scores composition, lighting, focus, color &amp; contrast',
        '🥇 Shows your TOP N with a per-photo radar chart',
-       '⬇️ Press <b>Start</b>, then export the keepers']]
+       '⬇️ Press <b>Start</b>, then export the keepers']],
+    people:['👥','People','See who is in which photos.',
+      ['🙂 Finds the faces in all photos, and shows the same person in one row',
+       '🔒 No names, and nothing leaves your computer',
+       '📁 Pick a folder, then press <b>Start</b>']]
   };
   const c=C[step]||C.cull;
   return `<div class="empty"><div class="icon">${c[0]}</div>
@@ -1332,6 +1490,75 @@ function renderRank(items){
     frag.appendChild(node);});
   Object.values(existing).forEach(n=>n.remove());g.appendChild(frag);
   document.getElementById('sShowing').textContent=items.length;
+}
+/* ---- people ---- */
+function checkPeople(){   /* explain what is missing, instead of how it works */
+  fetch('/api/people/problem').then(r=>r.json()).then(d=>{
+    if(!d.problem||currentStep!=='people'||isRunning)return;
+    document.getElementById('gallery').innerHTML=`<div class="empty"><div class="icon">👥</div>
+      <div class="title">People needs extra files</div><p>${esc(d.problem)}</p>
+      <p>Install it with this command, and then press <b>Start</b>:</p><code class="command">${esc(PEOPLE.install)}</code>
+      <p style="margin-top:16px">For now, this needs Photo Curator from source, not an offline package. See “People” in its README.<br>
+      This page downloads nothing by itself. Everything else works without it.</p></div>`;});
+}
+function loadPeople(){
+  const n=++peopleRequest;
+  fetch('/api/people?alike='+alike).then(r=>r.json()).then(d=>{
+    if(n!==peopleRequest||currentStep!=='people'||isRunning)return;   // outdated
+    if(d.error)toast(d.error,'bad');else renderPeople(d);});
+}
+// Rows are one line high. Those that don't fit get a button that shows all faces, because
+// not every mouse can scroll sideways.
+function markLongRows(){
+  document.querySelectorAll('.person:not(.open)').forEach(row=>{const f=row.querySelector('.faces');
+    row.classList.toggle('long',f.scrollWidth>f.clientWidth);});}
+window.addEventListener('resize',markLongRows);
+function openRow(row,open){
+  row.classList.toggle('open',open);
+  const b=row.querySelector('.show-all');b.textContent=open?'Show less':'Show all';b.setAttribute('aria-expanded',open);}
+function renderPeople(d){
+  const g=document.getElementById('gallery'),old={};
+  peopleShown=true;
+  // Rows change with the slider, so an open one is recognised by its faces.
+  const open=new Set([...g.querySelectorAll('.person.open .face')].map(b=>b.dataset.src));
+  document.getElementById('sPeople').textContent=d.people.length;
+  if(!d.people.length&&!d.partly.length&&!d.small.length){
+    g.innerHTML='<div class="empty"><div class="icon">👥</div><div>No faces found</div></div>';return;}
+  const add=(parent,tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;
+    if(text!=null)e.textContent=text;parent.appendChild(e);return e;};
+  // Faces that are already on the page move to their new place without loading again.
+  g.querySelectorAll('.face').forEach(b=>old[b.dataset.src]=b);
+  const all=document.createElement('div');all.className='people';
+  const heading=(title,count,text)=>{add(all,'h2','',title+' ').appendChild(document.createElement('span')).textContent=count;add(all,'p','',text);};
+  const face=(parent,list,i,label)=>{
+    const f=list[i];let b=old[f.thumb];
+    if(!b){b=document.createElement('button');b.className='face';b.dataset.src=f.thumb;
+      const img=add(b,'img');img.loading='lazy';img.decoding='async';img.alt='';img.src=f.thumb;}
+    while(b.children.length>1)b.lastChild.remove();
+    if(label)add(b,'span','',label);
+    b.title=f.name;b.setAttribute('aria-label',(label?label+', ':'')+'open '+f.name);
+    b.onclick=()=>{lbList=list;openLb(i);};
+    parent.appendChild(b);};
+  const several=d.people.filter(p=>p.length>1),once=d.people.slice(several.length).map(p=>p[0]);
+  if(several.length){
+    heading('In several photos',several.length,'Each row is one person. Select a face to open its photo.');
+    several.forEach((p,k)=>{const row=add(all,'div','person'),label=add(row,'div','person-label','Person '+(k+1));
+      add(label,'span','',p.length+' photos');
+      const more=add(label,'button','show-all');more.title='Faces of person '+(k+1);
+      more.onclick=()=>{openRow(row,!row.classList.contains('open'));markLongRows();};
+      const strip=add(row,'div','faces');p.forEach((_,i)=>face(strip,p,i));
+      openRow(row,p.some(f=>open.has(f.thumb)));});}
+  if(once.length){
+    heading('In one photo',once.length,'Each face is one person who was not recognised in another photo.');
+    const box=add(all,'div','faces');once.forEach((_,i)=>face(box,once,i,'Person '+(several.length+i+1)));}
+  if(d.partly.length){
+    heading('Only partly visible',d.partly.length,'Faces at the edge of a photo that are not alike enough to one that is completely visible. They can be of a person above, and the same person can be in here more than once.');
+    const box=add(all,'div','faces');d.partly.forEach((_,i)=>face(box,d.partly,i));}
+  if(d.small.length){
+    heading('Too small to compare',d.small.length,`Faces under ${PEOPLE.smallest} pixels, often in the background. The same person can be in here more than once.`);
+    const box=add(all,'div','faces');d.small.forEach((_,i)=>face(box,d.small,i));}
+  g.replaceChildren(all);
+  markLongRows();
 }
 /* ---- cull (3-tier, reconciling, filterable) ---- */
 let cullView=[], lastCullSig='';
@@ -1560,7 +1787,11 @@ fetch('/api/progress/export').then(r=>r.json()).then(d=>{if(d.running)followExpo
 # --------------------------------------------------------------------------- #
 @app.route('/')
 def index():
-    return render_template_string(HTML, profiles=[asdict(p) for p in PROFILES.values()])
+    entry = faces.CURRENT
+    return render_template_string(
+        HTML, profiles=[asdict(p) for p in PROFILES.values()],
+        people={'alike': entry.alike, 'min': entry.alike_range[0], 'max': entry.alike_range[1],
+                'smallest': entry.smallest, 'install': models.INSTALL})
 
 
 @app.route('/api/shortcuts')
@@ -1637,6 +1868,19 @@ def api_image():
         resp.headers['Cache-Control'] = 'public, max-age=86400'
         return resp
     return send_file(str(p))
+
+
+@app.route('/api/face')
+def api_face():
+    path, number = request.args.get('path', ''), request.args.get('number', type=int)
+    if number is None or not _safe_image_path(path):
+        abort(404)
+    f = face_file(path, number)
+    if not f:
+        abort(404)
+    resp = send_file(str(f))
+    resp.headers['Cache-Control'] = 'no-store'     # `models remove people` can't reach the browser
+    return resp
 
 
 def _ratio(v):
@@ -1764,6 +2008,13 @@ def api_run(step):
         threading.Thread(target=run_rank,
                          args=(folder, data.get('ftype', 'all'),
                                data.get('pair', 'both')), daemon=True).start()
+    elif step == 'people':
+        try:
+            model = models.load(faces.CURRENT)
+        except ModelError:
+            return jsonify({'error': f'{people_problem()} Install it with: {models.INSTALL}'}), 400
+        threading.Thread(target=run_people, args=(folder, faces.CURRENT, model),
+                         daemon=True).start()
     else:
         return jsonify({'error': 'bad step'}), 404
     return jsonify({'ok': True})
@@ -1772,7 +2023,7 @@ def api_run(step):
 @app.route('/api/stop/<step>', methods=['POST'])
 def api_stop(step):
     """Signal a running step to cancel at its next iteration (e.g. wrong folder)."""
-    if step in ('cull', 'dedup', 'rank', 'export'):
+    if step in ('cull', 'dedup', 'rank', 'people', 'export'):
         state[step]['cancel'] = True
         return jsonify({'ok': True})
     abort(404)
@@ -1794,10 +2045,51 @@ def api_progress(step):
         s = state['rank']
         return jsonify({'running': s['running'], 'progress': s['progress'], 'status': s['status'],
                         'photos': build_topn(), 'stats': {'images': s['total']}})
+    if step == 'people':
+        s = state['people']
+        return jsonify({'running': s['running'], 'progress': s['progress'], 'status': s['status'],
+                        'stats': {'images': len(s['found']),
+                                  'faces': sum(len(those) for _, those in s['found'].values())}})
     if step == 'export':
         s = state['export']
         return jsonify({k: s[k] for k in ('running', 'progress', 'status', 'result')})
     abort(404)
+
+
+@app.route('/api/people/problem')
+def api_people_problem():
+    return jsonify({'problem': people_problem()})
+
+
+@app.route('/api/people')
+def api_people():
+    """The people in the photos of the last run, with how `alike` their faces must
+    be. Only compares what is in memory, so the page can ask whenever that changes."""
+    entry = faces.CURRENT
+    alike = request.args.get('alike', entry.alike, type=float)
+    low, high = entry.alike_range
+    if not low <= alike <= high:       # NaN is refused too
+        return jsonify({'error': f'How alike must be from {low} to {high}'}), 400
+    found = state['people']['found']
+    people, small = grouped(
+        [Sample(name, number, face.pixels, face.vector)
+         for name, (_, those) in found.items()
+         for number, face in enumerate(those)], alike, entry.smallest)
+
+    # Models can take what is left of a face for somebody else, so a group of only
+    # such faces isn't shown as another person.
+    def partly_visible(person):
+        return all(found[s.photo][1][s.number].cut_off for s in person)
+    partly = [s for person in people if partly_visible(person) for s in person]
+    people = [person for person in people if not partly_visible(person)]
+
+    def as_json(sample):
+        photo, _ = found[sample.photo]
+        return {'name': photo.name, 'path': str(photo.path),
+                'thumb': _face_url(photo, sample.number)}
+    return jsonify({'people': [[as_json(s) for s in person] for person in people],
+                    'partly': [as_json(s) for s in partly],
+                    'small': [as_json(s) for s in small]})
 
 
 @app.route('/api/weights', methods=['POST'])

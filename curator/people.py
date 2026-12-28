@@ -1,0 +1,76 @@
+"""Grouping faces into anonymous people.
+
+Compares numbers only: it opens no file and doesn't know which model they come
+from. When in doubt, one person becomes two groups, and not two people one.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+_NEVER = -np.inf
+
+
+@dataclass(frozen=True)
+class Sample:
+    """A face to be grouped."""
+    photo: str
+    number: int                 # tells the faces of a photo apart
+    pixels: int
+    vector: np.ndarray          # of length 1
+
+
+def grouped(samples, alike, smallest):
+    """(people, small): a list of Samples for each person, those in the most photos
+    first, and a list of the faces under `smallest` pixels, which aren't compared.
+
+    The most similar two groups are merged until none are `alike` enough. How
+    similar they are is the average over all pairs of their faces, so a chain of
+    similar faces doesn't join two people. Nobody is in a photo twice. The result
+    doesn't depend on the order of `samples`."""
+    samples = sorted(samples, key=lambda s: (s.photo, s.number))
+    small = [s for s in samples if s.pixels < smallest]
+    large = [s for s in samples if s.pixels >= smallest]
+    people = [[large[i] for i in members] for members in _merge(large, alike)]
+    # Each group has one face per photo. Equal ones stay in the order of their first photo.
+    return sorted(people, key=len, reverse=True), small
+
+
+def _merge(samples, alike):
+    """Lists of positions in `samples`, in the order of their first one."""
+    if not samples:
+        return []
+    count = len(samples)
+    vectors = np.stack([s.vector for s in samples]).astype(np.float32)
+    similar = vectors @ vectors.T
+    _, photos = np.unique([s.photo for s in samples], return_inverse=True)
+    for start in range(count):           # row by row, which needs no second table
+        similar[start, photos == photos[start]] = _NEVER
+
+    # A group has the position of its first face. For each, its most similar partner
+    # is remembered, so that a merge doesn't have to search everything again. Of equal
+    # ones, the first counts.
+    members = [[i] for i in range(count)]
+    partner = similar.argmax(axis=1)
+    best = similar[np.arange(count), partner]
+    while True:
+        a = int(best.argmax())
+        if not best[a] >= alike:
+            return [m for m in members if m]
+        a, b = sorted((a, int(partner[a])))
+        size_a, size_b = len(members[a]), len(members[b])
+        together = (size_a * similar[a] + size_b * similar[b]) / (size_a + size_b)
+        members[a], members[b] = sorted(members[a] + members[b]), []
+        similar[a] = similar[:, a] = together
+        similar[b] = similar[:, b] = _NEVER
+        best[b] = _NEVER
+
+        # Those whose partner was one of the two have to look for a new one.
+        again = np.flatnonzero(((partner == a) | (partner == b)) & (best > _NEVER))
+        again = np.union1d(again, [a])
+        partner[again] = similar[again].argmax(axis=1)
+        best[again] = similar[again, partner[again]]
+        # An average is never above both its parts, except by rounding.
+        closer = (together > best) | ((together == best) & (a < partner))
+        closer[[a, b]] = False
+        partner[closer], best[closer] = a, together[closer]

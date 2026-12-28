@@ -452,6 +452,23 @@ class Store:
                        (photo.identity, step, version, json.dumps(values)))
         photo.saved = True
 
+    def delete_measurements(self, prefix):
+        """Delete what every step whose name starts with `prefix` measured, and
+        leave no trace of it in the files. Returns how many there were."""
+        with self._errors():
+            self._db.execute('PRAGMA secure_delete = ON')
+        with self._transaction() as db:
+            count = db.execute('DELETE FROM measurement WHERE substr(step, 1, ?) = ?',
+                               (len(prefix), prefix)).rowcount
+        # Rows that were replaced earlier can still be in unused parts of the file,
+        # so write it anew, and then empty the log.
+        self._query('VACUUM')
+        ((busy, _, _),) = self._query('PRAGMA wal_checkpoint(TRUNCATE)')
+        if busy:
+            raise StoreError(f'Another program is using the saved data in {self._file.parent}, so '
+                             'traces of what was deleted can still be in there')
+        return count
+
     # ------------------------------------------------------------------- marks
     def marks(self, folder):
         """{file name: tier} of the tiers that the user set by hand."""

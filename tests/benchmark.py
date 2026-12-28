@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Time Cull, Dedup and Rank on 250 generated 12-megapixel photos, a third of
-them blurry or similar to another. Not a test: pytest doesn't collect it.
+"""Time Cull, Dedup, Rank and People on 250 generated 12-megapixel photos, a
+third of them blurry or similar to another. Not a test: pytest doesn't collect it.
 
     python tests/benchmark.py <folder for the photos> [--app <folder of the app>]
 
 Generates the photos the first time. With --app, another version of the app can
 be timed on the same photos. Its data goes to a new temporary folder; pass
---data <folder> twice in a row to time a second run.
+--data <folder> twice in a row to time a second run. People uses the models in
+--models <folder>. The photos have no faces, so telling faces apart isn't timed.
 """
 
 import argparse
@@ -46,6 +47,7 @@ def main():
     parser.add_argument('photos', type=Path)
     parser.add_argument('--app', type=Path, default=HERE.parent)
     parser.add_argument('--data', default=None)
+    parser.add_argument('--models', type=Path)
     args = parser.parse_args()
 
     args.photos.mkdir(parents=True, exist_ok=True)
@@ -86,6 +88,14 @@ def main():
     waiting.join(timeout=5)
     print(f'TOP N final after {times["cull"] + times["dedup"] + final[0]:.1f} s, '
           f'everything done after {sum(times.values()):.1f} s')
+
+    if args.models:
+        from curator import faces, images
+        entry, read, decoded = faces.CURRENT, images.imread_bgr, []
+        model = entry.load({f.name: (args.models / f.name).read_bytes() for f in entry.files})
+        images.imread_bgr = lambda path, **how: decoded.append(path) or read(path, **how)
+        timed('people', app.run_people, entry, model)
+        print(f'People decoded {len(decoded)} photos')
 
 
 if __name__ == '__main__':

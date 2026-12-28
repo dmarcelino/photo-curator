@@ -1,4 +1,4 @@
-"""The command line: `python -m curator run PHOTOS` and `python -m curator doctor`.
+"""The command line: `python -m curator run PHOTOS`, `doctor` and `models`.
 
 The result goes to the standard output, everything else to the standard error
 output, so scripts can read the one without the other.
@@ -9,18 +9,20 @@ import json
 import logging
 import os
 import platform
+import shutil
 import signal
 import sys
 import time
 from collections import Counter
 from dataclasses import asdict
 
-from . import __version__, images
+from . import __version__, faces, folders, images, models
 from .decide import weighted_overall
 from .export import PROFILES, export_photos, output_problem
 from .folders import folder_problem
+from .models import ModelError
 from .pipeline import DEFAULT_WEIGHTS, Settings, Stopped, run
-from .store import StoreError, data_folder, notice, open_store
+from .store import FILE_NAME, StoreError, data_folder, notice, open_store
 
 OK, FAILED, MISUSED, INCOMPLETE, INTERRUPTED = 0, 1, 2, 3, 130
 
@@ -132,6 +134,26 @@ def _parser():
                             description='Check whether everything works on this computer.')
     p.add_argument('--json', action='store_true', help='write the result as JSON')
     p.set_defaults(function=_doctor)
+
+    p = commands.add_parser(
+        'models', help='install or remove people recognition',
+        description='Install or remove people recognition, which is optional.')
+    actions = p.add_subparsers(dest='action', metavar='ACTION')
+    actions.required = True
+    p = actions.add_parser(
+        'install', help='download and check the model files',
+        description='Download the model files of people recognition and check them. This is the '
+                    'only command that needs a network connection.')
+    p.add_argument('models', choices=['people'], help='what to install')
+    p.add_argument('--from', dest='source', metavar='FOLDER',
+                   help='use the files in this folder instead of downloading them')
+    p.set_defaults(function=_install)
+    p = actions.add_parser(
+        'remove', help='delete the model files and all face data',
+        description='Delete the model files of people recognition, all saved face data and the '
+                    'face thumbnails. Everything else is kept.')
+    p.add_argument('models', choices=['people'], help='what to remove')
+    p.set_defaults(function=_remove)
     return parser
 
 
@@ -368,6 +390,15 @@ def _checks():
         text = str(error)
         folder = str(data_folder())
         yield 'Data folder', 'failed', text if folder in text else f'{folder}: {text}'
+    try:
+        if models.is_installed(faces.CURRENT):
+            yield 'People recognition', 'ok', 'installed'
+        else:
+            yield 'People recognition', 'ok', ('not installed. It is optional. Install it with: '
+                                               + models.INSTALL)
+    except ModelError as error:
+        yield 'People recognition', 'warning', (f"can't be used: {error}. Install it again with: "
+                                                + models.INSTALL)
 
 
 def _doctor(args):
@@ -379,6 +410,83 @@ def _doctor(args):
         for c in checks:
             print(f"{c['result']:<8} {c['name']}: {printable(c['detail'])}")
     return FAILED if failed else OK
+
+
+# --------------------------------------------------------------------------- #
+#  models
+# --------------------------------------------------------------------------- #
+def _install(args):
+    entry, source = faces.CURRENT, args.source
+    if source is not None and not os.path.isdir(source):
+        say(f'The folder does not exist: {source}')
+        return MISUSED
+    needed = models.missing(entry)
+    if not needed:
+        say(f'Already installed in {models.models_folder()}. Nothing was downloaded.')
+        return OK
+    say('People recognition needs these files, '
+        f'{models.megabytes(sum(file.size for file in needed))} in total:')
+    for file in needed:
+        say(f'  {file.title}. Licence: {file.licence}. '
+            f'{file.name} ({models.megabytes(file.size)}), from {source or file.url}')
+    again = 'To try again, run the same command' + (
+        '.' if source else ', or download the files yourself and add: --from FOLDER')
+    try:
+        models.install(entry, source, say)
+        say(f'Installed in {models.models_folder()}. The People view on the page can use it now.')
+        return OK
+    except ModelError as error:
+        say(f'{error}.')
+        say(again)
+        return FAILED
+    except KeyboardInterrupt:
+        say('Stopped. Nothing incomplete was installed.')
+        say(again)
+        return INTERRUPTED
+
+
+def _remove(args):
+    deleted, problems = [], []
+
+    def attempt(what, function):
+        try:
+            if function():
+                deleted.append(what)
+        except (ModelError, StoreError) as error:
+            problems.append(str(error))
+        except OSError as error:
+            problems.append(_text_of(error))
+
+    attempt('the model files', lambda: models.remove(faces.CURRENT))
+    attempt('the face data', _delete_face_data)
+    attempt('the face thumbnails', _delete_face_thumbnails)
+    if deleted:
+        say(f'Deleted: {", ".join(deleted)}. Everything else was kept, such as the tiers you set '
+            'by hand.')
+        say('If Photo Curator is running, quit it: it can still have faces in memory.')
+    elif not problems:
+        say('There was nothing to delete: people recognition is not installed, and there is no '
+            'face data.')
+    for kept in sorted(data_folder().glob('*-damaged-*.db')):
+        say(f'This damaged file was kept and can contain face data. Delete it if you do not need '
+            f'it: {kept}')
+    for problem in problems:
+        say(f'Not everything could be deleted: {problem}')
+    return FAILED if problems else OK
+
+
+def _delete_face_data():
+    if not (data_folder() / FILE_NAME).exists():       # opening it would create it
+        return False
+    with open_store() as store:
+        return store.delete_measurements(faces.STEP_PREFIX)
+
+
+def _delete_face_thumbnails():
+    if not folders.FACE_DIR.exists():
+        return False
+    shutil.rmtree(folders.FACE_DIR)
+    return True
 
 
 # --------------------------------------------------------------------------- #
