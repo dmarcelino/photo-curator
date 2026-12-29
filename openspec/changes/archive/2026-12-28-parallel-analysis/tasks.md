@@ -17,7 +17,7 @@
 ## 3. Integration checks
 
 - [x] 3.1 Run `tests/benchmark.py` for the version before and after this change, in turns. Verify that the first run is faster, that the second run decodes nothing and isn't noticeably slower, and that the times are in `design.md`
-- [ ] 3.2 Update `CHECKSUMS.txt`. Verify that the full test suite and the smoke tests of the Mac and source bundles pass, and that the tests pass on Windows and Linux in CI
+- [x] 3.2 Update `CHECKSUMS.txt`. Verify that the full test suite and the smoke tests of the Mac and source bundles pass, and that the tests pass on Windows and Linux in CI
 - [x] 3.3 The owner tries it on a folder of their own with large photos. Verify that `design.md` has the times before and after and whether the computer stayed usable, without names or details of the photos
 
 ## Workflow follow-up
