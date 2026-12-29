@@ -82,8 +82,15 @@ def _format_2(db):
         PRIMARY KEY (photo, step, version, number))''')
 
 
+def _format_3(db):
+    # A crop that the user accepted, as fractions of the upright photo.
+    db.execute('''CREATE TABLE crop (
+        photo INTEGER PRIMARY KEY REFERENCES photo (id) ON DELETE CASCADE,
+        "left" REAL NOT NULL, top REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL)''')
+
+
 # UPGRADES[n] turns format n into n + 1. Never change one that was released.
-UPGRADES = [_format_1, _format_2]
+UPGRADES = [_format_1, _format_2, _format_3]
 
 
 def _upgrade(db):
@@ -540,6 +547,33 @@ class Store:
                     db.execute('DELETE FROM ignored_face WHERE photo = ? AND step = ? '
                                'AND version = ? AND number = ?', values)
 
+    def crops(self, folder):
+        """{file name: (left, top, width, height)} of the crops that the user accepted."""
+        return {_from_db(name): tuple(box) for name, *box in self._query(
+            'SELECT name, "left", top, width, height FROM crop '
+            'JOIN photo ON photo.id = crop.photo WHERE folder = ?', _folder_key(folder))}
+
+    def set_crop(self, photo, box):
+        """Remember that the user accepted this crop, or with None that there is none any
+        more. Raises StoreError if it can't be saved, or if the photo was changed."""
+        try:
+            unchanged = photo.is_unchanged()
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            raise StoreError(self._changed(photo))
+        with self._transaction() as db:
+            row = self._row_of(db, photo)
+            if box is None:
+                db.execute('DELETE FROM crop WHERE photo = ?', (row,))
+            else:
+                db.execute('INSERT OR REPLACE INTO crop VALUES (?, ?, ?, ?, ?)', (row, *box))
+
+    @staticmethod
+    def _changed(photo):
+        return (f'{photo.name} has changed since Photo Curator looked at it. '
+                'Please run this step again')
+
     def _row_of(self, db, photo):
         """The id of the row of a photo that was measured. Raises StoreError if there is
         another photo by now."""
@@ -554,8 +588,7 @@ class Store:
         except OSError:
             pass                                     # the photo is gone too
         if not row or row[1] != photo.identity:
-            raise StoreError(f'{photo.name} has changed since Photo Curator looked for faces in it. '
-                             'Please run People again')
+            raise StoreError(self._changed(photo))
         return row[0]
 
     # -------------------------------------------------------------------- runs

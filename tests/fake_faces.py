@@ -10,6 +10,7 @@ import numpy as np
 from helpers import save, scene
 from PIL import Image, ImageDraw, ImageFilter
 
+from curator import bodies
 from curator.faces import Entry, Face
 
 # How `face_photo` marks who is where: the colours (BGR) of its squares.
@@ -29,13 +30,14 @@ def a_face(who, box=(0.1, 0.1, 0.2, 0.2), pixels=100, length=128):
                 vector=unit(rng.normal(size=length)))
 
 
-def face_photo(path, *people, seed=1, size=(400, 300), blurred=(), **options):
-    """A photo with a square of 60 pixels for each person. It has fine lines, so that
-    it counts as sharp, except for those who are `blurred`."""
+def face_photo(path, *people, seed=1, size=(400, 300), start=20, blurred=(), **options):
+    """A photo with a square of 60 pixels for each person, the first `start` pixels from the
+    left edge. It has fine lines, so that it counts as sharp, except for those who are
+    `blurred`."""
     img = scene(seed, size).convert('L').convert('RGB')       # no other colours
     draw = ImageDraw.Draw(img)
     for i, who in enumerate(people):
-        left = 20 + 90 * i
+        left = start + 90 * i
         colour = PEOPLE[who][::-1]
         draw.rectangle((left, 100, left + 59, 159), fill=colour)
         for x in range(left, left + 60, 4) if who not in blurred else ():
@@ -92,3 +94,36 @@ def drawn_face(size):
     draw.polygon([(100 * k, 112 * k), (88 * k, 148 * k), (112 * k, 148 * k)], fill=(190, 146, 119))
     ellipse(100, 174, 26, 9, (170, 60, 60))
     return img.filter(ImageFilter.GaussianBlur(size / 70))
+
+
+def distant_photo(path, *people, size=(1200, 900), start=500, **options):
+    """A photo in which the faces are so small that it can get a suggestion for a crop. For
+    that, tests also need the fixture `small_crops`."""
+    return face_photo(path, *people, size=size, start=start, **options)
+
+
+class BodyModel:
+    """Finds a body below every face that `ColourModel` finds, or else the given `boxes`."""
+
+    def __init__(self, boxes=None):
+        self.boxes, self.calls = boxes, 0
+        self._lock = threading.Lock()
+
+    def __call__(self, bgr):
+        with self._lock:
+            self.calls += 1
+        if self.boxes is not None:
+            return self.boxes
+        return [body_below(face) for face in ColourModel()(bgr)]
+
+
+def body_below(face):
+    left, top, width, height = face.box
+    return (max(0, left - width / 2), top, min(2 * width, 1), min(6 * height, 1 - top))
+
+
+def body_entry(model=None, **changes):
+    """An entry that needs no files."""
+    model = model or BodyModel()
+    return dataclasses.replace(bodies.Entry(
+        id='colours', version=1, files=(), load=lambda contents: model), **changes)

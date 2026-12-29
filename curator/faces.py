@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from . import images
+from .models import OPENCV_ZOO, ModelFile
 
 
 @dataclass(frozen=True)
@@ -37,16 +38,6 @@ _AT_EDGE = 0.05
 
 
 @dataclass(frozen=True)
-class ModelFile:
-    name: str
-    title: str                           # for people
-    url: str
-    size: int
-    sha256: str
-    licence: str
-
-
-@dataclass(frozen=True)
 class Entry:
     """A set of models that belong together, and the limits that suit them.
 
@@ -60,6 +51,8 @@ class Entry:
     alike: float                         # from this similarity on, two faces are one person
     alike_range: Tuple[float, float]     # what the user can choose
     smallest: int                        # smaller faces (in pixels) are not compared
+    name: str = 'people recognition'
+    install: str = 'python -m curator models install people'
 
     @property
     def step(self):
@@ -261,17 +254,14 @@ class _YuNetSFace:
         return vector / max(float(np.linalg.norm(vector)), 1e-12)
 
 
-# OpenCV's collection of models, always as it was at this commit.
-_ZOO = ('https://media.githubusercontent.com/media/opencv/opencv_zoo/'
-        'eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/')
-
 _YUNET_SFACE_FILES = (
     ModelFile(name='face_detection_yunet_2026may.onnx', title='YuNet, which finds faces',
-              url=_ZOO + 'face_detection_yunet/face_detection_yunet_2026may.onnx', size=229738,
+              url=OPENCV_ZOO + 'face_detection_yunet/face_detection_yunet_2026may.onnx',
+              size=229738,
               sha256='ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0',
               licence='MIT'),
     ModelFile(name='face_recognition_sface_2021dec.onnx', title='SFace, which tells them apart',
-              url=_ZOO + 'face_recognition_sface/face_recognition_sface_2021dec.onnx',
+              url=OPENCV_ZOO + 'face_recognition_sface/face_recognition_sface_2021dec.onnx',
               size=38696353,
               sha256='0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79',
               licence='Apache 2.0'),

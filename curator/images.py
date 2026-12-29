@@ -132,20 +132,57 @@ def _preview_for_export(raw):
     except Exception as e:
         logger.debug(f"raw preview not usable: {e}")
         return None
-    exif, sizes = img.getexif(), raw.sizes
-    if exif.get(0x0112) is None:
-        # For a quarter turn, the shape tells if the camera has already done it.
-        turned = (img.width - img.height) * (sizes.width - sizes.height) < 0
-        if not (sizes.flip & 4 and turned):
-            exif[0x0112] = _FLIP_TO_EXIF[sizes.flip & 7]
+    turn = _missing_turn(img, raw.sizes)
+    if turn is not None:
+        img.getexif()[0x0112] = turn
     return img
 
 
-def open_raw_for_export(path, long_edge):
-    """(image, developed) of a RAW file, for an export of at most `long_edge`
+def _missing_turn(preview, sizes):
+    """The EXIF orientation that the preview of a RAW file needs but doesn't have, or None."""
+    if preview.getexif().get(0x0112) is not None:
+        return None
+    # For a quarter turn, the shape tells if the camera has already done it.
+    turned = (preview.width - preview.height) * (sizes.width - sizes.height) < 0
+    return None if sizes.flip & 4 and turned else _FLIP_TO_EXIF[sizes.flip & 7]
+
+
+def is_read_upright(path):
+    """False for the few photos that imread_bgr() leaves lying on their side or upside
+    down, so that a place in what it returns is somewhere else in the upright photo: a RAW
+    file whose preview doesn't say that it has to be turned, a turned WebP file, and a photo
+    that only says so in its XMP data. Goes by the content, because names can be wrong.
+    Raises OSError if the photo can't be read."""
+    if is_raw(path):
+        data = _embedded_jpeg(path)
+        if data is None:
+            return True                  # LibRaw turns what it develops
+        with rawpy.imread(str(path)) as raw, Image.open(io.BytesIO(data)) as preview:
+            return _missing_turn(preview, raw.sizes) in (None, 1)
+    with Image.open(path) as img:
+        turn = img.getexif().get(0x0112, 1)
+        if turn not in range(2, 9):
+            return True
+        if img.format == 'TIFF':
+            return img.tag_v2.get(0x0112) == turn
+        exif = Image.Exif()              # without what Pillow adds from the XMP data
+        exif.load(img.info.get('exif', b''))
+        return img.format != 'WEBP' and exif.get(0x0112) == turn
+
+
+# Where the image of a RAW file comes from.
+PREVIEW, DEVELOPED, ONLY_PREVIEW = 'preview', 'developed', 'only preview'
+
+
+def open_raw_for_export(path, long_edge, box=None):
+    """(image, where it comes from) of a RAW file, for an export of at most `long_edge`
     pixels. Slower than open_image_pil(), but with all the detail that size
     needs: the embedded preview if it is large enough, else the RAW data
-    developed at full size. Raises OSError on failure."""
+    developed at full size. Raises OSError on failure.
+
+    If only the part in `box` is needed, the whole image has to be larger. The box was made
+    on what open_image_pil() returns, so if that is a preview of another shape than the
+    developed image, it is ONLY_PREVIEW: the part would be somewhere else in the other."""
     if not HAS_RAWPY:
         raise OSError("rawpy is not installed, so RAW files can't be read")
     os.stat(path)     # says it better than LibRaw if the file is gone
@@ -153,12 +190,24 @@ def open_raw_for_export(path, long_edge):
         with rawpy.imread(str(path)) as raw:
             # LibRaw often counts a few more pixels than the camera's own JPEG
             # has, hence the 2% margin.
-            wanted = 0.98 * min(long_edge, max(raw.sizes.width, raw.sizes.height))
+            width, height = raw.sizes.width, raw.sizes.height
+            if raw.sizes.flip & 4:
+                width, height = height, width
+            if box:
+                long_edge *= max(width, height) / max(box[2] * width, box[3] * height)
+            wanted = 0.98 * min(long_edge, max(width, height))
             preview = _preview_for_export(raw)
             if preview is not None and max(preview.size) >= wanted:
-                return preview, False
+                return preview, PREVIEW
             # Already upright, and in sRGB.
-            return Image.fromarray(raw.postprocess(use_camera_wb=True, output_bps=8)), True
+            img = Image.fromarray(raw.postprocess(use_camera_wb=True, output_bps=8))
+        if box and preview is not None and _embedded_jpeg(path) is not None:
+            shape = preview.width / preview.height
+            if preview.getexif().get(0x0112, 1) >= 5:              # a quarter turn
+                shape = 1 / shape
+            if abs(shape / (img.width / img.height) - 1) > 0.01:
+                return preview, ONLY_PREVIEW
+        return img, DEVELOPED
     except rawpy.LibRawError as e:
         raise OSError("the file is damaged or not a supported RAW photo") from e
 

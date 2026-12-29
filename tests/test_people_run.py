@@ -203,8 +203,8 @@ def test_everyone_is_ignored(folder, command, model):
 def test_without_the_models(folder, command, monkeypatch):
     monkeypatch.setattr(measure, '_STEPS', {})                # measuring would fail
     code, document, err = command(folder, '--people-coverage')
-    assert code == 1 and models.INSTALL in err and 'not installed' in err
-    assert document['outcome'] == 'failed' and models.INSTALL in document['message']
+    assert code == 1 and faces.CURRENT.install in err and 'not installed' in err
+    assert document['outcome'] == 'failed' and faces.CURRENT.install in document['message']
     assert not data_folder().exists()
 
 
@@ -214,7 +214,7 @@ def test_with_damaged_models(folder, command, monkeypatch):
     path.write_bytes(b'damaged')
     monkeypatch.setattr(measure, '_STEPS', {})
     code, _, err = command(folder, '--people-coverage')
-    assert code == 1 and str(path) in err and models.INSTALL in err
+    assert code == 1 and str(path) in err and faces.CURRENT.install in err
     assert os.listdir(data_folder()) == ['models']
 
 

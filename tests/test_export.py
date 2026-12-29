@@ -12,7 +12,10 @@ from PIL import Image
 
 from curator import export as export_module
 from curator.export import PROFILES, export_photos, output_problem
+from curator.folders import list_images
+from curator.pipeline import accepted_crops
 from curator.ranking import PhotoScoreV3
+from curator.store import open_store
 
 
 @pytest.fixture
@@ -314,7 +317,7 @@ def test_an_export_folder_that_cannot_be_made(folder, output, client, app, monke
         raise PermissionError(errno.EACCES, 'Permission denied')
     monkeypatch.setattr(export_module, '_new_folder', refuse)
     app.state['export']['cancel'] = False
-    app.run_export([str(folder / 'a.jpg')], str(folder), str(output), PROFILES['whatsapp-hd'])
+    app.run_export([str(folder / 'a.jpg')], str(folder), str(output), PROFILES['whatsapp-hd'], {})
     progress = client.get('/api/progress/export').json
     assert (progress['status'], progress['running']) == ('Error: Permission denied', False)
 
@@ -392,3 +395,54 @@ def test_phone_backgrounds_are_gone(folder, client):
     assert snapshot(folder) == before
     page = client.get('/').get_data(as_text=True).lower()
     assert not any(word in page for word in ('phone bg', 'phonebg', 'pbg', 'wallpaper'))
+
+
+# --------------------------------------------------------------------- accepted crops
+
+def accepted(boxes, folder):
+    with open_store() as store:
+        photos = {p.name: p for p in store.photos(folder, list_images(folder))}
+    return accepted_crops(photos, boxes)
+
+
+def test_only_accepted_crops_are_applied(folder, output):
+    paths, box = [folder / 'a.jpg', folder / 'b.heic'], (0.25, 0.0, 0.5, 1.0)
+    crops = accepted({'a.jpg': box, 'raw.rw2': box}, folder)
+    result = export_photos(paths, folder, output, PROFILES['whatsapp-hd'], crops=crops)
+    sizes = [Image.open(p).size for p in sorted(Path(result.folder).iterdir())]
+    assert sizes == [(400, 600), (800, 600)] and result.notes == []
+
+
+def test_original_files_are_never_cropped(folder, output):
+    before = snapshot(folder)
+    result = export_photos([folder / 'a.jpg', folder / 'b.heic'], folder, output,
+                           PROFILES['originals'], crops=accepted({'a.jpg': (0, 0, 0.5, 0.5)}, folder))
+    (copy, _) = sorted(Path(result.folder).iterdir())
+    assert copy.read_bytes() == (folder / 'a.jpg').read_bytes() and snapshot(folder) == before
+    assert result.notes == [{'name': 'a.jpg', 'note': export_module.NOTE_NOT_CROPPED}]
+
+
+@pytest.mark.parametrize('when', ['before', 'during'])
+def test_a_photo_that_was_changed_since_its_crop(folder, output, when):
+    crops = accepted({'a.jpg': (0, 0, 0.5, 0.5)}, folder)
+
+    def edit(*progress):
+        save(folder / 'a.jpg', Image.new('RGB', (800, 600), 'blue'))
+    if when == 'before':
+        edit()
+    result = export_photos([folder / 'a.jpg'], folder, output, PROFILES['whatsapp-hd'],
+                           edit if when == 'during' else lambda *progress: None, crops=crops)
+    assert Image.open(next(Path(result.folder).iterdir())).size == (800, 600)
+    assert result.notes == [{'name': 'a.jpg', 'note': export_module.NOTE_CHANGED}]
+
+
+def test_crops_that_change_during_an_export(folder, output):
+    crops = accepted({'a.jpg': (0, 0, 0.5, 1)}, folder)
+
+    def change(done, total, name):
+        crops.clear()
+        crops.update(accepted({'b.heic': (0, 0, 0.5, 1)}, folder))
+    result = export_photos([folder / 'a.jpg', folder / 'b.heic'], folder, output,
+                           PROFILES['whatsapp-hd'], change, crops=crops)
+    sizes = [Image.open(p).size for p in sorted(Path(result.folder).iterdir())]
+    assert sizes == [(400, 600), (800, 600)]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Time Cull, Dedup, Rank, People and People Coverage on 250 generated 12-megapixel
-photos, a third of them blurry or similar to another. Not a test: pytest doesn't
-collect it.
+"""Time Cull, Dedup, Rank, People, People Coverage and suggestions for crops on 250
+generated 12-megapixel photos, a third of them blurry or similar to another. Not a test:
+pytest doesn't collect it.
 
     python tests/benchmark.py <folder for the photos> [--app <folder of the app>]
 
@@ -10,7 +10,8 @@ be timed on the same photos. Its data goes to a new temporary folder; pass
 --data <folder> twice in a row to time a second run. People uses the models in
 --models <folder>. The photos have no faces, so telling faces apart isn't timed. For
 People Coverage, which is Rank with its extra work, each photo gets two prepared faces
-in addition to looking for real ones.
+in addition to looking for real ones. For crops, each photo gets a prepared person who is
+far away, so bodies are looked for in all of them. In real folders, that is a small part.
 """
 
 import argparse
@@ -109,6 +110,7 @@ def main():
             return model(bgr) + [a_face(f'{i % 30}', (0.1, 0.1, 0.2, 0.3), 800),
                                  a_face(f'{i * 7 % 50} too', (0.5, 0.5, 0.1, 0.15), 400)]
         # An entry of its own, so that nothing of People is reused.
+        entry_of_faces = entry
         faces.CURRENT = dataclasses.replace(entry, id='benchmark')
         app.state['people_coverage'] = True
         decoded.clear()
@@ -118,6 +120,30 @@ def main():
         print(f'People Coverage decoded {len(decoded)} times. Selecting took '
               f'{time.perf_counter() - start:.3f} s, and covers {covered["covered"]} of '
               f'{covered["people"]} people')
+
+        from curator import bodies
+        entry = bodies.CURRENT
+        if not all((args.models / f.name).exists() for f in entry.files):
+            return
+        find = entry.load({f.name: (args.models / f.name).read_bytes() for f in entry.files})
+
+        def with_distant(bgr):
+            return model(bgr) + [a_face('someone', (0.45, 0.2, 0.04, 0.06), 180)]
+
+        def with_body(bgr):
+            return find(bgr) + [(0.43, 0.18, 0.08, 0.5)]
+        faces.CURRENT = dataclasses.replace(entry_of_faces, id='benchmark-crops')
+        app.state.update(people_coverage=False, suggest_crops=True)
+        # First without bodies, so that the second time says how long those take.
+        for body_model in (None, with_body):
+            decoded.clear()
+            timed('rank', app.run_rank, 'all', 'both', with_distant, body_model, False)
+            print(f'{"Bodies" if body_model else "Faces for crops"} decoded {len(decoded)} times')
+        start = time.perf_counter()
+        ranked = app.ranking()['photos']
+        print(f'{len(app.state["rank"]["suggested"])} photos with suggestions, '
+              f'{sum("crops" in p for p in ranked)} of them in the TOP {len(ranked)}. '
+              f'Selecting took {time.perf_counter() - start:.3f} s')
 
 
 if __name__ == '__main__':

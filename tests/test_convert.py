@@ -8,7 +8,7 @@ from helpers import RAW_SAMPLE, raw_photo, save, scene
 from PIL import Image, ImageCms, ImageDraw, ImageOps, PngImagePlugin
 
 from curator import export as export_module
-from curator import images
+from curator import crops, images
 from curator.export import NOTE_BAD_PROFILE, NOTE_DEVELOPED, PROFILES, convert
 
 WHATSAPP = PROFILES['whatsapp-hd']
@@ -403,3 +403,134 @@ def test_analysis_never_develops_at_full_size(tmp_path, monkeypatch, cull, dedup
     raw_photo(tmp_path / 'a.rw2')
     assert cull(tmp_path) and dedup(tmp_path) == rank(tmp_path) == ['a.rw2']
     assert sizes == []                 # the preview was enough
+
+
+# --------------------------------------------------------------------- accepted crops
+
+CLOSER = (0.2, 0.1, 1 / 1.4, 1 / 1.4)
+
+
+@pytest.mark.parametrize('size, box, expected', [
+    ((7728, 5152), CLOSER, (4096, 2731)), ((5472, 3648), CLOSER, (3909, 2606)),
+    ((1600, 1200), CLOSER, (1143, 857)), ((6000, 4000), (0.3, 0, 4 / 9, 1), (2667, 4000)),
+    ((6000, 4000), (0, 0, 1, 1), (4096, 2731))])
+def test_the_size_of_a_crop(tmp_path, size, box, expected):
+    photo = save(tmp_path / 'a.jpg', Image.new('RGB', size, ORANGE))
+    img, notes = convert(photo, WHATSAPP, box)
+    assert notes == [] and np.abs(np.subtract(img.size, expected)).max() <= 1
+
+
+@pytest.mark.parametrize('ext', ['jpg', 'png', 'tif', 'heic'])
+@pytest.mark.parametrize('orientation', range(1, 9))
+def test_a_crop_of_every_orientation(tmp_path, ext, orientation):
+    """The same part as of the upright photo that the page shows."""
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    path = save(tmp_path / f'a.{ext}', scene(3, (640, 400)), exif=exif)
+    whole, _ = convert(path, WHATSAPP)
+    assert (whole.height > whole.width) == (orientation >= 5)
+    img, _ = convert(path, WHATSAPP, (0.1, 0.3, 0.5, 0.6))
+    assert img.tobytes() == whole.crop(crops.pixels((0.1, 0.3, 0.5, 0.6), *whole.size)).tobytes()
+
+
+def test_the_colours_and_metadata_of_a_crop(tmp_path):
+    photo = private_photo(tmp_path / 'a.jpg')
+    whole, _ = exported(photo, tmp_path)
+    export_module._write_jpeg(photo, tmp_path / 'crop.jpg', WHATSAPP, (0.5, 0.5, 0.5, 0.5))
+    data = (tmp_path / 'crop.jpg').read_bytes()
+    assert b'SECRET' not in data and b'Exif' not in data
+    img = Image.open(tmp_path / 'crop.jpg')
+    assert set(img.info) == set(whole.info) and img.size == (100, 75)
+    p3 = Image.new('RGB', (400, 300), ORANGE)
+    p3.save(tmp_path / 'p3.png', icc_profile=display_p3_profile())
+    whole, _ = convert(tmp_path / 'p3.png', WHATSAPP)
+    part, _ = convert(tmp_path / 'p3.png', WHATSAPP, CLOSER)
+    assert part.getpixel((9, 9)) == whole.getpixel((9, 9)) != ORANGE
+
+
+@pytest.mark.parametrize('mode', ['RGBA', 'P'])
+def test_a_crop_with_transparency(tmp_path, mode):
+    img = Image.new('RGBA', (400, 300), (0, 0, 255, 255))
+    img.paste((0, 0, 0, 0), (200, 0, 400, 300))
+    img.convert(mode).save(tmp_path / 'a.png')
+    part, _ = convert(tmp_path / 'a.png', WHATSAPP, (0.25, 0, 0.5, 1))
+    assert close(part.getpixel((50, 50)), (0, 0, 255)) and close(part.getpixel((150, 50)),
+                                                                 (255, 255, 255))
+
+
+class PreparedRaw(FakeRaw):
+    """A RAW file that is developed to a prepared image."""
+    def __init__(self, preview, developed, flip=0, exif=None):
+        width, height = developed.size[::-1] if flip & 4 else developed.size
+        super().__init__(preview, flip=flip, exif=exif, sensor=(width, height))
+        self.developed = developed
+
+    def postprocess(self, **options):
+        return np.asarray(self.developed)
+
+
+@pytest.fixture
+def prepared(tmp_path, monkeypatch):
+    def arrange(*args, **options):
+        monkeypatch.setattr(images.rawpy, 'imread', lambda p: PreparedRaw(*args, **options))
+        (tmp_path / 'a.nef').touch()
+        return tmp_path / 'a.nef'
+    return arrange
+
+
+def alike(a, b):
+    """How much two images look the same."""
+    small = [np.asarray(i.convert('L').resize((48, 48)), dtype=float).ravel() for i in (a, b)]
+    return np.corrcoef(*small)[0, 1]
+
+
+PART = (0.2, 0.25, 0.5, 0.5)
+
+
+def test_a_crop_needs_a_larger_preview(prepared):
+    """4200 pixels are enough for the whole photo, but not for half of it."""
+    photo = scene(4, (6000, 4000))
+    path = prepared(photo.resize((4200, 2800)), photo)
+    whole, notes = convert(path, WHATSAPP)
+    assert notes == [] and max(whole.size) == 4096
+    img, notes = convert(path, WHATSAPP, PART)
+    assert notes == [NOTE_DEVELOPED] and img.size == (3000, 2000)
+    assert alike(img, whole.crop(crops.pixels(PART, *whole.size))) > 0.99
+    path = prepared(photo, photo)
+    assert convert(path, WHATSAPP, PART)[1] == []
+
+
+def test_a_crop_of_a_raw_file_that_was_turned(prepared):
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    upright = scene(4, (4000, 6000))
+    sideways = upright.resize((1600, 2400)).transpose(Image.Transpose.ROTATE_90)
+    path = prepared(sideways, upright, flip=6, exif=exif)
+    img, notes = convert(path, WHATSAPP, PART)
+    assert notes == [NOTE_DEVELOPED] and img.size == (2000, 3000)
+    assert alike(img, upright.crop(crops.pixels(PART, *upright.size))) > 0.99
+
+
+@pytest.mark.parametrize('flip', [0, 6])
+def test_a_preview_of_another_shape(prepared, flip):
+    """The developed image shows more, so the part would be somewhere else in it."""
+    sensor = scene(4, (6000, 4500))
+    preview = sensor.crop((0, 560, 6000, 3940)).resize((2400, 1352))
+    if flip:
+        sensor, preview = (i.transpose(Image.Transpose.ROTATE_270) for i in (sensor, preview))
+    img, notes = convert(prepared(preview, sensor, flip=flip), WHATSAPP, PART)
+    assert notes == [export_module.NOTE_ONLY_PREVIEW]
+    assert img.size == ((676, 1200) if flip else (1200, 676))
+    assert alike(img, preview.crop(crops.pixels(PART, *preview.size))) > 0.99
+    assert convert(prepared(preview, sensor, flip=flip), WHATSAPP)[1] == [NOTE_DEVELOPED]
+
+
+def test_the_crop_of_the_real_raw_sample(prepared):
+    """Its preview is larger than its sensor. With a smaller one, it is developed."""
+    whole, _ = convert(RAW_SAMPLE, WHATSAPP)
+    expected = whole.crop(crops.pixels(PART, *whole.size))
+    img, notes = convert(RAW_SAMPLE, WHATSAPP, PART)
+    assert notes == [] and img.tobytes() == expected.tobytes()
+    path = prepared(whole.resize((900, 900)), whole)
+    developed, notes = convert(path, WHATSAPP, PART)
+    assert notes == [NOTE_DEVELOPED] and developed.tobytes() == expected.tobytes()

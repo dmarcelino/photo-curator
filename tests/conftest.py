@@ -2,10 +2,10 @@ import copy
 import time
 
 import pytest
-from fake_faces import ColourModel, entry
+from fake_faces import BodyModel, ColourModel, body_entry, entry
 
 import photo_curator
-from curator import faces, folders, models, pipeline
+from curator import bodies, crops, faces, folders, models, pipeline
 
 _INITIAL_STATE = copy.deepcopy(photo_curator.state)
 
@@ -79,6 +79,20 @@ def model(monkeypatch):
     monkeypatch.setattr(models, 'is_installed', lambda entry: True)
     monkeypatch.setattr(models, 'load', lambda entry: entry.load({}))
     return model
+
+
+@pytest.fixture
+def small_crops(monkeypatch):
+    """For generated photos, which have far fewer pixels than real ones."""
+    monkeypatch.setattr(crops, '_SMALLEST', 100)
+
+
+@pytest.fixture
+def body_model(model, small_crops, monkeypatch):
+    """An installed model that finds bodies, next to the one that finds coloured squares."""
+    body_model = BodyModel()
+    monkeypatch.setattr(bodies, 'CURRENT', body_entry(body_model))
+    return body_model
 
 
 @pytest.fixture
