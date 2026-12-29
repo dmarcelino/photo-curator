@@ -14,7 +14,8 @@ from PIL import Image, ImageFilter
 
 from curator import faces, images, models
 from curator.measure import CHANGED, UNREADABLE
-from curator.pipeline import Analysis, Settings, Stopped, run
+from curator.pipeline import Analysis, Settings, run
+from curator.workers import Stopped
 from curator.store import default_data_folder, open_store
 
 

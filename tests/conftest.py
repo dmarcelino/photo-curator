@@ -5,7 +5,7 @@ import pytest
 from fake_faces import BodyModel, ColourModel, body_entry, entry
 
 import photo_curator
-from curator import bodies, crops, faces, folders, models, pipeline
+from curator import bodies, crops, faces, folders, models, workers
 
 _INITIAL_STATE = copy.deepcopy(photo_curator.state)
 
@@ -20,6 +20,8 @@ def app(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(photo_curator, 'RECENTS_FILE', private / 'recents.json')
     monkeypatch.setattr(photo_curator, 'THUMB_DIR', thumbs)
     monkeypatch.setattr(folders, 'FACE_DIR', thumbs / 'faces')
+    (private / 'Downloads').mkdir()
+    monkeypatch.setattr(photo_curator, 'downloads_folder', lambda: private / 'Downloads')
     monkeypatch.setattr(photo_curator, 'state', copy.deepcopy(_INITIAL_STATE))
     return photo_curator
 
@@ -34,7 +36,7 @@ def client(app):
 @pytest.fixture
 def one_at_a_time(monkeypatch):
     """For tests that depend on which photo is being measured."""
-    monkeypatch.setattr(pipeline, 'photos_at_once', lambda: 1)
+    monkeypatch.setattr(workers, 'photos_at_once', lambda: 1)
 
 
 @pytest.fixture
@@ -68,6 +70,16 @@ def rank(app):
         app.run_rank(str(folder), **options)
         assert not app.state['rank']['status'].startswith('Error')
         return [s.filename for s in app.state['rank']['scores']]
+    return run
+
+
+@pytest.fixture
+def finish(app):
+    """Look for crops in the photos that `rank` ranked, with fake models."""
+    def run(model, body_model):
+        app.run_finish(dict(app.state['rank']), model, body_model)
+        assert not app.state['finish']['status'].startswith('Error')
+        return app.state['finish']['status']
     return run
 
 

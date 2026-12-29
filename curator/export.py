@@ -1,8 +1,8 @@
 """export.py — turn selected photos into files for a specific use.
 
 A profile says what to make: a JPEG that is ready to share, or an exact copy.
-Every export goes to a new folder, in an output folder that the user chose
-outside the photo folder. Photos are only ever read.
+Every export goes to a new folder outside the photo folder: in an output folder that
+the user chose, or in the downloads. Photos are only ever read.
 
 Knows nothing about Flask or the page, so other front ends can use it too.
 """
@@ -11,15 +11,19 @@ import filecmp
 import io
 import logging
 import os
+import re
 import shutil
+import sys
+import threading
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 from PIL import Image, ImageCms, UnidentifiedImageError
 
-from . import images
+from . import images, workers
 from .crops import pixels as pixels_of
 from .images import is_raw, open_image_pil
 
@@ -85,10 +89,36 @@ def output_problem(output, photo_folder):
     return None
 
 
-def _new_folder(output, photo_folder, profile):
-    """Create `Christmas - WhatsApp HD`, or the first free `… 2`, `… 3`."""
-    photos = os.path.basename(os.path.abspath(photo_folder)) or 'Photos'   # '' = a whole drive
-    name, n = f'{photos} - {profile.name}', 1
+def downloads_folder():
+    """The user's folder for downloads, as the system has it. A browser can be set to use
+    another one, but doesn't tell."""
+    folder = Path.home() / 'Downloads'
+    try:
+        if os.name == 'nt':              # it can be moved to another drive
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows'
+                                r'\CurrentVersion\Explorer\User Shell Folders') as key:
+                value, _ = winreg.QueryValueEx(key, '{374DE290-123F-4565-9164-39C4925E467B}')
+            folder = Path(os.path.expandvars(value))
+        elif sys.platform != 'darwin':   # Linux: it often has a translated name
+            config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
+            found = re.search(r'^XDG_DOWNLOAD_DIR="(.+)"', (config / 'user-dirs.dirs').read_text(
+                encoding='utf-8'), re.M)
+            if found:
+                folder = Path(found[1].replace('$HOME', str(Path.home())))
+    except (OSError, ValueError):
+        pass
+    return folder
+
+
+def dated_name():
+    """How a folder in the downloads is called: `2026-12-29_Photo_Curator_Photos`."""
+    return f'{date.today().isoformat()}_Photo_Curator_Photos'
+
+
+def _new_folder(output, name):
+    """Create a folder with this name, or the first free `… 2`, `… 3`."""
+    n = 1
     while True:
         folder = Path(output) / (name if n == 1 else f'{name} {n}')
         try:
@@ -264,57 +294,91 @@ def _reason(error):
     return getattr(error, 'strerror', None) or str(error) or type(error).__name__
 
 
+def _export_one(source, folder, rank, profile, crop):
+    """Export one photo under its final name. Returns notes. If that fails, nothing is left."""
+    partial = folder / f'.{rank:03d}.part'
+    try:
+        box = crop.now() if crop else None       # the photo can change during an export
+        if profile.kind == 'copy':
+            name, notes = source.name, _write_copy(source, partial)
+        elif box:
+            name, notes = f'{source.stem}.jpg', _write_jpeg(source, partial, profile, box)
+        else:
+            name, notes = f'{source.stem}.jpg', _write_jpeg(source, partial, profile)
+        if crop and (box is None or profile.kind == 'copy'):
+            notes = [*notes, NOTE_CHANGED if box is None else NOTE_NOT_CROPPED]
+        partial.rename(folder / f'{rank:03d}_{name}')
+        return notes
+    except Exception:
+        try:
+            partial.unlink()
+        except OSError:           # never created, or the disk is gone
+            pass
+        raise
+
+
 def export_photos(paths, photo_folder, output, profile,
                   on_progress=lambda done, total, name: None, should_stop=lambda: False,
-                  crops=None):
-    """Export `paths`, best photo first, to a new folder in `output`. `crops` has the
-    crops that the user accepted: {path: its pipeline.AcceptedCrop}. Exact copies are never cropped, and the result says so.
+                  crops=None, name=None, at_once=None):
+    """Export `paths`, best photo first, to a new folder in `output`, called `name` or else
+    after the photo folder and the profile: `Christmas - WhatsApp HD`. `crops` has the
+    crops that the user accepted: {path: its pipeline.AcceptedCrop}. Exact copies are never
+    cropped, and the result says so.
 
     A photo gets its final name only once it is complete and checked, and one
     that fails doesn't stop the rest, unless the new folder itself is gone (an
-    unplugged drive): then all that remain count as failed. Raises ValueError if `output` can't be
-    used, and OSError if the new folder can't be created."""
+    unplugged drive): then all that remain count as failed. Several photos are converted at
+    the same time, which changes nothing in the files, and those in progress are finished
+    when the user stops it. Copies are made one by one: the disk limits those, and several
+    at a time took longer. Raises ValueError if `output` can't be used, and OSError if the
+    new folder can't be created."""
     problem = output_problem(output, photo_folder)
     if problem:
         raise ValueError(problem)
-    folder, crops = _new_folder(output, photo_folder, profile), dict(crops or {})
-    exported, stopped, failed, notes = 0, False, [], []
-    for rank, source in enumerate(map(Path, paths), 1):
-        if should_stop():
-            stopped = True
-            break
-        on_progress(rank - 1, len(paths), source.name)
-        partial = folder / f'.{rank:03d}.part'
-        try:
-            crop = crops.get(str(source))
-            box = crop.now() if crop else None       # the photo can change during an export
-            if profile.kind == 'copy':
-                name, new_notes = source.name, _write_copy(source, partial)
-            elif box:
-                name = f'{source.stem}.jpg'
-                new_notes = _write_jpeg(source, partial, profile, box)
-            else:
-                name, new_notes = f'{source.stem}.jpg', _write_jpeg(source, partial, profile)
-            if crop and (box is None or profile.kind == 'copy'):
-                new_notes = [*new_notes, NOTE_CHANGED if box is None else NOTE_NOT_CROPPED]
-            partial.rename(folder / f'{rank:03d}_{name}')
-            exported += 1
-            notes += [{'name': source.name, 'note': note} for note in new_notes]
-        except Exception as e:        # each image library raises its own kinds
-            logger.warning(f'export failed for {source}: {e}')
-            if not folder.is_dir():
-                failed += [{'name': Path(p).name, 'reason': 'the export folder is no longer there'}
-                           for p in paths[rank - 1:]]
-                break
-            failed.append({'name': source.name, 'reason': _reason(e)})
+    photos = os.path.basename(os.path.abspath(photo_folder)) or 'Photos'   # '' = a whole drive
+    folder = _new_folder(output, name or f'{photos} - {profile.name}')
+    paths, crops, results, gone = list(map(Path, paths)), dict(crops or {}), {}, threading.Event()
+
+    def export(rank):
+        """In a worker thread. Each photo has its own files and its own entry in `results`,
+        so that those that were in progress when the user stopped it count too."""
+        if gone.is_set():
+            results[rank] = 'the export folder is no longer there', []
+        elif not should_stop():
+            source = paths[rank - 1]
             try:
-                partial.unlink()
-            except OSError:           # never created, or the disk is gone
-                pass
+                results[rank] = None, _export_one(source, folder, rank, profile,
+                                                  crops.get(str(source)))
+            except Exception as e:        # each image library raises its own kinds
+                logger.warning(f'export failed for {source}: {e}')
+                if not folder.is_dir():
+                    gone.set()
+                    results[rank] = 'the export folder is no longer there', []
+                else:
+                    results[rank] = _reason(e), []
+
+    def watch(done, total, rank):
+        if should_stop():
+            raise workers.Stopped
+        on_progress(done, total, paths[rank - 1].name)
+
+    try:
+        workers.for_each(range(1, len(paths) + 1), export, lambda rank, result: None, watch,
+                         at_once or (1 if profile.kind == 'copy' else workers.photos_at_once()))
+    except workers.Stopped:
+        pass
+    exported, failed, notes = 0, [], []
+    for rank, (reason, new_notes) in sorted(results.items()):
+        photo = paths[rank - 1].name
+        if reason:
+            failed.append({'name': photo, 'reason': reason})
+        else:
+            exported += 1
+            notes += [{'name': photo, 'note': note} for note in new_notes]
     if not exported:
         try:
             folder.rmdir()
         except OSError:               # the user put something in it, or it is gone
             pass
     return ExportResult(str(folder) if exported and folder.is_dir() else None, len(paths),
-                        exported, stopped, failed, notes)
+                        exported, len(results) < len(paths), failed, notes)

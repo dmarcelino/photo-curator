@@ -5,7 +5,7 @@ recognised. The steps are described in the README under "People Coverage".
 """
 
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from .decide import weighted_overall
 
@@ -16,6 +16,7 @@ BALANCE_APPEARANCES = 5.0
 
 # Why someone isn't covered.
 NO_PLACE, BLURRED, LEFT_OUT, UNREADABLE = 'no place', 'blurred', 'left out', 'unreadable'
+REMOVED = 'removed'           # from the finished selection, see Coverage.without()
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,17 @@ class Coverage:
     people: int                 # how many were found, without those who are ignored
     missing: dict               # {person who isn't covered: one of the reasons above}
     ignored: int = 0            # how many others the user ignores
+    shows: dict = field(default_factory=dict)    # {selected name: the people it stands for}
+
+    def without(self, names):
+        """The same selection without some photos, which nothing replaces."""
+        left = [name for name in self.selected if name not in names]
+        gone = {person for name in self.selected if name in names
+                for person in self.shows.get(name, ())}
+        still = {person for name in left for person in self.shows.get(name, ())}
+        return replace(self, selected=left, chosen=self.chosen.intersection(left),
+                       blurred=self.blurred.intersection(left),
+                       missing={**self.missing, **{p: REMOVED for p in gone - still}})
 
     @property
     def covered(self):
@@ -87,7 +99,10 @@ def cover(photos, top, sharp_enough, balance=BALANCE_APPEARANCES):
         blurred=people.blurred.intersection(selected),
         made_room=set(standard).difference(selected), people=len(people.everyone),
         missing={person: people.why_missing(person) for person in people.everyone
-                 if not covered >> people.bit[person] & 1})
+                 if not covered >> people.bit[person] & 1},
+        shows={photos[i].name: {person for person in people.everyone
+                                if people.shown[i] >> people.bit[person] & 1}
+               for i in chosen.photos})
 
 
 # --------------------------------------------------------------------------- #

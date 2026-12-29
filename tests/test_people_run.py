@@ -13,7 +13,8 @@ from fake_faces import ColourModel, a_face, face_photo
 from helpers import blurred, save, scene
 
 from curator import cli, decide, faces, images, measure, models
-from curator.pipeline import Settings, Stopped, run
+from curator.pipeline import Settings, run
+from curator.workers import Stopped
 from curator.store import data_folder, open_store
 
 

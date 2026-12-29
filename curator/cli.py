@@ -21,8 +21,9 @@ from .decide import weighted_overall
 from .export import PROFILES, export_photos, output_problem
 from .folders import folder_problem
 from .models import ModelError
-from .pipeline import DEFAULT_WEIGHTS, Settings, Stopped, run
+from .pipeline import DEFAULT_WEIGHTS, Settings, run
 from .store import FILE_NAME, StoreError, data_folder, notice, open_store
+from .workers import Stopped
 
 OK, FAILED, MISUSED, INCOMPLETE, INTERRUPTED = 0, 1, 2, 3, 130
 

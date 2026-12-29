@@ -41,8 +41,9 @@ RAW SUPPORT (since v6.0):
   (Without it the app still works, JPEG-only, and says so in the sidebar.)
 
 EXPORTING:
-- After Rank, choose a profile and an output folder outside your photo
-  folder, then press "Export TOP photos". Each export gets a new folder.
+- After Rank, open Finish, choose a profile and press "Export". Each export
+  gets a new folder with the date in your Downloads folder, or a new folder
+  in another output folder that you choose, outside your photo folder.
 - WhatsApp HD: JPEGs of at most 4096 pixels, ready to share, without
   location or other private details.
 - Original files: exact copies. They keep the GPS location and all other

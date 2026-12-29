@@ -6,15 +6,10 @@ three steps. Both get the same result, because everything is decided here and in
 decide.py. It doesn't depend on how many photos are measured at the same time either.
 """
 
-import os
-import threading
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
-from itertools import islice
 from typing import Optional
 
-from . import bodies, crops, decide, faces
+from . import bodies, crops, decide, faces, workers
 from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
@@ -43,83 +38,29 @@ class Settings:
     suggest_crops: bool = False
 
 
-class Stopped(Exception):
-    """The user asked to stop. Everything that was measured is saved."""
-
-
-def photos_at_once():
-    """How many photos are measured at the same time. Half of the processor cores, so
-    that the computer stays usable, and few enough for its memory."""
-    return max(1, min(8, (os.cpu_count() or 1) // 2))
-
-
 class Analysis:
     """What is known about the photos of a folder, filled in by the steps.
 
     Each step calls `watch(done, total, photo)` before it uses what was measured for
-    a photo. That shows the progress, and raises Stopped to end the step."""
+    a photo. That shows the progress, and raises Stopped to end the step.
 
-    def __init__(self, store, folder, settings, at_once=None):
+    With the `photos` of an earlier Analysis, {name: Photo}, it works on those as they were
+    then, and not on what is in the folder by now."""
+
+    def __init__(self, store, folder, settings, at_once=None, photos=None):
         self.store, self.folder, self.settings = store, folder, settings
-        self.at_once = at_once or photos_at_once()
-        self.photos = {p.name: p for p in store.photos(folder, list_images(folder))}
+        self.at_once = at_once or workers.photos_at_once()
+        self.photos = dict(photos) if photos is not None else {
+            p.name: p for p in store.photos(folder, list_images(folder))}
         self.problems = {}           # {name: why it could not be measured}
         self.culled = {}             # {name: what `cull` measured}
         self.marked = set()          # names of culled photos with a tier set by hand
         self.groups = None           # filled by dedup()
 
     def _for_each(self, names, work, use, watch):
-        """Call `work(name)` for several photos at a time, each in a worker thread, and
-        `use(name, its result)` in this thread and in the order of `names`, whichever is
-        ready first. So `work` must not change anything here.
-
-        No worker is left when this ends, also if it is stopped or fails: photos in
-        progress are finished, and the others that were taken on are dropped."""
-        names, failed = list(names), threading.Event()
-
-        def unless_failed(name):
-            # The photos are started in their order, so use() never gets to one that is
-            # skipped here: the result of the one that failed comes first.
-            if failed.is_set():
-                return None
-            try:
-                return work(name)
-            except BaseException:
-                failed.set()
-                raise
-
-        # A few more than there are workers, so that a slow photo keeps none waiting. Not
-        # all, because Python only ends after everything that was handed to the workers.
-        most = 2 * self.at_once if self.at_once > 1 else 1
-        coming, taken_on = iter(names), deque()
-        pool = ThreadPoolExecutor(self.at_once)
-        try:
-            for done, name in enumerate(names):
-                watch(done, len(names), self.photos[name])
-                for other in islice(coming, most - len(taken_on)):
-                    taken_on.append(self._start(pool, unless_failed, other))
-                use(name, self._result(taken_on.popleft()))
-        finally:
-            pool.shutdown(cancel_futures=True)
-
-    @staticmethod
-    def _result(photo):
-        # On Windows, Python can't react to Ctrl-C while it waits for another thread. So
-        # wait a moment at a time, or a second Ctrl-C has no effect before the photo is done.
-        while not photo.done():
-            wait([photo], timeout=0.1)
-        return photo.result()
-
-    @staticmethod
-    def _start(pool, work, name):
-        try:
-            return pool.submit(work, name)
-        except RuntimeError as error:
-            # Only _for_each() shuts down its pool, and not before this. So if no more is
-            # accepted, Python itself is ending, because the app is being closed.
-            if 'cannot schedule new futures' not in str(error):
-                raise
-            raise Stopped from None
+        """workers.for_each(), with a `watch` that gets the photo."""
+        workers.for_each(names, work, use, lambda done, total, name: watch(
+            done, total, self.photos[name]), self.at_once)
 
     def _try(self, name, step, *how):
         """(values, None), or (None, why it could not be measured)."""

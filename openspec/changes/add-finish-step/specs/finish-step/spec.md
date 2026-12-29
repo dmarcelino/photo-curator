@@ -37,15 +37,27 @@ Rank and Finish SHALL show the same TOP N, in the same order. Changing between t
 - **THEN** the TOP N is still there
 
 ### Requirement: Removing photos in both steps
-The user SHALL be able to remove a photo from the selection, and to restore removed photos, in Rank and in Finish, with the same result.
+The user SHALL be able to remove a photo from the selection, and to restore removed photos, in Rank and in Finish. In Rank, the next photo SHALL take the place of a removed one. In Finish, nothing SHALL take its place. Both steps SHALL show the same photos, and how many were removed in Finish.
+
+#### Scenario: Removed in Rank
+- **WHEN** the user removes one of the TOP 50 in Rank, and more photos were ranked
+- **THEN** both steps show 50 photos, with the next one among them
 
 #### Scenario: Removed in Finish
-- **WHEN** the user removes a photo in Finish
-- **THEN** the next photo takes its place, and Rank shows the same TOP N
+- **WHEN** the user removes one of the TOP 50 in Finish
+- **THEN** both steps show the other 49, an export has those 49, and Rank says that one was removed in Finish
+
+#### Scenario: Another TOP N or other weights
+- **WHEN** the user removed a photo in Finish, and then changes TOP N or a weight
+- **THEN** the photo stays removed, and nothing takes its place if it would be in the new selection
+
+#### Scenario: Ranking again
+- **WHEN** the user removed photos and presses Start in Rank
+- **THEN** no photo counts as removed any more, and the selection is full again
 
 #### Scenario: Someone is no longer covered
 - **WHEN** People Coverage is on, and the user removes in Finish the only photo of a person
-- **THEN** Finish says that this person is not covered, as Rank does
+- **THEN** no other photo is chosen for them, and both steps say that this person is not covered
 
 ### Requirement: Finish needs a ranking
 Finish SHALL only show, improve and export photos of a folder that was ranked. Without a ranking of the chosen folder, it SHALL say that Rank comes first, and SHALL start nothing.
@@ -72,6 +84,17 @@ If the user changes in Cull whether a photo of the ranked folder is kept, Rank a
 #### Scenario: Ranked again
 - **WHEN** the user then runs Rank again
 - **THEN** the photo is no longer in the TOP N, and the note is gone
+
+### Requirement: Ranking of only a part of the photos
+If Rank ended before it scored all photos that can be selected, Rank and Finish SHALL say how many were scored, and that better ones can be missing.
+
+#### Scenario: Rank was stopped early
+- **WHEN** the user stops Rank after 100 of 3000 photos, opens Cull, and then opens Finish
+- **THEN** Finish shows the TOP N of those 100 photos, and says that only 100 of 3000 were scored
+
+#### Scenario: Stopped after the TOP N was final
+- **WHEN** the user stops Rank while it scores the photos that are left out
+- **THEN** there is no such note, because nothing is missing from the TOP N
 
 ### Requirement: Looking for improvements
 The app SHALL look for improvements only when the user starts this in Finish, or as the last part of God Mode, and only for those that are switched on. It SHALL look in all photos of the ranked folder that are suitable, whether or not they are selected. The search SHALL NOT change the TOP N.

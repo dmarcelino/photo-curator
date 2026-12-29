@@ -3,12 +3,12 @@
 <img width="1503" height="744" alt="Photo-Curator-header" src="https://github.com/user-attachments/assets/7c3a22ff-b035-4feb-8d13-07f26dbf1879" />
 <img width="2752" height="1536" alt="Automated_Photo_Culling_Workflow" src="https://github.com/user-attachments/assets/d6092dc5-b13e-469f-bdcb-9f03c7c7d223" />
 
-**v7.0** · A local, browser-based tool for culling and ranking large photo libraries. Point it at a folder of **JPEG, PNG, HEIC or RAW** files (Canon CR2/CR3, Nikon NEF, Sony ARW, DNG and more) — and it walks you through three steps — **drop the blurry ones, collapse burst duplicates, and surface your best shots** — all running entirely on your own machine. Nothing is ever uploaded anywhere.
+**v7.0** · A local, browser-based tool for culling and ranking large photo libraries. Point it at a folder of **JPEG, PNG, HEIC or RAW** files (Canon CR2/CR3, Nikon NEF, Sony ARW, DNG and more) — and it walks you through four steps — **drop the blurry ones, collapse burst duplicates, surface your best shots, and finish and export them** — all running entirely on your own machine. Nothing is ever uploaded anywhere.
 
 Built for photographers who come home from a trip with a few thousand frames and want the keepers fast.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/pipeline-Cull%20→%20Dedup%20→%20Rank-blue" alt="pipeline: Cull → Dedup → Rank">
+  <img src="https://img.shields.io/badge/pipeline-Cull%20→%20Dedup%20→%20Rank%20→%20Finish-blue" alt="pipeline: Cull → Dedup → Rank → Finish">
   <img src="https://img.shields.io/badge/RAW-CR2%20·%20CR3%20·%20NEF%20·%20ARW%20·%20DNG%20%2B%20more-8a2be2" alt="RAW support">
   <img src="https://img.shields.io/badge/HEIC-iPhone%20·%20HEIF%20·%20HIF-0d9488" alt="HEIC support">
   <img src="https://img.shields.io/badge/python-3.9+-blue" alt="Python 3.9+">
@@ -92,19 +92,23 @@ Photo Curator also curates your **RAW files** alongside JPEGs:
 
 <img width="2139" height="954" alt="Rank radar" src="https://github.com/user-attachments/assets/2499032b-35da-4823-8d01-0efee29c7b58" />
 
-## 4. Export
-Once a folder is ranked, the **Export** panel of the Rank step turns your **TOP N** into files:
+## 4. Finish and export
+- **4 · Finish** — shows the same **TOP N** as Rank, and has everything that happens to these photos: [suggestions for closer crops](#crop-suggestions), if you switch them on, and the export. You can go back to Rank at any time, for example to change a weight: nothing is measured again, and Finish shows the new TOP N. **✕ Remove** takes a photo out of the selection: in Rank, the next photo takes its place, and in Finish, nothing does, so you have one photo less. Pressing **Start** in Rank brings back all removed photos.
+
+Finish needs a ranked folder. If you run Cull or Dedup again, or choose another folder, run Rank again first. If you only change in Cull whether a photo is kept, both steps still show the TOP N, with a note that it can be out of date. They also say so if you stopped Rank before all photos were scored.
+
+To export:
 
 1. Choose a **Profile**.
-2. Choose an **Output folder** with **Browse…**, or paste a path. It must exist and lie outside your photo folder.
-3. Press **Export TOP photos**. You can go on working while it runs, or press **Stop export**.
+2. Leave **Output folder** empty to export to your Downloads folder. Or choose another one with **Browse…**, or paste a path. It must exist and lie outside your photo folder.
+3. Press **Export**. The button says how many photos that are. You can go on working while it runs, also in the other steps, or press **Stop export**.
 
 | Profile | What you get |
 |---------|--------------|
 | **WhatsApp HD** (default) | The [crops you accepted](#crop-suggestions) apply. JPEGs of at most 4096 pixels on the longest side, at quality 88 with full colour detail (4:4:4), converted to sRGB. Location, camera details, comments and all other metadata are removed. Smaller photos are not enlarged. |
 | **Original files** | Exact copies in their original format, RAW and HEIC included. They are never cropped, and the result says so for each photo that you cropped. ⚠️ They keep the GPS location and all other metadata. |
 
-Every export goes to a new folder, such as `Christmas - WhatsApp HD` and then `Christmas - WhatsApp HD 2`, so earlier exports are never touched. File names start with the rank: `001_IMG_1234.jpg`. When it is done, the panel shows where the photos are and names any that failed, with the reason. The browser remembers your profile and output folder.
+Every export goes to a new folder. In Downloads, it has the date: `2026-12-29_Photo_Curator_Photos`. In a folder that you chose, it is named after your photo folder and the profile, such as `Christmas - WhatsApp HD`. The next one gets a number, such as `Christmas - WhatsApp HD 2`, so earlier exports are never touched. File names start with the rank: `001_IMG_1234.jpg`. When it is done, the panel shows where the photos are and names any that failed, with the reason. The browser remembers your profile and output folder. To use Downloads again, empty the field. If the remembered folder is gone, Photo Curator says so and empties it for you. If your browser saves its downloads somewhere else, Photo Curator doesn't know that, and uses the Downloads folder of your system.
 
 **Known limits of WhatsApp HD**
 
@@ -119,7 +123,7 @@ Every export goes to a new folder, such as `Christmas - WhatsApp HD` and then `C
 
 ## ⚡️God Mode
 
-- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing on your ranked TOP N. Then review the result and [export](#4-export) it.
+- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing in **Finish** with your ranked TOP N. If you switched [crop suggestions](#crop-suggestions) on, it looks for them too. It accepts no crop and exports nothing: review the result, and then [export](#4-finish-and-export) it.
 
 - **Built for big libraries** — live preview (newest first) with pagination for huge sets, per-stage progress with elapsed time and **ETA**, EXIF-orientation-correct thumbnails, light/dark theme, and a lightbox with arrow-key review.
 
@@ -177,13 +181,13 @@ Then open <http://127.0.0.1:5014> (note 50 mm, F1.4 in the port) in your browser
 
 ## Workflow
 
-A typical pass on a full card is **Cull → Dedup → Rank** in order — each step feeds its survivors to the next, so your TOP N has no blurry photos and only the best one of similar photos. Rank scores those first. Once your TOP N is final, it also scores the photos that were left out, so that they are known if you change your mind; you can stop it then without losing the ranking.
+A typical pass on a full card is **Cull → Dedup → Rank → Finish** in order — each step feeds its survivors to the next, so your TOP N has no blurry photos and only the best one of similar photos. Rank scores those first. Once your TOP N is final, it also scores the photos that were left out, so that they are known if you change your mind; you can stop it then without losing the ranking.
 
-In a hurry? Press **⚡ God Mode** to run all three automatically and jump straight to your ranked TOP N. Either way, **your photo folder is never changed** — every decision is a label that you can undo.
+In a hurry? Press **⚡ God Mode** to run them automatically and jump straight to your ranked TOP N in Finish. Either way, **your photo folder is never changed** — every decision is a label that you can undo.
 
-To be faster, Photo Curator measures several photos at the same time: half as many as your computer has processor cores, and at most eight. That needs more memory while it works: with photos of 40 megapixels, about 2 GB with four at a time and 3 GB with eight, on the Mac where it was measured.
+To be faster, Photo Curator measures several photos at the same time: half as many as your computer has processor cores, and at most eight. That needs more memory while it works: with photos of 40 megapixels, about 2 GB with four at a time and 3 GB with eight, on the Mac where it was measured. The **WhatsApp HD** export works the same way, and needs up to about 5 GB with eight such photos at a time. Copies of **Original files** are made one by one, because that is faster.
 
-When the ranking looks right, choose an export profile and an output folder in the Rank step and press **Export TOP photos**. See [Export](#4-export).
+When the ranking looks right, go on to **Finish**, choose an export profile, and press **Export**. See [Finish and export](#4-finish-and-export).
 
 ### Your photo folder is read-only
 
@@ -193,7 +197,7 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 
 ## People
 
-The **People** tab shows who is in which photos of a folder. It is separate from the three steps: it can run at any time, looks at every readable photo, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
+The **People** tab shows who is in which photos of a folder. It is separate from the four steps: it can run at any time, looks at every readable photo, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank, Finish or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
 
 - **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window.
 - **In one photo** — people who were not recognised in another photo.
@@ -225,7 +229,7 @@ The TOP N has the photos with the best scores, so someone who was there can be m
 4. **Tidying up.** Photos that nobody needs any more are dropped, and others are replaced by better ones that show the same people.
 5. **The other places** go to the best scores. Photos of people who appear less often than average are slightly preferred, by at most 5 of 100 points.
 
-Photos that were chosen this way have the label **For coverage**. Above the photos, the page says how many people appear, and shows a face of everyone who doesn't, with the reason: no place left, their only face is blurred, you left out their photos, or a photo couldn't be read. Select the face to open the photo. **Keep TOP N**, the weights, the switch and **✕ Remove** change the selection at once, and so do **How alike faces must be** and **Ignore** in People. If you ignore people, the page also says how many, and shows a face of each.
+Photos that were chosen this way have the label **For coverage**. Above the photos, Rank and Finish say how many people appear, and show a face of everyone who doesn't, with the reason: no place left, their only face is blurred, you left out their photos, you removed them in Finish, or a photo couldn't be read. Select the face to open the photo. **Keep TOP N**, the weights, the switch and **✕ Remove** in Rank change the selection at once, and so do **How alike faces must be** and **Ignore** in People. If you ignore people, they also say how many, and show a face of each.
 
 - **Run Dedup before Rank**, as God Mode does. Without it, each photo of a burst counts as another appearance.
 - A photo counts for someone only if their face is sharp enough, whatever the rest of the photo is like. So a photo that Cull calls blurry can be chosen if a face in it is sharp. For someone in several photos without a sharp face, the least blurred one is used and labelled **Blurred face**.
@@ -283,7 +287,9 @@ python3 -m curator models remove people
 
 ## Crop suggestions
 
-In some photos the people are far away, and there is a lot of ceiling, floor or street around them. Switch **Suggest crops** on in the Rank step, and Photo Curator suggests a closer crop for such photos. It is off by default, works in God Mode too, and never changes which photos are selected.
+In some photos the people are far away, and there is a lot of ceiling, floor or street around them. Switch **Suggest crops** on in [Finish](#4-finish-and-export) and press **Start**, and Photo Curator suggests a closer crop for such photos. It is off by default, works in God Mode too, and never changes which photos are selected.
+
+Photo Curator looks in all photos of the folder, so photos that come into the TOP N later have their suggestions already. You can stop the search and export at any time: what it has found is shown, and the next search continues with the other photos. After ranking again, press **Start** again. That takes a moment only, because the results are saved.
 
 **Nothing is cropped until you accept it, and your originals never change.** Photo Curator can't tell whether you wanted the surroundings in the photo, so you decide:
 
@@ -291,11 +297,11 @@ In some photos the people are far away, and there is a lot of ceiling, floor or 
 2. Press **Review** to go through them. The arrows then go from one of these photos to the next. You can also open a single photo.
 3. The whole photo is next to its suggestions. Choose **Use this crop**, **Use vertical crop** or **Keep whole photo**. What applies now says **In use**.
 
-A photo with an accepted crop has the label **Cropped** and a cropped thumbnail. **Keep whole photo** undoes it. If a crop can't be saved, the page says why, and the photo stays as it was.
+A photo with an accepted crop has the label **Cropped** and a cropped thumbnail in Finish. Rank always shows the whole photo, because its scores are for that. **Keep whole photo** undoes it. If a crop can't be saved, the page says why, and the photo stays as it was.
 
 Photo Curator remembers accepted crops for this photo folder, also after a restart, when you rename a photo, or if you switch suggestions off or remove the model. If you edit or replace a photo, its crop no longer applies. Copies of a photo are not cropped.
 
-Crops apply when you export with **WhatsApp HD**. **Original files** are always exact copies. See [Export](#4-export).
+Crops apply when you export with **WhatsApp HD**. **Original files** are always exact copies. See [Finish and export](#4-finish-and-export).
 
 ### When there is a suggestion
 
@@ -308,7 +314,7 @@ Only if all of this is true:
 
 The crop has the shape of the photo and is between 1.2 and 1.4 times closer. A horizontal photo can also get a vertical suggestion, which is at most 1.2 times closer. It includes the people right next to the main people if they fit.
 
-So expect few suggestions, and none in some folders. The first time, Rank takes longer, because it looks for faces in all photos.
+So expect few suggestions, and none in some folders. The first search takes the longest, because it looks for faces in all photos. If People or Rank with People Coverage did that already, it isn't done again.
 
 ### Installing the model
 

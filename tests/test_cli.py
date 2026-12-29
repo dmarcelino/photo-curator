@@ -347,8 +347,8 @@ def test_a_record_of_an_unexpected_error(folder, command, monkeypatch):
 _PAUSED = '''
 import sys, time
 from pathlib import Path
-from curator import cli, export, images, pipeline
-pipeline.photos_at_once = lambda: 1
+from curator import cli, export, images, pipeline, workers
+workers.photos_at_once = lambda: 1
 def pause(module, name):
     function, calls = getattr(module, name), []
     def wrapper(*args):

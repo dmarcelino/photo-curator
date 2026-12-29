@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Time Cull, Dedup, Rank, People, People Coverage and suggestions for crops on 250
+"""Time Cull, Dedup, Rank, People, People Coverage and the search for crops on 250
 generated 12-megapixel photos, a third of them blurry or similar to another. Not a test:
 pytest doesn't collect it.
 
@@ -10,8 +10,9 @@ be timed on the same photos. Its data goes to a new temporary folder; pass
 --data <folder> twice in a row to time a second run. People uses the models in
 --models <folder>. The photos have no faces, so telling faces apart isn't timed. For
 People Coverage, which is Rank with its extra work, each photo gets two prepared faces
-in addition to looking for real ones. For crops, each photo gets a prepared person who is
-far away, so bodies are looked for in all of them. In real folders, that is a small part.
+in addition to looking for real ones. For crops, which Finish looks for, each photo gets a
+prepared person who is far away, so bodies are looked for in all of them. In real folders,
+that is a small part.
 """
 
 import argparse
@@ -134,14 +135,18 @@ def main():
             return find(bgr) + [(0.43, 0.18, 0.08, 0.5)]
         faces.CURRENT = dataclasses.replace(entry_of_faces, id='benchmark-crops')
         app.state.update(people_coverage=False, suggest_crops=True)
-        # First without bodies, so that the second time says how long those take.
-        for body_model in (None, with_body):
+        # Rank has its scores already. It doesn't look for faces or bodies.
+        decoded.clear()
+        timed('rank', app.run_rank)
+        print(f'Rank with suggestions switched on decoded {len(decoded)} times')
+        for _ in range(2):                 # the second time says what is reused
             decoded.clear()
-            timed('rank', app.run_rank, 'all', 'both', with_distant, body_model, False)
-            print(f'{"Bodies" if body_model else "Faces for crops"} decoded {len(decoded)} times')
+            timed('finish', lambda folder: app.run_finish(
+                dict(app.state['rank']), with_distant, with_body))
+            print(f'The search for crops decoded {len(decoded)} times')
         start = time.perf_counter()
         ranked = app.ranking()['photos']
-        print(f'{len(app.state["rank"]["suggested"])} photos with suggestions, '
+        print(f'{len(app.state["rank"]["search"]["suggested"])} photos with suggestions, '
               f'{sum("crops" in p for p in ranked)} of them in the TOP {len(ranked)}. '
               f'Selecting took {time.perf_counter() - start:.3f} s')
 
