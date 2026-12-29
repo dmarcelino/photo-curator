@@ -19,7 +19,9 @@ from typing import Optional
 import numpy as np
 from PIL import Image, ImageCms, UnidentifiedImageError
 
-from .images import is_raw, open_image_pil, open_raw_for_export
+from . import images
+from .crops import pixels as pixels_of
+from .images import is_raw, open_image_pil
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +107,10 @@ _SRGB_BYTES = _SRGB.tobytes()
 NOTE_BAD_PROFILE = 'its colour profile could not be read, so it was treated as sRGB'
 NOTE_DEVELOPED = ('developed from the RAW data, because the preview in the file is too small. '
                   "It can look different from the camera's own JPEG")
+NOTE_ONLY_PREVIEW = ('its crop has fewer pixels than the RAW data could give, because the preview '
+                     'on which you accepted it has another shape')
+NOTE_NOT_CROPPED = 'its crop was not applied, because this is an exact copy'
+NOTE_CHANGED = 'its crop was not applied, because the photo was changed since'
 
 
 _TRANSPOSE = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180,
@@ -161,37 +167,59 @@ def _to_srgb(img, icc):
         return img.convert('RGB'), NOTE_BAD_PROFILE
 
 
-def convert(path, profile):
+def convert(path, profile, box=None):
     """(image, notes): the photo upright, in sRGB and within the profile's
-    size. The image carries nothing over from the original but its pixels."""
+    size. The image carries nothing over from the original but its pixels.
+    With a `box`, in fractions of the upright photo, only that part of it."""
     notes = []
     if is_raw(path):
-        img, developed = open_raw_for_export(path, profile.long_edge)
-        if developed:
-            notes.append(NOTE_DEVELOPED)
+        img, source = images.open_raw_for_export(path, profile.long_edge, box)
+        if source != images.PREVIEW:
+            notes.append(NOTE_DEVELOPED if source == images.DEVELOPED else NOTE_ONLY_PREVIEW)
     else:
         img = open_image_pil(path)
     with img:
-        icc = img.info.get('icc_profile')
-        pixels, alpha = _split_alpha(_to_8_bit(_upright(img)))
-    pixels, note = _to_srgb(pixels, icc)
+        clean, note = _clean(img, box)
     if note:
         notes.append(note)
+    return _reduced(clean, profile.long_edge), notes
 
+
+def _clean(img, box):
+    """(image, note): the pixels of an image, or of the part in `box`, upright and in sRGB."""
+    icc = img.info.get('icc_profile')
+    upright = _upright(img)
+    if box:
+        upright = upright.crop(pixels_of(box, *upright.size))
+    pixels, alpha = _split_alpha(_to_8_bit(upright))
+    pixels, note = _to_srgb(pixels, icc)
     # A new image, because Pillow would copy a comment along when saving. New
     # and white, for the transparent areas.
     clean = Image.new('RGB', pixels.size, 'white')
     clean.paste(pixels, mask=alpha)
-    scale = profile.long_edge / max(clean.size)
-    if scale < 1:
-        clean = clean.resize([max(1, round(side * scale)) for side in clean.size],
-                             Image.Resampling.LANCZOS)
-    return clean, notes
+    return clean, note
 
 
-def _write_jpeg(source, dest, profile):
+def _reduced(img, long_edge):
+    scale = long_edge / max(img.size)
+    if scale >= 1:
+        return img
+    return img.resize([max(1, round(side * scale)) for side in img.size],
+                      Image.Resampling.LANCZOS)
+
+
+def write_preview(path, dest, box, long_edge):
+    """Write a small JPEG of a part of a photo, with the colours that an export has."""
+    with open_image_pil(path) as img:
+        enough = round(long_edge / max(box[2:]))
+        img.draft('RGB', (enough, enough))           # much faster for a large JPEG
+        clean, _ = _clean(img, box)
+    _reduced(clean, long_edge).save(dest, format='JPEG', quality=85, icc_profile=_SRGB_BYTES)
+
+
+def _write_jpeg(source, dest, profile, box=None):
     """Convert `source` into the file `dest`, and read it back. Returns notes."""
-    img, notes = convert(source, profile)
+    img, notes = convert(source, profile, box)
     jpeg = io.BytesIO()       # not straight to disk: Pillow hides why a write failed
     img.save(jpeg, format='JPEG', quality=profile.quality,
              subsampling=profile.subsampling, icc_profile=_SRGB_BYTES)
@@ -237,8 +265,10 @@ def _reason(error):
 
 
 def export_photos(paths, photo_folder, output, profile,
-                  on_progress=lambda done, total, name: None, should_stop=lambda: False):
-    """Export `paths`, best photo first, to a new folder in `output`.
+                  on_progress=lambda done, total, name: None, should_stop=lambda: False,
+                  crops=None):
+    """Export `paths`, best photo first, to a new folder in `output`. `crops` has the
+    crops that the user accepted: {path: its pipeline.AcceptedCrop}. Exact copies are never cropped, and the result says so.
 
     A photo gets its final name only once it is complete and checked, and one
     that fails doesn't stop the rest, unless the new folder itself is gone (an
@@ -247,7 +277,7 @@ def export_photos(paths, photo_folder, output, profile,
     problem = output_problem(output, photo_folder)
     if problem:
         raise ValueError(problem)
-    folder = _new_folder(output, photo_folder, profile)
+    folder, crops = _new_folder(output, photo_folder, profile), dict(crops or {})
     exported, stopped, failed, notes = 0, False, [], []
     for rank, source in enumerate(map(Path, paths), 1):
         if should_stop():
@@ -256,10 +286,17 @@ def export_photos(paths, photo_folder, output, profile,
         on_progress(rank - 1, len(paths), source.name)
         partial = folder / f'.{rank:03d}.part'
         try:
+            crop = crops.get(str(source))
+            box = crop.now() if crop else None       # the photo can change during an export
             if profile.kind == 'copy':
                 name, new_notes = source.name, _write_copy(source, partial)
+            elif box:
+                name = f'{source.stem}.jpg'
+                new_notes = _write_jpeg(source, partial, profile, box)
             else:
                 name, new_notes = f'{source.stem}.jpg', _write_jpeg(source, partial, profile)
+            if crop and (box is None or profile.kind == 'copy'):
+                new_notes = [*new_notes, NOTE_CHANGED if box is None else NOTE_NOT_CROPPED]
             partial.rename(folder / f'{rank:03d}_{name}')
             exported += 1
             notes += [{'name': source.name, 'note': note} for note in new_notes]

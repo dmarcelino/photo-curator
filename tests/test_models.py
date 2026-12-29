@@ -11,10 +11,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
-from fake_faces import a_face
+from fake_faces import a_face, body_entry
 from helpers import save, scene
 
-from curator import cli, faces, folders, models, store
+from curator import bodies, cli, faces, folders, models, store
 from curator.faces import Entry, ModelFile
 from curator.store import data_folder, open_store
 
@@ -239,13 +239,13 @@ def people_check(command):
 
 def test_doctor(server, command):
     result, detail = people_check(command)
-    assert result == 'ok' and 'optional' in detail and models.INSTALL in detail
+    assert result == 'ok' and 'optional' in detail and faces.CURRENT.install in detail
     assert not models.models_folder().exists() and server.requests == []
     command('models', 'install', 'people')
     assert people_check(command) == ('ok', 'installed')
     (models.models_folder() / 'teller.onnx').write_bytes(b'damaged')
     result, detail = people_check(command)
-    assert result == 'warning' and 'teller.onnx' in detail and models.INSTALL in detail
+    assert result == 'warning' and 'teller.onnx' in detail and faces.CURRENT.install in detail
 
 
 # ------------------------------------------------------------------------ removing
@@ -348,6 +348,120 @@ def test_remove_says_what_it_cannot_delete(used, command, monkeypatch):
     code, text = command('models', 'remove', 'people')
     assert code == 0 and kept.exists()
     assert [p for p in used[1] if in_data_folder(p)] == []
+
+
+# ------------------------------------------------------------------ the model for crops
+
+BODY = b'finds bodies' * 2000
+
+
+@pytest.fixture
+def both(server, monkeypatch):
+    """People recognition and the model for crops, both offered by the server."""
+    server.files['bodies.onnx'] = BODY
+    monkeypatch.setattr(bodies, 'CURRENT', body_entry(files=(
+        model_file('bodies.onnx', BODY, server.url + 'bodies.onnx'),)))
+    return server
+
+
+def crops_check(command):
+    code, text = command('doctor', '--json')
+    (check,) = [c for c in json.loads(text)['checks'] if c['name'] == 'Crop suggestions']
+    assert code == 0
+    return check['result'], check['detail']
+
+
+def test_installing_the_model_for_crops(both, command):
+    command('models', 'install', 'people')
+    both.requests.clear()
+    code, text = command('models', 'install', 'crops')
+    assert code == 0 and in_folder() == {**CONTENTS, 'bodies.onnx': BODY}
+    (file,) = bodies.CURRENT.files
+    assert all(part in text for part in (file.name, file.url, file.licence, '0.0 MB'))
+    assert 'people recognition' not in text
+    assert [path for path, _ in both.requests] == ['/bodies.onnx']
+    code, text = command('models', 'install', 'crops')
+    assert code == 0 and text.startswith('Already installed') and len(both.requests) == 1
+
+
+def test_installing_it_without_people_recognition(both, command):
+    for _ in range(2):                                   # also if it is there already
+        code, text = command('models', 'install', 'crops')
+        assert code == 0 and faces.CURRENT.install in text
+    assert in_folder() == {'bodies.onnx': BODY}
+
+
+def test_a_wrong_or_damaged_model_for_crops(both, command):
+    both.files['bodies.onnx'] = b'X' + BODY[1:]
+    code, text = command('models', 'install', 'crops')
+    assert code == 1 and 'bodies.onnx is not the expected file' in text and in_folder() == {}
+    both.files['bodies.onnx'] = BODY
+    models.models_folder().mkdir(exist_ok=True)
+    (models.models_folder() / 'bodies.onnx').write_bytes(b'damaged')
+    assert command('models', 'install', 'crops')[0] == 0 and in_folder() == {'bodies.onnx': BODY}
+
+
+def test_the_model_for_crops_from_a_folder(both, command, tmp_path):
+    assert command('models', 'install', 'crops', '--from', tmp_path)[0] == 1
+    (tmp_path / 'bodies.onnx').write_bytes(BODY)
+    assert command('models', 'install', 'crops', '--from', tmp_path)[0] == 0
+    assert in_folder() == {'bodies.onnx': BODY} and both.requests == []
+
+
+def test_doctor_checks_the_model_for_crops(both, command):
+    result, detail = crops_check(command)
+    assert result == 'ok' and 'optional' in detail and bodies.CURRENT.install in detail
+    command('models', 'install', 'crops')
+    result, detail = crops_check(command)
+    assert result == 'ok' and 'not usable yet' in detail and faces.CURRENT.install in detail
+    command('models', 'install', 'people')
+    assert crops_check(command) == ('ok', 'installed')
+    (models.models_folder() / 'bodies.onnx').write_bytes(b'damaged')
+    result, detail = crops_check(command)
+    assert result == 'warning' and 'bodies.onnx' in detail and bodies.CURRENT.install in detail
+    assert people_check(command) == ('ok', 'installed')
+
+
+def accept_a_crop(folder):
+    with open_store() as saved:
+        (photo, *_) = saved.photos(folder, folders.list_images(folder))
+        saved.save_measurement(photo, 'bodies:colours', 1, {'size': [9, 9], 'boxes': [[.1] * 4]})
+        saved.set_crop(photo, (0.1, 0.1, 0.5, 0.5))
+
+
+def rows(table, where='1'):
+    with open_store() as saved:
+        return saved._query(f'SELECT * FROM {table} WHERE {where}')
+
+
+def test_removing_the_model_for_crops(used, command, monkeypatch):
+    """Everything else is kept, also face data."""
+    monkeypatch.setattr(bodies, 'CURRENT', body_entry(files=(model_file('bodies.onnx', BODY),)))
+    (models.models_folder() / 'bodies.onnx').write_bytes(BODY)
+    accept_a_crop(used[0])
+    before, face_data = saved_rows(), rows('measurement', "step LIKE 'faces%'")
+    code, text = command('models', 'remove', 'crops')
+    assert code == 0 and 'Deleted: the model file, the body data.' in text
+    assert in_folder() == CONTENTS
+    assert rows('measurement', "step LIKE 'bodies%'") == [] and len(rows('crop')) == 1
+    assert rows('measurement', "step LIKE 'faces%'") == face_data and face_data
+    assert saved_rows()[:2] == before[:2] and len(before[0]) == 1 and folders.FACE_DIR.exists()
+    code, text = command('models', 'remove', 'crops')
+    assert code == 0 and 'nothing to delete' in text
+
+
+def test_removing_people_recognition_keeps_the_rest(used, command, monkeypatch):
+    monkeypatch.setattr(bodies, 'CURRENT', body_entry(files=(model_file('bodies.onnx', BODY),)))
+    (models.models_folder() / 'bodies.onnx').write_bytes(BODY)
+    accept_a_crop(used[0])
+    assert command('models', 'remove', 'people')[0] == 0
+    assert in_folder() == {'bodies.onnx': BODY} and len(rows('crop')) == 1
+    assert len(rows('measurement', "step LIKE 'bodies%'")) == 1
+
+
+def test_no_model_for_crops_to_remove(command):
+    code, text = command('models', 'remove', 'crops')
+    assert code == 0 and 'nothing to delete' in text and not data_folder().exists()
 
 
 # ----------------------------------------------------------------- the descriptions

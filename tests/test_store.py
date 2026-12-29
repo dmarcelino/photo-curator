@@ -74,6 +74,22 @@ def ignored(folder, step='faces:x', version=1):
         return db.ignored_faces(folder, step, version)
 
 
+BOX = (0.1, 0.2, 1 / 1.4, 0.7)
+
+
+def crop(folder, name, box=BOX):
+    with open_store() as db:
+        db.set_crop(listed(db, folder)[name], box)
+
+
+def cropped(folder):
+    """The accepted crops after a restart, once the folder was listed again."""
+    restart()
+    with open_store() as db:
+        listed(db, folder)
+        return db.crops(folder)
+
+
 # ---------------------------------------------------------------------- data folder
 
 @pytest.mark.parametrize('system, env, expected', [
@@ -181,25 +197,31 @@ def test_an_upgrade_keeps_everything(folder, monkeypatch):
     db.close()
 
 
-def test_an_upgrade_from_format_1(folder, monkeypatch):
-    """The format before people could be ignored."""
+@pytest.mark.parametrize('version', [1, 2])
+def test_an_upgrade_from_an_earlier_format(folder, monkeypatch, version):
+    """1 is from before people could be ignored, and 2 from before crops."""
     def content(db):
         return [db._query(f'SELECT * FROM {table}') for table in ('photo', 'measurement', 'mark',
                                                                   'run')]
     with monkeypatch.context() as patch:
-        patch.setattr(store, 'UPGRADES', store.UPGRADES[:1])
+        patch.setattr(store, 'UPGRADES', store.UPGRADES[:version])
         learn(folder)
         with open_store() as db:
             db.set_mark(folder / 'a.jpg', 'soft')
             db.end_run(db.start_run({'top': 5}), 'finished', 'Done', [{'name': 'a.jpg'}])
             before = content(db)
-            assert all(before) and db._query('PRAGMA user_version') == [(1,)]
+            assert all(before) and db._query('PRAGMA user_version') == [(version,)]
+        if version > 1:
+            ignore(folder, ('b.jpg', 3))
     restart()
     with open_store() as db:
-        assert content(db) == before and db._query('PRAGMA user_version') == [(2,)]
-        assert db.ignored_faces(folder, 'faces:x', 1) == {}
+        assert content(db) == before and db._query('PRAGMA user_version') == [(3,)]
+        before = {'b.jpg': {3}} if version > 1 else {}
+        assert db.ignored_faces(folder, 'faces:x', 1) == before and db.crops(folder) == {}
     ignore(folder, ('a.jpg', 0))
-    assert ignored(folder) == {'a.jpg': {0}}
+    assert ignored(folder) == {'a.jpg': {0}, **before}
+    crop(folder, 'a.jpg')
+    assert cropped(folder) == {'a.jpg': BOX}
 
 
 def test_a_failed_upgrade_changes_nothing(folder, monkeypatch):
@@ -504,3 +526,71 @@ def test_ignoring_after_the_data_folder_was_deleted(with_ignored):
         with pytest.raises(StoreError, match='b.jpg has changed'):
             db.set_ignored([(photos['b.jpg'], 1)], 'faces:x', 1, True)
     assert ignored(with_ignored) == {'a.jpg': {1}}
+
+
+# ---------------------------------------------------------------------- accepted crops
+
+@pytest.fixture
+def with_crop(folder):
+    learn(folder)
+    crop(folder, 'a.jpg')
+    return folder
+
+
+def test_accepting_and_undoing_a_crop(with_crop):
+    assert cropped(with_crop) == {'a.jpg': BOX}             # exactly the same numbers
+    crop(with_crop, 'a.jpg', (0.0, 0.0, 0.5, 1.0))
+    crop(with_crop, 'b.jpg')
+    assert cropped(with_crop) == {'a.jpg': (0.0, 0.0, 0.5, 1.0), 'b.jpg': BOX}
+    crop(with_crop, 'a.jpg', None)
+    crop(with_crop, 'c.jpg', None)
+    assert cropped(with_crop) == {'b.jpg': BOX}
+
+
+def test_the_crop_of_a_renamed_photo(with_crop):
+    (with_crop / 'a.jpg').rename(with_crop / 'z.jpg')
+    assert cropped(with_crop) == {'z.jpg': BOX}
+
+
+def test_the_crop_of_a_photo_that_was_edited_or_replaced(with_crop):
+    save(with_crop / 'a.jpg', scene(7, (150, 100)))
+    assert cropped(with_crop) == {}
+    learn(with_crop)
+    crop(with_crop, 'b.jpg')
+    (with_crop / 'c.jpg').replace(with_crop / 'b.jpg')
+    assert cropped(with_crop) == {}
+
+
+def test_a_copy_is_not_cropped(with_crop, tmp_path):
+    shutil.copy2(with_crop / 'a.jpg', with_crop / 'copy.jpg')
+    shutil.copytree(with_crop, tmp_path / 'other')
+    learn(with_crop), learn(tmp_path / 'other')
+    assert cropped(with_crop) == {'a.jpg': BOX} and cropped(tmp_path / 'other') == {}
+
+
+@pytest.mark.parametrize('change', [
+    lambda path: save(path, scene(7, (150, 100))), lambda path: path.unlink()],
+    ids=['edited', 'gone'])
+def test_a_crop_for_a_photo_that_was_changed_meanwhile(with_crop, change):
+    with open_store() as db:
+        photo = listed(db, with_crop)['b.jpg']
+        change(with_crop / 'b.jpg')
+        with pytest.raises(StoreError, match='b.jpg has changed'):
+            db.set_crop(photo, BOX)
+    assert cropped(with_crop) == {'a.jpg': BOX}
+
+
+def test_accepting_after_the_data_folder_was_deleted(with_crop):
+    with open_store() as db:
+        photo = listed(db, with_crop)['a.jpg']
+    shutil.rmtree(data_folder())
+    restart()
+    with open_store() as db:
+        db.set_crop(photo, BOX)
+    assert cropped(with_crop) == {'a.jpg': BOX}
+
+
+def test_deleting_measurements_keeps_crops(with_crop):
+    with open_store() as db:
+        db.delete_measurements('')
+    assert cropped(with_crop) == {'a.jpg': BOX}

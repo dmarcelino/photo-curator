@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from itertools import islice
 from typing import Optional
 
-from . import decide, faces
+from . import bodies, crops, decide, faces
 from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
@@ -40,6 +40,7 @@ class Settings:
     profile: str = 'whatsapp-hd'
     people_coverage: bool = False
     alike: float = faces.CURRENT.alike      # two faces, to be the same person
+    suggest_crops: bool = False
 
 
 class Stopped(Exception):
@@ -228,6 +229,23 @@ class Analysis:
                 sharpness[name] = values
         self._for_each(found, work, use, watch)
 
+    # ------------------------------------------------------------------- crops
+    def crops(self, entry, model, found, suggested, watch):
+        """Look for bodies in the photos whose faces in `found` are of distant people, and
+        add their suggestions to the dictionary `suggested`: {name: its Crops}. For the
+        page and the command line, whether or not a photo is selected."""
+        smallest = faces.CURRENT.smallest
+
+        def use(name, values):
+            if values is not None:
+                those = crops.suggestions(found[name], values['boxes'], values['size'], smallest)
+                if those:
+                    suggested[name] = those
+        self._measure_each([name for name, those in found.items()
+                            if crops.main_people(those, smallest)],
+                           entry.step, use, watch, entry.version, bodies.measuring(model))
+
+    # --------------------------------------------------------------- selection
     def left_out(self, can_be_selected, ranked=()):
         """The photos that the user left out, as decide.left_out() says."""
         return decide.left_out(self.photos, can_be_selected, self.store.marks(self.folder),
@@ -265,16 +283,40 @@ class Result:
     coverage: Optional[Coverage] = None      # with People Coverage
     # Names of photos that could be read, but not searched for faces.
     no_faces: list = field(default_factory=list)
+    suggested: dict = field(default_factory=dict)      # {name: its Crops}, if asked for
+    # Names of photos that could not be searched for bodies then.
+    no_bodies: list = field(default_factory=list)
+    crops: dict = field(default_factory=dict)          # as accepted_crops() returns them
 
     def selected(self):
         """Best first."""
         return sorted((d for d in self.decisions if d.rank), key=lambda d: d.rank)
 
 
-def run(store, folder, settings, watch, model=None):
+@dataclass(frozen=True)
+class AcceptedCrop:
+    photo: object              # the Photo that the user saw
+    box: tuple
+
+    def now(self):
+        """The box, or None if the photo was changed since."""
+        try:
+            return self.box if self.photo.is_unchanged() else None
+        except OSError:
+            return None
+
+
+def accepted_crops(photos, boxes):
+    """{path: its AcceptedCrop} for an export of these `photos` ({name: Photo}), from the
+    `boxes` that the user accepted ({name: box})."""
+    return {str(photos[name].path): AcceptedCrop(photos[name], box)
+            for name, box in boxes.items() if name in photos}
+
+
+def run(store, folder, settings, watch, model=None, body_model=None):
     """All three steps, as God Mode runs them. `watch(step, done, total, photo)`
-    is called as in Analysis. People Coverage needs the loaded model of
-    faces.CURRENT."""
+    is called as in Analysis. People Coverage and suggestions for crops need the
+    loaded model of faces.CURRENT, and suggestions also that of bodies.CURRENT."""
     def step(name):
         return lambda *progress: watch(name, *progress)
 
@@ -292,17 +334,24 @@ def run(store, folder, settings, watch, model=None):
     left_out = [name for name in tiers if name not in set(best)]
     analysis.rank_others(left_out, others, step('others'))
     groups = {name: c.best for name, c in analysis.groups.group_of.items()}
-    covered, problems = None, dict(analysis.problems)
-    if settings.people_coverage:
-        found, sharpness = {}, {}
+    covered, problems, found, sharpness = None, dict(analysis.problems), {}, {}
+    if settings.people_coverage or settings.suggest_crops:
         analysis.people(faces.CURRENT, model, found, step('faces'))
+    if settings.people_coverage:
         analysis.face_sharpness(faces.CURRENT, found, sharpness, step('sharpness'))
         covered, *_ = with_everyone(scores, others, settings.weights, settings.top, groups,
                                     analysis.left_out(sharp_enough), found, sharpness,
                                     settings.alike, analysis.ignored_faces(faces.CURRENT))
+    no_faces = [name for name in analysis.problems if name not in problems]
+    suggested = {}
+    if settings.suggest_crops:
+        analysis.crops(bodies.CURRENT, body_model, found, suggested, step('bodies'))
     return Result(
         decisions=decide.select(analysis.photos, reasons, problems, groups,
                                 scores, settings, covered),
         tiers=tiers, marked=analysis.marked, groups=groups,
         scores={s.filename: s for s in scores + others}, coverage=covered,
-        no_faces=[name for name in analysis.problems if name not in problems])
+        no_faces=no_faces, suggested=suggested,
+        no_bodies=[name for name in analysis.problems
+                   if name not in problems and name not in no_faces],
+        crops=accepted_crops(analysis.photos, store.crops(folder)))

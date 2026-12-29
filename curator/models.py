@@ -1,7 +1,8 @@
-"""The model files of people recognition: installing, checking and removing them.
+"""The model files of optional features: installing, checking and removing them.
 
-They are optional and not part of the app. Only install() contacts another
-computer, and only the command `models install people` calls it.
+They are not part of the app. An entry says what they are for, in `name`, and which
+command installs them, in `install`. Only install() contacts another computer, and only
+the commands `models install …` call it.
 """
 
 import hashlib
@@ -9,16 +10,29 @@ import http.client
 import os
 import shutil
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 
 from .store import data_folder
 
-INSTALL = 'python -m curator models install people'
+# OpenCV's collection of models, always as it was at this commit.
+OPENCV_ZOO = ('https://media.githubusercontent.com/media/opencv/opencv_zoo/'
+              'eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/')
 _TIMEOUT = 30      # seconds without any data
 
 
 class ModelError(Exception):
     """Models can't be used or installed. The message is meant for the user."""
+
+
+@dataclass(frozen=True)
+class ModelFile:
+    name: str
+    title: str                           # for people
+    url: str
+    size: int
+    sha256: str
+    licence: str
 
 
 def models_folder():
@@ -67,7 +81,7 @@ def load(entry):
     """The loaded model. Raises ModelError if it isn't installed or is damaged."""
     contents = _contents(entry)
     if contents is None:
-        raise ModelError('people recognition is not installed')
+        raise ModelError(f'{entry.name} is not installed')
     return entry.load(contents)
 
 

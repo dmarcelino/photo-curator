@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from fake_faces import a_face
+from fake_faces import BodyModel, a_face
 from helpers import OLD_SIG_CACHE, blurred, raw_photo, save, scene, snapshot
 
 from curator import cli, export as exporting, faces, images
@@ -134,6 +134,37 @@ def test_ignoring_people_changes_nothing_and_exports_no_faces(folder, output, cu
         assert original.read_bytes() == (folder / original.name.split('_', 1)[1]).read_bytes()
 
 
+def test_crops_change_nothing_and_do_not_say_where_people_are(folder, output, cull, dedup, rank,
+                                                              export, client, app, body_model):
+    """There is someone far away in every photo, and one of the suggestions is accepted."""
+    before = snapshot(folder)
+    face, body = a_face('someone', (0.4567, 0.2, 0.04, 0.06), 180), (0.4321, 0.18, 0.08, 0.5)
+    cull(folder), dedup(folder)
+    app.state['suggest_crops'] = True
+    rank(folder, model=lambda bgr: [face], body_model=BodyModel(boxes=[body]), for_coverage=False)
+    photos = client.get('/api/progress/rank').json['photos']
+    assert len(photos) == 4 and all(p['crops'] for p in photos)
+    for crop in photos[0]['crops']:
+        assert client.get(crop['image']).status_code == 200
+    page = client.post('/api/crop', json={'path': photos[0]['path'], 'kind': 'same'}).json
+    assert [p['cropped'] for p in page['photos']] == [True, False, False, False]
+    results = [export(output, profile) for profile in ('whatsapp-hd', 'originals')]
+    assert snapshot(folder) == before
+
+    exported = [p for p in output.rglob('*') if p.is_file()]
+    assert len(exported) == 8
+    whole = [app.open_image_pil(p['path']).size for p in photos]
+    jpegs = [app.open_image_pil(p).size for p in sorted(output.glob('*WhatsApp*/*'))]
+    assert jpegs[1:] == whole[1:] and max(jpegs[0]) < max(whole[0])
+    for original in output.glob('*Original*/*'):
+        assert original.read_bytes() == (folder / original.name.split('_', 1)[1]).read_bytes()
+    said = json.dumps(results)
+    content = b''.join(p.read_bytes() for p in exported) + said.encode()
+    assert faces._to_saved(face)['vector'].encode()[:24] not in content
+    assert not any(word in said for word in ('box', 'bod', 'face'))
+    assert not any(number in json.dumps([page, results]) for number in ('0.4567', '0.4321'))
+
+
 @pytest.mark.parametrize('step, reader', [
     ('cull', 'imread_bgr'), ('dedup', 'imread_gray'), ('rank', None), ('people', 'imread_bgr')])
 def test_a_stopped_run(folder, request, app, monkeypatch, step, reader):
@@ -229,6 +260,24 @@ def test_a_command_with_people_coverage(folder, output, monkeypatch, model, stop
     code = cli.main(['run', str(folder), '--output', str(output), '--people-coverage'])
     assert code == (130 if stop else 0) and len(list(output.glob('*/*'))) == (0 if stop else 4)
     assert snapshot(folder) == before
+
+
+@pytest.mark.parametrize('stop', [False, True])
+def test_a_command_with_crops(folder, output, monkeypatch, capsys, body_model, stop):
+    interrupts, create = [], cli._Interrupt
+    monkeypatch.setattr(cli, '_Interrupt', lambda: interrupts.append(create()) or interrupts[0])
+
+    def find_bodies(bgr):
+        interrupts[0].asked = stop
+        return [(0.4321, 0.18, 0.08, 0.5)]
+    face = a_face('someone', (0.4567, 0.2, 0.04, 0.06), 180)
+    monkeypatch.setattr(cli.models, 'load', lambda entry: (
+        (lambda bgr: [face]) if entry is faces.CURRENT else find_bodies))
+    before = snapshot(folder)
+    code = cli.main(['run', str(folder), '--output', str(output), '--suggest-crops', '--json'])
+    out = capsys.readouterr().out
+    assert code == (130 if stop else 0) and len(list(output.glob('*/*'))) == (0 if stop else 4)
+    assert snapshot(folder) == before and '4567' not in out and '4321' not in out
 
 
 def test_a_failed_command(folder, output, monkeypatch):

@@ -166,7 +166,7 @@ def test_without_the_models(folder, client, app):
     assert client.get('/api/people/problem').json == {
         'problem': 'People recognition is not installed.'}
     response = client.post('/api/run/people', json={'folder': str(folder)})
-    assert response.status_code == 400 and models.INSTALL in response.json['error']
+    assert response.status_code == 400 and faces.CURRENT.install in response.json['error']
     assert app.state['people']['status'] == 'Idle' and not models.models_folder().exists()
 
 
@@ -176,7 +176,7 @@ def test_with_damaged_models(folder, client, app):
     path.write_bytes(b'damaged')
     assert str(path) in client.get('/api/people/problem').json['problem']
     response = client.post('/api/run/people', json={'folder': str(folder)})
-    assert response.status_code == 400 and models.INSTALL in response.json['error']
+    assert response.status_code == 400 and faces.CURRENT.install in response.json['error']
     assert app.state['people']['status'] == 'Idle'
 
 

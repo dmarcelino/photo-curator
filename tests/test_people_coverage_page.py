@@ -233,7 +233,7 @@ def test_nobody_in_the_photos(tmp_path, client, model):
 
 def test_the_models_are_missing(folder, client, app):
     response = client.post('/api/run/rank', json={'folder': str(folder), 'people_coverage': True})
-    assert response.status_code == 400 and models.INSTALL in response.json['error']
+    assert response.status_code == 400 and faces.CURRENT.install in response.json['error']
     assert app.state['rank']['status'] == 'Idle' and not models.models_folder().exists()
 
 

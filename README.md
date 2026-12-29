@@ -32,6 +32,7 @@ Built for photographers who come home from a trip with a few thousand frames and
 - [Workflow](#workflow)
 - [People](#people)
 - [People Coverage](#people-coverage)
+- [Crop suggestions](#crop-suggestions)
 - [Command line](#command-line)
 - [How it works](#how-it-works)
 - [Platform notes](#platform-notes)
@@ -100,8 +101,8 @@ Once a folder is ranked, the **Export** panel of the Rank step turns your **TOP 
 
 | Profile | What you get |
 |---------|--------------|
-| **WhatsApp HD** (default) | JPEGs of at most 4096 pixels on the longest side, at quality 88 with full colour detail (4:4:4), converted to sRGB. Location, camera details, comments and all other metadata are removed. Smaller photos are not enlarged. |
-| **Original files** | Exact copies in their original format, RAW and HEIC included. ⚠️ They keep the GPS location and all other metadata. |
+| **WhatsApp HD** (default) | The [crops you accepted](#crop-suggestions) apply. JPEGs of at most 4096 pixels on the longest side, at quality 88 with full colour detail (4:4:4), converted to sRGB. Location, camera details, comments and all other metadata are removed. Smaller photos are not enlarged. |
+| **Original files** | Exact copies in their original format, RAW and HEIC included. They are never cropped, and the result says so for each photo that you cropped. ⚠️ They keep the GPS location and all other metadata. |
 
 Every export goes to a new folder, such as `Christmas - WhatsApp HD` and then `Christmas - WhatsApp HD 2`, so earlier exports are never touched. File names start with the rank: `001_IMG_1234.jpg`. When it is done, the panel shows where the photos are and names any that failed, with the reason. The browser remembers your profile and output folder.
 
@@ -110,7 +111,7 @@ Every export goes to a new folder, such as `Christmas - WhatsApp HD` and then `C
 - WhatsApp compresses photos again when it sends them, so choose **HD** there too.
 - Photos that mark Adobe RGB only in their EXIF, without an embedded colour profile, are treated as sRGB and can look dull. Some cameras do this. The same goes for HEIC files that describe their colours without a profile.
 - HDR photos are exported as their standard version, without the HDR layer.
-- A RAW file whose embedded preview is too small is developed from the sensor data. It can look different from the camera's own JPEG, and the result says so.
+- A RAW file whose embedded preview is too small is developed from the sensor data. It can look different from the camera's own JPEG, and the result says so. A crop needs this more often, because it only uses a part of the preview. If the preview has another shape than the sensor data, a crop is always taken from the preview, so that you get the part you saw, and the result says that it has fewer pixels.
 
 ## 📍 Photo EXIF & Location Data - (new since v3.7)
 
@@ -280,9 +281,75 @@ python3 -m curator models remove people
 - Someone who is in a photo twice, for example in a mirror or on a poster, is shown as two people.
 - Some RAW files don't say which way up their preview is. Those photos are read sideways, and faces in them can be missed.
 
+## Crop suggestions
+
+In some photos the people are far away, and there is a lot of ceiling, floor or street around them. Switch **Suggest crops** on in the Rank step, and Photo Curator suggests a closer crop for such photos. It is off by default, works in God Mode too, and never changes which photos are selected.
+
+**Nothing is cropped until you accept it, and your originals never change.** Photo Curator can't tell whether you wanted the surroundings in the photo, so you decide:
+
+1. Photos in the TOP N with a suggestion have the label **Crop suggested**. The line above the photos says how many there are.
+2. Press **Review** to go through them. The arrows then go from one of these photos to the next. You can also open a single photo.
+3. The whole photo is next to its suggestions. Choose **Use this crop**, **Use vertical crop** or **Keep whole photo**. What applies now says **In use**.
+
+A photo with an accepted crop has the label **Cropped** and a cropped thumbnail. **Keep whole photo** undoes it. If a crop can't be saved, the page says why, and the photo stays as it was.
+
+Photo Curator remembers accepted crops for this photo folder, also after a restart, when you rename a photo, or if you switch suggestions off or remove the model. If you edit or replace a photo, its crop no longer applies. Copies of a photo are not cropped.
+
+Crops apply when you export with **WhatsApp HD**. **Original files** are always exact copies. See [Export](#4-export).
+
+### When there is a suggestion
+
+Only if all of this is true:
+
+- The people are far away: the largest face is less than 8% of the height of the photo, and the main people take up less than half of its width. The main people are those whose faces are at least half as tall as the largest one.
+- The whole visible body of each main person was found, and fits in the crop with some space around it. If someone is already cut off at an edge of the photo, the crop keeps that edge.
+- Every face of at least 40 pixels stays in the photo, and the edges cut through nobody else who was found.
+- At least 2048 pixels of the original are left on the longest side.
+
+The crop has the shape of the photo and is between 1.2 and 1.4 times closer. A horizontal photo can also get a vertical suggestion, which is at most 1.2 times closer. It includes the people right next to the main people if they fit.
+
+So expect few suggestions, and none in some folders. The first time, Rank takes longer, because it looks for faces in all photos.
+
+### Installing the model
+
+Suggestions need [people recognition](#installing-it) and one more model file of 3.8 MB. As with people recognition, installing it needs the version [from source](#%EF%B8%8F-run-from-source) for now:
+
+```bash
+python3 -m curator models install people
+python3 -m curator models install crops
+```
+
+| File | What it does | Licence | Source |
+|---|---|---|---|
+| `object_detection_nanodet_2022nov.onnx` | NanoDet finds whole bodies | Apache 2.0 | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/object_detection_nanodet) |
+
+`--from` works here too. To delete this file and where it found bodies, and nothing else, quit Photo Curator and run the command below. Crops you accepted are kept, and still apply.
+
+```bash
+python3 -m curator models remove crops
+```
+
+### On the command line
+
+```bash
+python3 -m curator run ~/Pictures/Christmas --suggest-crops
+```
+
+This says which of the selected photos have a suggestion. To see and accept them, use the page. Crops you accepted there apply to every export with `run`, also without this option.
+
+### Known limits of suggestions
+
+- They only avoid clear mistakes. Whether a crop is better is up to you.
+- Bodies are not always found completely. Then a crop can cut off a leg or an arm. Someone whose face and body were both missed can be cut off too. Look at the edges before you accept.
+- What people hold or wear, such as a balloon or a long dress, isn't looked for.
+- If two of the main people stand so close that they are found as one body, there is no suggestion.
+- Photos without a face of at least 40 pixels get no suggestion.
+- Nor do WebP photos that have to be turned, photos that only say so in their XMP data, and RAW files whose preview has to be turned but doesn't say so.
+- For RAW files, the 2048 pixels are counted in the embedded preview, not in the sensor data.
+
 ## Command line
 
-If you [run from source](#%EF%B8%8F-run-from-source), you can also do all of this without the browser, for example from a script. `run` does the same as God Mode, with the same defaults, and uses the tiers that you set by hand on the page. With [People Coverage](#people-coverage), it also uses whom you ignored there. Without `--output` it only lists the best photos:
+If you [run from source](#%EF%B8%8F-run-from-source), you can also do all of this without the browser, for example from a script. `run` does the same as God Mode, with the same defaults, and uses the tiers that you set by hand on the page. With [People Coverage](#people-coverage), it also uses whom you ignored there. [Crops you accepted](#crop-suggestions) apply too. Without `--output` it only lists the best photos:
 
 ```bash
 python3 -m curator run ~/Pictures/Christmas
@@ -294,9 +361,9 @@ python3 -m curator run --help
 
 Press Ctrl-C to stop. The same command then continues where it stopped. With `--json`, the standard output is one JSON document with the settings, the decision for every photo and the export; progress and messages go to the standard error output.
 
-`models install people` and `models remove people` install and remove what [People](#people) and [People Coverage](#people-coverage) need. With `--people-coverage`, `run` selects photos so that everyone appears.
+`models install` and `models remove` install and remove what optional features need: `people` is for [People](#people) and [People Coverage](#people-coverage), and `crops` for [crop suggestions](#crop-suggestions). With `--people-coverage`, `run` selects photos so that everyone appears. With `--suggest-crops`, it says which photos could get a closer crop.
 
-To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used and people recognition is installed:
+To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used, and people recognition and the model for crop suggestions are installed:
 
 ```bash
 python3 -m curator doctor
@@ -305,7 +372,7 @@ python3 -m curator doctor
 | Exit code | Meaning |
 |---|---|
 | 0 | Everything succeeded |
-| 1 | Failed, there was nothing to select, or people recognition is needed and not installed |
+| 1 | Failed, there was nothing to select, or a model file is needed and not installed |
 | 2 | Wrong option, photo folder or output folder; nothing was done |
 | 3 | Finished, but some photos could not be read or exported |
 | 130 | Stopped with Ctrl-C |
@@ -323,7 +390,8 @@ python3 -m curator doctor
 | Rank | Weighted focus / lighting / contrast / color / composition | Per-photo radar + TOP-N average profile. |
 | People Coverage | `var(Laplacian) / var(image)` of each face, reduced to 40 px on its shorter side, without the outermost pixels | Optional. Tells whether a face is sharp enough to count, apart from the rest of the photo. |
 | People | YuNet at 2048 and 640 px, then SFace on the full-size photo, with OpenCV | Optional. Groups are merged by the average similarity of their faces; two faces in one photo are never the same person. |
-| Export | Pillow, with LittleCMS for colours | Upright, converted to sRGB, resized with Lanczos, 4:4:4. Each file is read back before it gets its final name. |
+| Crop suggestions | NanoDet at 416 px, with OpenCV, then fixed rules | Optional. Only looks for bodies in photos with distant people. |
+| Export | Pillow, with LittleCMS for colours | Upright, cropped if you accepted a crop, converted to sRGB, resized with Lanczos, 4:4:4. Each file is read back before it gets its final name. |
 
 Every photo is measured once. Another run, also with other settings or after a restart, reuses the results, and so does a run that was stopped halfway. Only new and edited photos are measured again.
 
@@ -339,8 +407,9 @@ Photo Curator keeps what it measured, the tiers you set by hand and a record of 
 
 - It has the names of your photos and folders, and numbers about each photo, but no copies of photos. Expect about 2 KB per photo, and about 10 KB more for photos that are hard to tell apart.
 - If you use [People](#people) or [People Coverage](#people-coverage), it also has the model files and, for every face, its position, its sharpness and a numeric description, about 1 KB per face, and which faces you ignore. This is sensitive: see [SECURITY.md](SECURITY.md#face-data). `models remove people` deletes it and keeps the rest.
-- Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand and whom you ignore survive renaming a photo within its folder, but **not moving the folder**.
-- To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand and whom you ignore are gone, and every photo is measured again.
+- If you use [crop suggestions](#crop-suggestions), it also has their model file, where the bodies are in photos with distant people, and the crops you accepted. `models remove crops` deletes the model file and the bodies, and keeps the crops.
+- Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand, whom you ignore and crops you accepted survive renaming a photo within its folder, but **not moving the folder**.
+- To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand, whom you ignore and the crops you accepted are gone, and every photo is measured again.
 - If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.
 - To use another folder, set the environment variable `PHOTOCURATOR_DATA` before you start Photo Curator. It must be on a local disk, not on a network drive, and outside your photo folder.
 

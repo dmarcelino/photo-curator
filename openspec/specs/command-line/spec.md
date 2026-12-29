@@ -134,18 +134,18 @@ The command `models install people` SHALL say what it downloads, from where, how
 - **THEN** they are checked and installed from there without a network connection
 
 ### Requirement: Removing people recognition
-The command `models remove people` SHALL delete the model files, all saved face data and the face thumbnails, and nothing else.
+The command `models remove people` SHALL delete the model files, all saved face data, including which faces are ignored, and the face thumbnails, and nothing else.
 
 #### Scenario: Remove
 - **WHEN** the user runs the command after using People
-- **THEN** it says what was deleted, manual marks and other measurements are kept, and the exit code is 0
+- **THEN** it says what was deleted, the tiers set by hand and other measurements are kept, and the exit code is 0
 
 #### Scenario: Nothing to remove
 - **WHEN** people recognition was never installed or used
 - **THEN** the command says so and ends with 0
 
 ### Requirement: Run with People Coverage
-The command `run` SHALL offer People Coverage and how alike two faces must be, with the same limits and defaults as the page. The result SHALL say how many people were found, how many are covered and how many are not.
+The command `run` SHALL offer People Coverage and how alike two faces must be, with the same limits and defaults as the page, and SHALL ignore the people whom the user ignored on the page. The result SHALL say how many people were found, how many are covered, how many are not, and how many are ignored.
 
 #### Scenario: Someone is not covered
 - **WHEN** a run with People Coverage finishes and two people are not covered
@@ -158,3 +158,63 @@ The command `run` SHALL offer People Coverage and how alike two faces must be, w
 #### Scenario: How alike without People Coverage
 - **WHEN** the user sets how alike faces must be, but doesn't switch People Coverage on
 - **THEN** the command stops at once, explains that the option has no effect alone, and the exit code is 2
+
+#### Scenario: People ignored on the page
+- **WHEN** the user ignored three of 15 people on the page and then uses `run` with People Coverage on that folder with the same settings
+- **THEN** no photo is chosen for these three, and the result says that 15 people were found and three are ignored
+
+### Requirement: Crops in run
+The command `run` SHALL apply the crops that the user accepted on the page when it exports. With the option for suggestions, it SHALL also say which selected photos have a suggestion that was not accepted. It SHALL NOT accept a suggestion.
+
+#### Scenario: Accepted on the page
+- **WHEN** the user accepted a crop on the page and then exports that folder with `run` and WhatsApp HD
+- **THEN** the exported photo is cropped, and the result says so for this photo
+
+#### Scenario: Suggestions
+- **WHEN** a run with the option for suggestions selects five photos that have a suggestion, and the user accepted none
+- **THEN** the message and the JSON document say that there are five, the JSON document says which photos they are, and no exported photo is cropped
+
+#### Scenario: Without the option
+- **WHEN** the option is not given
+- **THEN** nothing is measured for suggestions, and accepted crops still apply
+
+#### Scenario: Model is not installed
+- **WHEN** the option is given and a model file that suggestions need is missing or damaged
+- **THEN** the command stops before it measures any photo, names the command that installs it, and the exit code is 1
+
+### Requirement: Installing the model for crops
+The command `models install crops` SHALL install the model that finds bodies under the same rules as `models install people`. If people recognition is not installed, it SHALL say that suggestions need it too, and name the command for it.
+
+#### Scenario: First installation
+- **WHEN** the user runs the command with people recognition installed
+- **THEN** it says what it downloads, from where, how large it is and under which licence, and suggestions work without another step
+
+#### Scenario: Without people recognition
+- **WHEN** people recognition is not installed
+- **THEN** the model is installed, the message names the command that is still needed, and the exit code is 0
+
+#### Scenario: Unexpected file
+- **WHEN** the downloaded file differs from the expected one
+- **THEN** it is not installed, the message names the file, and the exit code is 1
+
+### Requirement: Removing the model for crops
+The command `models remove crops` SHALL delete the model that finds bodies and everything that was measured with it, and nothing else. Accepted crops SHALL be kept.
+
+#### Scenario: Remove
+- **WHEN** the user runs the command after accepting crops
+- **THEN** it says what was deleted, the accepted crops still apply, and people recognition still works
+
+#### Scenario: Nothing to remove
+- **WHEN** the model was never installed or used
+- **THEN** the command says so and ends with 0
+
+### Requirement: Checking the model for crops
+The command `doctor` SHALL report whether crop suggestions can be used, as an optional feature.
+
+#### Scenario: Not installed
+- **WHEN** the model that finds bodies is not installed
+- **THEN** the check passes, says that this is optional, and names the command that installs it
+
+#### Scenario: Damaged
+- **WHEN** its file is incomplete or was changed
+- **THEN** this is shown as a warning with what to do about it, and the exit code is 0

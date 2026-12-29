@@ -16,7 +16,8 @@ Ranking Studio:
 PEOPLE is separate from these steps: it shows who is in which photos of the
 folder, and needs model files that are installed with the command line. With
 People Coverage, which is off by default, Rank also looks for people and selects
-photos so that everyone appears.
+photos so that everyone appears. It can also suggest closer crops, which only apply
+to exports, and only after the user accepted them.
 
 Steps feed each other: Rank uses Dedup survivors if present, else Cull
 survivors, else the whole folder. "Blurry" and "duplicate" are only labels: the
@@ -32,6 +33,7 @@ import hashlib
 import logging
 import threading
 import subprocess
+import uuid
 from pathlib import Path
 from dataclasses import asdict
 from urllib.parse import quote
@@ -39,16 +41,17 @@ from urllib.parse import quote
 from flask import Flask, render_template_string, request, jsonify, send_file, abort
 from PIL import Image, ImageOps
 
-from curator import coverage, decide, faces, folders, images, models
+from curator import bodies, coverage, decide, faces, folders, images, models
 from curator.decide import CATEGORIES, weighted_overall
-from curator.export import PROFILES, export_photos, output_problem
+from curator.export import PROFILES, export_photos, output_problem, write_preview
 from curator.folders import IMG_EXTS, RECENTS_FILE, THUMB_DIR, fmt_of, ftype_label
 from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview,
                             open_image_pil)
 from curator.measure import CHANGED
 from curator.models import ModelError
 from curator.people import everyone, without_ignored
-from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings, Stopped, with_everyone
+from curator.pipeline import (DEFAULT_WEIGHTS, Analysis, Settings, Stopped, accepted_crops,
+                              with_everyone)
 from curator.store import TIERS, StoreError, notice, open_store
 
 logging.basicConfig(level=logging.INFO)
@@ -180,13 +183,16 @@ state = {
     'excluded': set(),
     'people_coverage': False,
     'alike': faces.CURRENT.alike,
+    'suggest_crops': False,
     'cull':  {**_blank(), 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': []},
     'dedup': {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None},
     # `scores` are of the photos that can be in the TOP N, `left_out` of the others.
     # `people` is what People Coverage needs, once it is complete, and `covered` the
-    # last selection made with it.
+    # last selection made with it. `photos` has each Photo by its name, `crops` the crops
+    # that the user accepted, {name: box}, and `suggested` the others, {name: its Crops}.
+    # `searched` says whether Rank has looked for all of those.
     'rank':  {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None,
-              'covered': None},
+              'covered': None, 'photos': {}, 'crops': {}, 'suggested': {}, 'searched': False},
     # `found`: {name: (its Photo, its Faces)}, replaced as a whole when a run ends.
     # `ignored`: {name: the numbers of its faces that the user ignores}, too.
     'people': {**_blank(), 'found': {}, 'ignored': {}},
@@ -686,7 +692,7 @@ def build_topn(topn=None):
         ov = weighted_overall(s, weights)
         out.append({
             'name': s.filename, 'path': s.path, 'thumb': thumb_url(s.path),
-            'rank': rank, 'score': f"{ov:.1f}",
+            **crops_of(s.filename), 'rank': rank, 'score': f"{ov:.1f}",
             'scores': {'composition': round(s.composition), 'technical': round(s.technical),
                        'sharpness': round(s.sharpness), 'color': round(s.color),
                        'aesthetic': round(s.aesthetic)},
@@ -732,22 +738,60 @@ def who_appears():
             'ignored': [as_json(person, 'Ignored') for person in ignored]}
 
 
+def crops_of(name):
+    """For the page: the crops of a ranked photo. Without any, there is nothing to say."""
+    s = state['rank']
+    accepted = s['crops'].get(name)
+    suggested = s['suggested'].get(name, []) if state['suggest_crops'] else []
+    if not accepted and not suggested:
+        return {}
+    photo = s['photos'][name]
+    those = [{'kind': c.kind, 'zoom': c.zoom, 'image': _crop_url(photo, c.kind, c.box),
+              'accepted': c.box == accepted} for c in suggested]
+    if accepted and not any(c['accepted'] for c in those):
+        # From before the rules, the models or the switch were changed.
+        those.append({'kind': 'accepted', 'zoom': None, 'accepted': True,
+                      'image': _crop_url(photo, 'accepted', accepted)})
+    result = {'crops': those, 'cropped': bool(accepted), 'whole': _crop_url(photo, 'whole', WHOLE)}
+    if accepted:
+        result['thumb'] = _crop_url(photo, 'accepted', accepted)
+    return result
+
+
+def crop_suggestions():
+    """For the page: whether it can say how many suggestions there are, or why not. None if
+    they are off, or if nothing was ranked."""
+    s = state['rank']
+    if not state['suggest_crops'] or not (s['running'] or s['scores'] or s['left_out']):
+        return None
+    return {'complete': s['searched'], 'message': '' if s['searched'] else (
+        'Photo Curator has not looked for all crops yet.' if s['running'] else
+        'Rank has not looked for all crops yet. Press Start to do it. What is done already is '
+        'not done again.')}
+
+
 def ranking():
-    return {'photos': build_topn(), 'coverage': who_appears()}
+    return {'photos': build_topn(), 'coverage': who_appears(),
+            'crop_suggestions': crop_suggestions()}
 
 
-def run_rank(folder, ftype='all', pair='both', model=None):
+def run_rank(folder, ftype='all', pair='both', model=None, body_model=None, for_coverage=True):
     """With the loaded model of faces.CURRENT, it also finds out what People Coverage
-    needs."""
+    needs, if that is what the faces are for. With the one of bodies.CURRENT too, it
+    looks for crops to suggest."""
     s = state['rank']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
               'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
+              'photos': {}, 'crops': {}, 'suggested': {}, 'searched': False,
               'src_folder': str(folder)})
+    for_coverage = bool(model) and for_coverage
     state['excluded'] = set()
     clock = _Clock()
     try:
         with open_store() as store:
             analysis = Analysis(store, folder, Settings(type=ftype or 'all', pairs=pair))
+            with _crop_lock:
+                s.update(photos=analysis.photos, crops=store.crops(folder))
             # Prefer a COMPLETED Dedup on this folder, then a COMPLETED Cull on this
             # folder; otherwise rank the whole folder. Never chain off a partial run,
             # or off a Dedup from before the latest Cull decisions.
@@ -778,7 +822,11 @@ def run_rank(folder, ftype='all', pair='both', model=None):
             if culled is not None:
                 skip.update(state['cull']['unread'])
             others = [name for name in analysis.photos if name not in skip]
-            everything = len(names) + len(others) + (2 * len(analysis.photos) if model else 0)
+            scored, in_folder = len(names) + len(others), len(analysis.photos)
+            # Bodies are only looked for in some photos. How many is not known yet.
+            few = max(1, in_folder // 10)
+            everything = scored + (in_folder * (1 + for_coverage) if model else 0) + (
+                few if body_model else 0)
             s['total'] = len(names)
 
             def watch(done, total, photo):
@@ -797,7 +845,7 @@ def run_rank(folder, ftype='all', pair='both', model=None):
                             f"elapsed {clock.elapsed()}")
                     raise Stopped
                 s['progress'] = int((len(names) + done + 1) / everything * 100)
-                final = ('People are not taken into account yet' if model
+                final = ('People are not taken into account yet' if for_coverage
                          else 'Your TOP photos are final' if names else 'No images to rank')
                 _say(s, f"{final} · "
                         f"also scoring the photos that are left out: {photo.name} ({done+1}/{total}) · "
@@ -807,26 +855,30 @@ def run_rank(folder, ftype='all', pair='both', model=None):
             analysis.rank(names, s['scores'], watch)
             analysis.rank_others(others, s['left_out'], watch_others)
 
-            def look_for_people():
-                before, found, sharpness = set(analysis.problems), {}, {}
-                scored = len(names) + len(others)
+            def watching(text, start, part=None, final=not for_coverage):
+                """`part` is how much of everything this is, if that isn't one for each photo."""
+                def watch_people(done, total, photo):
+                    if s.get('cancel'):
+                        _say(s, f"Stopped · ranked {len(s['scores'])} {chain} · "
+                                + ('' if final else 'People Coverage is not applied · ')
+                                + f"{text} {done} of {total} photos · elapsed {clock.elapsed()}")
+                        raise Stopped
+                    now = start + (done if part is None else done / total * part)
+                    s['progress'] = min(99, int((now + 1) / everything * 100))
+                    _say(s, ('Your TOP photos are final' if final
+                             else 'People are not taken into account yet')
+                         + f" · {text} {photo.name} ({done+1}/{total}) · elapsed {clock.elapsed()}"
+                           f" · ETA {clock.eta(now, everything)}")
+                return watch_people
 
-                def watching(text, start):
-                    def watch_people(done, total, photo):
-                        if s.get('cancel'):
-                            _say(s, f"Stopped · ranked {len(s['scores'])} {chain} · People "
-                                    f"Coverage is not applied · {text} {done} of {total} photos "
-                                    f"· elapsed {clock.elapsed()}")
-                            raise Stopped
-                        s['progress'] = int((start + done + 1) / everything * 100)
-                        _say(s, f"People are not taken into account yet · {text} {photo.name} "
-                                f"({done+1}/{total}) · elapsed {clock.elapsed()} · "
-                                f"ETA {clock.eta(start + done, everything)}")
-                    return watch_people
+            def look_for_people(found):
+                sharpness = {}
                 analysis.people(faces.CURRENT, model, found, watching(
                     'looking for faces in', scored))
+                if not for_coverage:
+                    return
                 analysis.face_sharpness(faces.CURRENT, found, sharpness, watching(
-                    'checking how sharp the faces are in', scored + len(analysis.photos)))
+                    'checking how sharp the faces are in', scored + in_folder))
                 with_photos = {name: (analysis.photos[name], those)
                                for name, those in found.items()}
                 groups = analysis.groups.group_of if analysis.groups else {}
@@ -843,15 +895,29 @@ def run_rank(folder, ftype='all', pair='both', model=None):
                     # So that People shows the same.
                     state['people'].update(found=with_photos, ignored=ignored,
                                            src_folder=str(folder))
+
+            def problems_of(function, *options):
+                """How many more photos have a problem after this."""
+                before = set(analysis.problems)
+                function(*options)
                 return len(set(analysis.problems) - before)
 
-            not_searched = look_for_people() if model else 0
+            def not_searched(count, what):
+                return (f" · couldn't look for {what} in {count} photo{'' if count == 1 else 's'}"
+                        if count else '')
+
+            found, gaps = {}, ''
+            if model:
+                gaps += not_searched(problems_of(look_for_people, found), 'faces')
+            if body_model:
+                gaps += not_searched(problems_of(
+                    analysis.crops, bodies.CURRENT, body_model, found, s['suggested'],
+                    watching('looking for crops in', everything - few, few, final=True)), 'crops')
+                s['searched'] = True
             s['progress'] = 100
-            if names or (model and s['left_out']):
+            if names or (for_coverage and s['left_out']):
                 _say(s, f"Done · ranked {len(s['scores'])} {chain} · elapsed {clock.elapsed()}"
-                        + (f" · couldn't look for faces in {not_searched} "
-                           f"photo{'' if not_searched == 1 else 's'}" if not_searched else '')
-                        + _changed(analysis))
+                        + gaps + _changed(analysis))
             else:
                 _say(s, 'No images to rank' if analysis.settings.type == 'all'
                      else f'No {ftype_label(ftype)} images to rank')
@@ -872,14 +938,24 @@ def run_rank(folder, ftype='all', pair='both', model=None):
 _ignore_lock = threading.Lock()
 
 
+def problem_with(entry):
+    """Why the models of this entry can't be used, or None."""
+    name = entry.name[0].upper() + entry.name[1:]
+    try:
+        return None if models.is_installed(entry) else f'{name} is not installed.'
+    except ModelError as e:
+        return f'{name} is damaged: {e}.'
+
+
 def people_problem():
     """Why People can't be used, or None."""
-    try:
-        if models.is_installed(faces.CURRENT):
-            return None
-        return 'People recognition is not installed.'
-    except ModelError as e:
-        return f'People recognition is damaged: {e}.'
+    return problem_with(faces.CURRENT)
+
+
+def crop_problems():
+    """[(why crops can't be suggested, the command that helps)]"""
+    found = [(problem_with(entry), entry.install) for entry in (faces.CURRENT, bodies.CURRENT)]
+    return [(problem, install) for problem, install in found if problem]
 
 
 def run_people(folder, entry, model):
@@ -979,6 +1055,52 @@ def face_file(path, number, size=160):
 
 
 # --------------------------------------------------------------------------- #
+#  CROPS
+# --------------------------------------------------------------------------- #
+# Held while the accepted crops are changed or read again.
+_crop_lock = threading.Lock()
+
+
+WHOLE = (0.0, 0.0, 1.0, 1.0)
+
+
+def _crop_url(photo, kind, box):
+    # Another address for another part or an edited photo, because browsers keep the image.
+    version = hashlib.md5(f'{photo.mtime}:{box}'.encode()).hexdigest()[:12]
+    return f'/api/crop?path={quote(str(photo.path))}&kind={kind}&v={version}'
+
+
+def _ranked_photo(path):
+    """The Photo at this path in the ranked folder, or None."""
+    photo = state['rank']['photos'].get(Path(path).name) if isinstance(path, str) else None
+    return photo if photo and str(photo.path) == path and _safe_image_path(path) else None
+
+
+def _suggested_box(photo, kind):
+    return next((c.box for c in state['rank']['suggested'].get(photo.name, [])
+                 if c.kind == kind), None)
+
+
+def crop_file(photo, box, size=1600):
+    """A small JPEG of a part of a photo, or None."""
+    key = hashlib.md5(f'{photo.path}:{photo.mtime}:{box}:{size}:crop-v2'.encode()).hexdigest()
+    out = THUMB_DIR / f'{key}_crop.jpg'
+    part = THUMB_DIR / f'{key}_{uuid.uuid4().hex}.part'
+    try:
+        if not photo.is_unchanged():
+            return None
+        if not out.exists():
+            write_preview(photo.path, part, box, size)
+            os.replace(part, out)        # so that no other request gets half of it
+        return out
+    except Exception as e:           # each image library raises its own kinds
+        logger.warning(f"crop preview fail {photo.path}: {e}")
+        return None
+    finally:
+        part.unlink(missing_ok=True)
+
+
+# --------------------------------------------------------------------------- #
 #  HTML
 # --------------------------------------------------------------------------- #
 HTML = r'''<!doctype html><html lang="en"><head>
@@ -1065,6 +1187,8 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .badge{position:absolute;top:6px;right:6px;color:#fff;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700;z-index:5}
   .badge.good{background:var(--good)} .badge.bad{background:var(--bad)}
   .badge.cover{background:#7c3aed}
+  .badge.crop{top:auto;right:auto;left:6px;bottom:6px;background:#0f766e}
+  .thumb{position:relative}
   .status-toggle{position:absolute;bottom:34px;right:6px;z-index:6;border:none;border-radius:5px;padding:4px 8px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(0,0,0,.62);color:#fff}
   .status-toggle:hover{background:rgba(0,0,0,.85)}
   .photo-img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
@@ -1098,6 +1222,8 @@ HTML = r'''<!doctype html><html lang="en"><head>
   /* who appears in the TOP N */
   .appear{margin-bottom:14px;font-size:13px}
   .appear p{margin:0 0 8px}.appear .muted{color:var(--muted)}
+  .crop-line{display:flex;align-items:center;gap:12px;margin-bottom:14px;font-size:13px}
+  .crop-line[hidden]{display:none}
   .appear .faces{flex-wrap:wrap;align-items:flex-start;max-height:280px;overflow-y:auto;margin-bottom:8px}   /* there can be many */
   .remove-btn{flex:0 0 auto;border:none;background:rgba(220,38,38,.12);color:#dc2626;border-radius:5px;font-size:10px;font-weight:700;padding:2px 7px;cursor:pointer;line-height:1.5}
   .remove-btn:hover{background:#dc2626;color:#fff}
@@ -1114,6 +1240,18 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .lb-btn.remove{background:rgba(220,38,38,.85)} .lb-btn.remove:hover{background:#dc2626}
   .lb-btn.restore{background:rgba(255,255,255,.22)} .lb-btn.restore:hover{background:rgba(255,255,255,.4)}
   .lb-btn.toggle{background:rgba(37,99,235,.85)} .lb-btn.toggle:hover{background:#2563eb}
+  /* the whole photo next to its crops */
+  .lb-compare{position:absolute;inset:76px 400px 24px 84px;display:flex;gap:18px;align-items:center;justify-content:center;color:#fff}
+  .lb-compare[hidden]{display:none}
+  .lb-choice{flex:1 1 0;min-width:0;margin:0;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;text-align:center}
+  .lb-choice img{max-width:100%;max-height:calc(100vh - 230px);border-radius:6px;outline:3px solid transparent;outline-offset:3px}
+  .lb-choice.used img{outline-color:#4ade80}
+  .lb-choice .used-text{min-height:18px;font-weight:700;color:#4ade80}
+  .lb-choice .closer{min-height:18px;opacity:.75}
+  .lb-choice button{border:1px solid rgba(255,255,255,.35);border-radius:9px;padding:9px 14px;background:rgba(255,255,255,.14);color:#fff;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+  .lb-choice button:hover{background:rgba(255,255,255,.3)}
+  .lb-choice.used button{background:#15803d;border-color:#15803d}
+  .lb-choice button:focus-visible{outline:3px solid #93c5fd;outline-offset:2px}
   .lb-nav{position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.15);border:none;color:#fff;font-size:30px;width:54px;height:54px;border-radius:50%;cursor:pointer;z-index:20}
   .lb-prev{left:18px}.lb-next{right:338px}
   .lb-side{position:absolute;right:0;top:0;bottom:0;width:300px;background:rgba(15,20,28,.95);color:#fff;padding:22px 20px 28px;overflow-y:auto;z-index:10}
@@ -1127,6 +1265,21 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .exrow{display:grid;grid-template-columns:74px 1fr;gap:10px;align-items:baseline;margin:7px 0;font-size:12px}
   .exrow .lab{opacity:.55;font-size:11px}
   .exrow .val{text-align:right;line-height:1.35;overflow-wrap:break-word}
+  @media(max-width:1300px){   /* no room for the scores next to the photos */
+    .comparing .lb-side{display:none!important}
+    .comparing .lb-bar{right:0}
+    .comparing .lb-compare{right:84px}.comparing .lb-next{right:18px}
+  }
+  @media(max-width:1000px){
+    .lb-compare{flex-direction:column;justify-content:flex-start;overflow-y:auto;padding:0 8px}
+    .lb-choice{flex:0 0 auto;width:100%}
+    .lb-choice img{max-height:52vh}
+  }
+  @media(max-width:760px){
+    .comparing .lb-compare{inset:76px 62px 16px 62px}
+    .comparing .lb-nav{width:42px;height:42px;font-size:24px}
+    .comparing .lb-prev{left:10px}.comparing .lb-next{right:10px}
+  }
   .top-right{display:flex;align-items:center;gap:10px}
   /* toasts */
   .toast-wrap{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:400;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
@@ -1167,7 +1320,8 @@ HTML = r'''<!doctype html><html lang="en"><head>
           <div class="wgroup"><label for="exportProfile">Profile</label>
             <select id="exportProfile"></select>
             <div class="slider-value" id="exportDescription"></div>
-            <div class="notice" id="exportWarning"></div></div>
+            <div class="notice" id="exportWarning"></div>
+            <div class="notice" id="exportCrops" role="status"></div></div>
           <div class="wgroup"><label for="exportOutput">Output folder</label>
             <div class="folder-row">
               <input type="text" id="exportOutput" placeholder="outside your photo folder">
@@ -1208,6 +1362,8 @@ HTML = r'''<!doctype html><html lang="en"><head>
     <div class="filter-bar" id="filterBar" style="display:none"></div>
     <div class="pager" id="pager" style="display:none"></div>
     <div class="appear" id="appear" role="status" style="display:none"></div>
+    <div class="crop-line" id="cropLine" hidden><span id="cropText" role="status"></span>
+      <button class="chip" id="cropReview">Review</button></div>
     <div class="gallery" id="gallery"><div class="empty"><div class="icon">🎞️</div><div>Pick a folder, then Start</div></div></div>
   </div>
 </div>
@@ -1224,6 +1380,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
   </div>
   <button class="lb-nav lb-prev" id="lbPrev">‹</button>
   <img class="lb-img" id="lbImg" src="">
+  <div class="lb-compare" id="lbCompare" role="group" aria-label="The whole photo and its crops" hidden></div>
   <button class="lb-nav lb-next" id="lbNext">›</button>
   <div class="lb-side" id="lbSide"></div>
 </div>
@@ -1246,7 +1403,7 @@ const CATCOLORS=CATS.map((_,i)=>catColor(i,CATS.length));
 const DEFAULTS={aesthetic:30,composition:22,technical:20,sharpness:16,color:12};
 let weights={...DEFAULTS};
 const PEOPLE={{ people|tojson }};
-let topn=50, peopleCoverage=false, rankedFolder=null;   // rankedFolder: what Rank finished with
+let topn=50, peopleCoverage=false, suggestCrops=false, rankedFolder=null;   // rankedFolder: what Rank finished with
 let alike=PEOPLE.alike, alikeTimer=null, peopleRequest=0, peopleShown=false;
 let peopleFolder=null;   // whose faces are all known, from People or from Rank
 let runFolder=null, runCoverage=false;   // of the step that runs: both can change meanwhile
@@ -1284,7 +1441,10 @@ function settingsHTML(step){
     <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" min="1" max="500" value="50"></div>
     <label class="check"><input type="checkbox" id="peopleCoverage" aria-describedby="coverageHelp"> People Coverage: show everyone</label>
     <div class="slider-value" id="coverageHelp" style="margin-top:4px">Selects photos so that everyone who is recognised appears, twice if possible. You can ignore people in the People tab. Run Dedup first, so that similar photos count once. Needs people recognition.</div>
-    <div class="notice" id="coverageProblem" role="status"></div>`;
+    <div class="notice" id="coverageProblem" role="status"></div>
+    <label class="check" style="margin-top:8px"><input type="checkbox" id="suggestCrops" aria-describedby="cropsHelp"> Suggest crops</label>
+    <div class="slider-value" id="cropsHelp" style="margin-top:4px">For photos in which the people are far away. You compare each suggestion with the whole photo and decide. Your originals never change. Needs people recognition and one more model.</div>
+    <div class="notice" id="cropsProblem" role="status"></div>`;
 }
 function renderWeights(){
   const wp=document.getElementById('weightPanel'); if(!wp)return;
@@ -1301,7 +1461,7 @@ function selectAgain(){
   clearTimeout(weightTimer);weightTimer=null;
   const n=++selectRequest;
   return selecting=fetch('/api/weights',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({weights,topn,people_coverage:peopleCoverage,alike})})
+    body:JSON.stringify({weights,topn,people_coverage:peopleCoverage,suggest_crops:suggestCrops,alike})})
     .then(r=>r.json()).then(d=>{
       if(n!==selectRequest||currentStep!=='rank')return !d.error;   // outdated
       if(d.error){toast(d.error,'bad');return false;}
@@ -1320,6 +1480,16 @@ async function checkCoverage(){
   if(box&&peopleCoverage)box.innerHTML=d.problem?`⚠️ ${esc(d.problem)} Install it with this command, and then press <b>Start</b>:<br><code>${esc(PEOPLE.install)}</code>`:'';
   if(box&&d.problem)box.scrollIntoView({block:'nearest'});
   return !!d.problem;
+}
+/* The same for suggestions for crops, which need two things. */
+async function checkCrops(){
+  if(!suggestCrops)return false;
+  const {problems}=await fetch('/api/crops/problems').then(r=>r.json()), box=document.getElementById('cropsProblem');
+  // People Coverage explains the first one already, if it is on.
+  const list=problems.filter(p=>!(peopleCoverage&&p.install===PEOPLE.install));
+  if(box&&suggestCrops)box.innerHTML=list.length?list.map(p=>`⚠️ ${esc(p.problem)} Install it with this command:<br><code>${esc(p.install)}</code><br>`).join('')+'Then press <b>Start</b>.':'';
+  if(box&&list.length)box.scrollIntoView({block:'nearest'});
+  return problems.length>0;
 }
 function applyStepStats(){
   // Show only the stat rows relevant to the current step so irrelevant zeros
@@ -1345,8 +1515,13 @@ function renderSettings(){
     tn.onchange=()=>{tn.value=topn;};      // what isn't a number from 1 to 500 doesn't count
     pc.checked=peopleCoverage;
     pc.onchange=()=>{peopleCoverage=pc.checked;document.getElementById('coverageProblem').innerHTML='';
-      checkCoverage();selectAgain();};
+      checkCoverage();checkCrops();selectAgain();};
     checkCoverage();
+    const sc=document.getElementById('suggestCrops');
+    sc.checked=suggestCrops;
+    sc.onchange=()=>{suggestCrops=sc.checked;document.getElementById('cropsProblem').innerHTML='';
+      checkCrops();selectAgain();};
+    checkCrops();
     const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights={...DEFAULTS};renderWeights();scheduleReweight();};}
 }
 
@@ -1362,7 +1537,7 @@ function activateStep(step){
   gPage=0;lastGallerySig='';gItems=[];document.getElementById('pager').style.display='none';
   setupFilterBar();
   peopleShown=false;
-  renderAppear(null);
+  renderAppear(null);clearCrops();
   if(step==='people'){if(folder&&folder===peopleFolder)loadPeople();else checkPeople();}
   // The slider in People can have changed who counts as one person.
   if(step==='rank'&&peopleCoverage&&!godMode&&folder===rankedFolder)selectAgain();
@@ -1449,7 +1624,7 @@ function startStep(step){
   setRemoved(0);
   setStartBtn(true);
   peopleShown=false;
-  renderAppear(null);
+  renderAppear(null);clearCrops();
   if(step==='people')peopleFolder=null;else rankedFolder=null;
   selectRequest++;                         // an answer about the last ranking is outdated
   if(step==='people')document.getElementById('sPeople').textContent=0;
@@ -1466,7 +1641,7 @@ function startStep(step){
       adaptive:ad?ad.checked:true, rescue:rs?rs.checked:true,
       ftype:step==='cull'?'all':cullType,
       pair:step==='cull'?'both':pairMode,
-      topn,people_coverage:peopleCoverage,alike})})
+      topn,people_coverage:peopleCoverage,suggest_crops:suggestCrops,alike})})
     .then(r=>r.json()).then(d=>{
       if(d.error)refuseStep(step,d.error);
       else setTimeout(()=>poll(step),200);});
@@ -1476,7 +1651,7 @@ function refuseStep(step,reason){   /* the run never started */
   document.getElementById('progressWrap').style.display='none';
   document.getElementById('gallery').innerHTML=emptyHTML(step);
   if(step==='people')checkPeople();
-  if(step==='rank')checkCoverage();
+  if(step==='rank'){checkCoverage();checkCrops();}
   setStartBtn(false);runningStep=null;
   if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
 }
@@ -1502,6 +1677,10 @@ async function godRun(){
   if(await checkCoverage()){
     activateStep('rank');
     toast('People Coverage needs people recognition, which can\'t be used. Nothing was started.','bad');
+    return;}
+  if(await checkCrops()){
+    activateStep('rank');
+    toast('Suggesting crops needs files that can\'t be used. Nothing was started.','bad');
     return;}
   if(isRunning||godMode)return;
   godMode=true;godAbort=false;setGodBtn(true);startBtn.disabled=true;
@@ -1663,10 +1842,12 @@ function updatePager(){
 const COVER_LABEL=p=>[p.for_coverage?'For coverage':'',p.blurred_face?'Blurred face':''].filter(Boolean).join(' · ');
 const COVER_TITLE=p=>[p.for_coverage?'Selected so that everyone appears':'',
   p.blurred_face?'Someone has no sharper face in another photo':''].filter(Boolean).join('. ');
+const CROP_LABEL=p=>p.cropped?'Cropped':p.crops?'Crop suggested':'';
 function rankCard(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
   return `<div class="photo-card kept" data-i="${idx}" data-path="${path}"><div class="rank-num">${p.rank!=null?p.rank:idx+1}</div>
     <div class="badge cover" title="${COVER_TITLE(p)}"${COVER_LABEL(p)?'':' hidden'}>${COVER_LABEL(p)}</div>
-    <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
+    <div class="thumb"><img class="photo-img" src="${esc(p.thumb)}" loading="lazy" decoding="async">
+      <div class="badge crop"${CROP_LABEL(p)?'':' hidden'}>${CROP_LABEL(p)}</div></div>
     <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span>
       <button class="remove-btn" data-path="${path}" title="Remove from ranking (does not delete the file)">✕ Remove</button></div>
       <div class="photo-score">${p.score}</div></div></div>`;}
@@ -1674,7 +1855,7 @@ function renderRank(items){
   photos=items;const g=document.getElementById('gallery');
   if(lastStep!==currentStep){g.innerHTML='';lastRankSig='';lastStep=currentStep;}
   if(!items.length){g.innerHTML=EMPTY;lastRankSig='';return;}
-  const sig=items.map(p=>p.rank+':'+p.path+':'+COVER_LABEL(p)).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
+  const sig=items.map(p=>p.rank+':'+p.path+':'+COVER_LABEL(p)+':'+CROP_LABEL(p)+':'+p.thumb).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
   const emp=g.querySelector('.empty');if(emp)emp.remove();
   const existing={};g.querySelectorAll('.photo-card').forEach(n=>existing[n.dataset.path]=n);
   const frag=document.createDocumentFragment();
@@ -1682,13 +1863,36 @@ function renderRank(items){
     if(node){const rn=node.querySelector('.rank-num');if(rn)rn.textContent=p.rank!=null?p.rank:idx+1;
       const sc=node.querySelector('.photo-score');if(sc)sc.textContent=p.score;
       const cv=node.querySelector('.badge.cover');cv.textContent=COVER_LABEL(p);cv.title=COVER_TITLE(p);cv.hidden=!COVER_LABEL(p);
+      const cr=node.querySelector('.badge.crop'),im=node.querySelector('.photo-img');
+      cr.textContent=CROP_LABEL(p);cr.hidden=!CROP_LABEL(p);
+      if(im.getAttribute('src')!==p.thumb)im.src=p.thumb;
       node.dataset.i=idx;delete existing[p.path];}
     else{const w=document.createElement('div');w.innerHTML=rankCard(p,idx);node=w.firstElementChild;}
     frag.appendChild(node);});
   Object.values(existing).forEach(n=>n.remove());g.appendChild(frag);
   document.getElementById('sShowing').textContent=items.length;
 }
-function renderRanking(d){renderRank(d.photos||[]);renderAppear(d.coverage);}
+let ranked=[];                             // the ranking that is shown, if any
+function renderRanking(d){ranked=d.photos||[];renderRank(ranked);renderAppear(d.coverage);renderCropLine(d.crop_suggestions);showCropsInExport();}
+function clearCrops(){ranked=[];renderCropLine(null);showCropsInExport();}
+/* How many crops there are in the TOP N. `c` says whether all were looked for, and is null
+   if suggestions are off. Accepted crops count then too. */
+function renderCropLine(c){
+  const cropped=ranked.filter(p=>p.cropped).length,
+    open=ranked.filter(p=>p.crops&&!p.cropped).length,count=n=>n===1?'1 photo':n+' photos',parts=[];
+  if(c||cropped){
+    if(open)parts.push(`${count(open)} with a suggestion for a crop.`);
+    else if(c&&c.complete)parts.push(cropped?'No other suggestions for crops.':'No suggestions for crops in these photos.');
+    if(cropped)parts.push(`${count(cropped)} cropped.`);
+    if(c&&c.message)parts.push(c.message);
+  }
+  document.getElementById('cropText').textContent=parts.length?'✂️ '+parts.join(' '):'';
+  document.getElementById('cropLine').hidden=!parts.length;
+  document.getElementById('cropReview').hidden=!(open||cropped);
+}
+document.getElementById('cropReview').onclick=()=>{
+  lbList=ranked.filter(p=>p.crops);if(!lbList.length)return;
+  openLb(0,true);document.querySelector('#lbCompare button').focus();};
 /* Who appears in the TOP N, and the faces of those who don't. */
 let appearSig='';
 function renderAppear(c){
@@ -1879,7 +2083,7 @@ function setRemoved(n){removedCount=n;document.getElementById('removedN').textCo
   document.getElementById('lbRestore').style.display=(n>0&&currentStep==='rank')?'inline-block':'none';}
 function removePhoto(path){fetch('/api/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}).then(r=>r.json()).then(d=>{renderRanking(d);setRemoved(d.removed);});}
 function restoreAll(syncLb){fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({all:true})}).then(r=>r.json()).then(d=>{renderRanking(d);setRemoved(d.removed);
-  if(syncLb&&document.getElementById('lightbox').classList.contains('open')){lbList=photos.slice();if(lbIndex>=lbList.length)lbIndex=lbList.length-1;if(lbList.length)showLb();else closeLb();}});}
+  if(syncLb&&document.getElementById('lightbox').classList.contains('open')){lbList=lbPhotos();if(lbIndex>=lbList.length)lbIndex=lbList.length-1;if(lbList.length)showLb();else closeLb();}});}
 document.getElementById('restoreAll').onclick=()=>restoreAll(false);
 
 /* ---- cull status toggle ---- */
@@ -1901,7 +2105,9 @@ document.getElementById('gallery').addEventListener('click',e=>{
   openLb(parseInt(c.dataset.i));});
 
 /* ---- lightbox ---- */
-function openLb(i){lbIndex=i;showLb();document.getElementById('lightbox').classList.add('open');}
+let lbReview=false;                        // only the photos with crops, one after the other
+const lbPhotos=()=>lbReview?photos.filter(p=>p.crops):photos.slice();
+function openLb(i,review=false){lbReview=review;lbIndex=i;showLb();document.getElementById('lightbox').classList.add('open');}
 function closeLb(){document.getElementById('lightbox').classList.remove('open');}
 const CATINFO={aesthetic:'Overall "magazine appeal" — a transparent blend of composition, color, sharpness, dynamic range and exposure.',
   composition:'Subject placement, horizon leveling and visual balance.',technical:'Exposure, dynamic range, tonal spread, white balance and noise.',
@@ -1919,7 +2125,7 @@ function barRow(label,v,info,cat,color){const t=(info||'').replace(/"/g,'&quot;'
   return `<div class="bar${cat?' cat':''}" title="${label}: ${t}"><span class="lab"${labStyle}>${label}</span><span class="track"><span class="fill" style="width:${v}%;background:${fillBg}"></span></span><span class="num">${v}</span></div>`;}
 function showLb(){
   const p=lbList[lbIndex];if(!p)return;
-  document.getElementById('lbImg').src='/api/image?path='+encodeURIComponent(p.path);
+  showPhoto(p);
   document.getElementById('lbName').textContent=(p.rank!=null?'#'+p.rank+'  ':'')+p.name;
   const extra=(currentStep==='dedup')
     ? ((p.group>1)?('   ·   Best of '+p.group+' ('+(p.group-1)+' set aside)'):'   ·   Original')
@@ -1940,6 +2146,59 @@ function showLb(){
     side.style.display='block';side.innerHTML=html;
   }else{side.style.display='block';side.innerHTML=`<h3>${currentStep==='cull'?'Sharpness':'Photo'}</h3><div style="font-size:13px;opacity:.85">${esc(p.name)}</div><div style="font-size:26px;font-weight:700;margin-top:8px">${p.score!=null?p.score:''}</div>`;}
   loadExif(p.path,side);
+}
+/* The photo, or the whole photo next to its crops. The choices stay the same elements while
+   only what is used changes, so that nothing moves and the keyboard keeps its place. */
+let cropSaving=false;
+/* A download can be cut off, for example in a remote session. Another address then keeps the
+   browser from using the broken picture again. */
+function loadChoice(f,url,tries=0){
+  const im=f.querySelector('img');
+  im.onload=()=>{f.style.flexGrow=im.naturalWidth/im.naturalHeight;};
+  im.onerror=()=>{
+    if(tries<3)setTimeout(()=>{if(f.isConnected)loadChoice(f,url,tries+1);},300*(tries+1));
+    else{const s=document.createElement('span');s.textContent="This picture couldn't be loaded. Close this view and open it again.";im.replaceWith(s);}};
+  im.src=url+(tries?'&again='+Date.now():'');
+}
+function showPhoto(p){
+  const box=document.getElementById('lbCompare'),img=document.getElementById('lbImg'),whole='/api/image?path='+encodeURIComponent(p.path);
+  const crops=currentStep==='rank'&&p.crops||[],focused=[...box.querySelectorAll('button')].indexOf(document.activeElement);
+  document.getElementById('lightbox').classList.toggle('comparing',crops.length>0);
+  box.hidden=!crops.length;img.style.display=crops.length?'none':'';
+  if(!crops.length){
+    img.src=whole;box.replaceChildren();box.dataset.key='';
+    if(focused>=0)document.getElementById('lbNext').focus();
+    return;}
+  const choices=[{kind:null,image:p.whole,label:'Keep whole photo',alt:'The whole photo',used:!p.cropped},
+    ...crops.map(c=>({kind:c.kind,image:c.image,zoom:c.zoom,used:c.accepted,
+      label:c.kind==='vertical'?'Use vertical crop':'Use this crop',alt:c.kind==='vertical'?'Vertical crop':'Crop'}))];
+  const key=choices.map(c=>c.image).join('|');
+  if(box.dataset.key!==key){
+    box.dataset.key=key;box.scrollTop=0;
+    box.replaceChildren(...choices.map(c=>{
+      const f=document.createElement('figure');f.className='lb-choice';
+      f.innerHTML=`<span class="closer">${c.zoom>1?c.zoom+'× closer':c.zoom?'Vertical':c.kind?'Your crop':'Whole photo'}</span><img alt="${c.alt}"><button>${c.label}</button><span class="used-text"></span>`;
+      loadChoice(f,c.image);
+      return f;}));
+    if(focused>=0)box.querySelectorAll('button')[Math.min(focused,choices.length-1)].focus();
+  }
+  choices.forEach((c,i)=>{const f=box.children[i],b=f.querySelector('button');
+    f.classList.toggle('used',c.used);b.setAttribute('aria-pressed',c.used);
+    f.querySelector('.used-text').textContent=c.used?'✓ In use':'';
+    b.onclick=()=>{if(!c.used)useCrop(p.path,c.kind);};});
+}
+function useCrop(path,kind){
+  if(cropSaving)return;
+  cropSaving=true;
+  fetch('/api/crop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,kind})})
+    .then(r=>r.json()).catch(()=>({error:"This couldn't be saved. Is Photo Curator still running?"})).then(d=>{
+      cropSaving=false;
+      if(d.error){toast(d.error,'bad');return;}
+      if(currentStep!=='rank')return;
+      renderRanking(d);
+      const now=Object.fromEntries(photos.map(p=>[p.path,p]));
+      lbList=lbList.map(p=>now[p.path]||p);
+      if(document.getElementById('lightbox').classList.contains('open'))showLb();});
 }
 /* val is HTML: pass anything read from the photo through esc() first */
 function exifRow(label,val){return `<div class="exrow"><span class="lab">${label}</span><span class="val">${val}</span></div>`;}
@@ -1968,7 +2227,7 @@ document.getElementById('lbPrev').onclick=()=>{lbIndex=(lbIndex-1+lbList.length)
 document.getElementById('lbNext').onclick=()=>{lbIndex=(lbIndex+1)%lbList.length;showLb();};
 function lbRemoveCurrent(){const p=lbList[lbIndex];if(!p||p.rank==null)return;   // not in the selection
   fetch('/api/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p.path})}).then(r=>r.json()).then(d=>{
-    renderRanking(d);setRemoved(d.removed);lbList=photos.slice();
+    renderRanking(d);setRemoved(d.removed);lbList=lbPhotos();
     if(!lbList.length){closeLb();return;}if(lbIndex>=lbList.length)lbIndex=lbList.length-1;showLb();});}
 document.getElementById('lbRemove').onclick=lbRemoveCurrent;
 document.getElementById('lbRestore').onclick=()=>restoreAll(true);
@@ -2000,6 +2259,12 @@ function showProfile(){
   const p=PROFILES.find(p=>p.id===exportProfile.value);
   document.getElementById('exportDescription').textContent=p.description;
   document.getElementById('exportWarning').textContent=p.warning?'⚠️ '+p.warning:'';
+  showCropsInExport();
+}
+function showCropsInExport(){
+  const n=ranked.filter(p=>p.cropped).length;
+  document.getElementById('exportCrops').textContent=n&&PROFILES.find(p=>p.id===exportProfile.value).kind==='copy'
+    ?`✂️ Crops don't apply to original files. ${n===1?'1 photo that you cropped is':n+' photos that you cropped are'} copied whole.`:'';
 }
 exportProfile.innerHTML=PROFILES.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
 if(PROFILES.some(p=>p.id===remembered('exportProfile')))exportProfile.value=remembered('exportProfile');
@@ -2064,7 +2329,7 @@ def index():
     return render_template_string(
         HTML, profiles=[asdict(p) for p in PROFILES.values()],
         people={'alike': entry.alike, 'min': entry.alike_range[0], 'max': entry.alike_range[1],
-                'smallest': entry.smallest, 'install': models.INSTALL})
+                'smallest': entry.smallest, 'install': entry.install})
 
 
 @app.route('/api/shortcuts')
@@ -2277,19 +2542,25 @@ def api_run(step):
                                data.get('ftype', 'all'), data.get('pair', 'both')),
                          daemon=True).start()
     elif step == 'rank':
-        refused = _take_people_options(data)
+        refused = _take_options(data)
         if refused:
             return jsonify({'error': refused}), 400
-        model = None
-        if state['people_coverage']:
-            try:
+        model = body_model = None
+        for_coverage, suggest = state['people_coverage'], state['suggest_crops']
+        try:
+            if for_coverage or suggest:
                 model = models.load(faces.CURRENT)
-            except ModelError:
-                return jsonify({'error': _how_to_install()}), 400
+            if suggest:
+                body_model = models.load(bodies.CURRENT)
+        except ModelError:
+            return jsonify({'error': ' '.join(
+                f'{problem} Install it with: {install}.' for problem, install in crop_problems())
+                if suggest else _how_to_install()}), 400
         state['topn'] = int(data.get('topn', 50))
         threading.Thread(target=run_rank,
                          args=(folder, data.get('ftype', 'all'),
-                               data.get('pair', 'both'), model), daemon=True).start()
+                               data.get('pair', 'both'), model, body_model, for_coverage),
+                         daemon=True).start()
     elif step == 'people':
         try:
             model = models.load(faces.CURRENT)
@@ -2303,7 +2574,7 @@ def api_run(step):
 
 
 def _how_to_install():
-    return f'{people_problem()} Install it with: {models.INSTALL}'
+    return f'{people_problem()} Install it with: {faces.CURRENT.install}'
 
 
 def _alike_problem(alike):
@@ -2312,9 +2583,9 @@ def _alike_problem(alike):
     return None if low <= alike <= high else f'How alike must be from {low} to {high}'
 
 
-def _take_people_options(data):
-    """Remember whether People Coverage is on and how alike faces must be, if the
-    request says so. Returns why it can't be used, or None."""
+def _take_options(data):
+    """Remember whether People Coverage and suggestions for crops are on and how alike faces
+    must be, if the request says so. Returns why it can't be used, or None."""
     try:
         alike = float(data.get('alike', state['alike']))
     except (TypeError, ValueError):
@@ -2322,7 +2593,8 @@ def _take_people_options(data):
     problem = _alike_problem(alike)
     if not problem:
         state['alike'] = alike
-        state['people_coverage'] = bool(data.get('people_coverage', state['people_coverage']))
+        for switch in ('people_coverage', 'suggest_crops'):
+            state[switch] = bool(data.get(switch, state[switch]))
     return problem
 
 
@@ -2429,11 +2701,57 @@ def _known_face(face):
     return (photo, number) if 0 <= number < len(those) and str(photo.path) == path else None
 
 
+@app.route('/api/crops/problems')
+def api_crop_problems():
+    return jsonify({'problems': [{'problem': problem, 'install': install}
+                                 for problem, install in crop_problems()]})
+
+
+@app.route('/api/crop')
+def api_crop():
+    """A crop of a ranked photo: a suggested one by its kind, the accepted one, or the whole
+    photo, to compare them in the same size and colours."""
+    photo, kind = _ranked_photo(request.args.get('path', '')), request.args.get('kind')
+    if not photo:
+        abort(404)
+    box = (state['rank']['crops'].get(photo.name) if kind == 'accepted'
+           else WHOLE if kind == 'whole' else _suggested_box(photo, kind))
+    f = crop_file(photo, box) if box else None
+    if not f:
+        abort(404)
+    resp = send_file(str(f))
+    resp.headers['Cache-Control'] = 'public, max-age=86400'
+    return resp
+
+
+@app.route('/api/crop', methods=['POST'])
+def api_accept_crop():
+    """Accept a suggested crop, by its `kind`, or with null use the whole photo again. The
+    page can't choose another part: a crop always follows the rules in crops.py."""
+    data = request.get_json(silent=True)
+    if (not isinstance(data, dict) or set(data) != {'path', 'kind'}
+            or data['kind'] not in (None, 'same', 'vertical')):
+        return jsonify({'error': 'Say which photo, and which suggestion to use'}), 400
+    photo = _ranked_photo(data['path'])
+    box = photo and data['kind'] and _suggested_box(photo, data['kind'])
+    if not photo or data['kind'] and not box:
+        return jsonify({'error': 'Photo Curator no longer has this suggestion. '
+                                 'Please run Rank again'}), 404
+    s = state['rank']
+    try:
+        with _crop_lock, open_store() as store:
+            store.set_crop(photo, box)
+            s['crops'] = store.crops(s['src_folder'])
+    except StoreError as e:
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'ok': True, **ranking()})
+
+
 @app.route('/api/weights', methods=['POST'])
 def api_weights():
     """Everything that changes the selection without measuring anything."""
     data = request.get_json() or {}
-    problem = _take_people_options(data)
+    problem = _take_options(data)
     if problem:
         return jsonify({'error': problem}), 400
     w = data.get('weights') or {}
@@ -2507,9 +2825,9 @@ def api_toggle_status():
 _export_lock = threading.Lock()     # two requests at once must not both start
 
 
-def run_export(paths, photo_folder, output, profile):
+def run_export(paths, photo_folder, output, profile, accepted):
     """Export photos in the background. Works on its own copy of the ranked
-    list, so new weights or another folder don't affect it."""
+    list and of the accepted crops, so new weights or another folder don't affect it."""
     s = state['export']
 
     def on_progress(done, total, name):
@@ -2518,7 +2836,7 @@ def run_export(paths, photo_folder, output, profile):
 
     try:
         result = export_photos(paths, photo_folder, output, profile,
-                               on_progress, lambda: s['cancel'])
+                               on_progress, lambda: s['cancel'], accepted)
         s['result'] = asdict(result)
         s['progress'] = 100
         s['status'] = (f"{'Stopped' if result.stopped else 'Done'} · exported "
@@ -2561,7 +2879,8 @@ def api_export():
             return jsonify({'error': 'An export is already running'}), 409
         s.update({'running': True, 'cancel': False, 'progress': 0,
                   'status': 'Preparing…', 'result': None})
-    threading.Thread(target=run_export, args=(paths, folder, output, profile),
+    accepted = accepted_crops(state['rank']['photos'], state['rank']['crops'])
+    threading.Thread(target=run_export, args=(paths, folder, output, profile, accepted),
                      daemon=True).start()
     return jsonify({'ok': True})
 

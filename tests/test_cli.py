@@ -145,7 +145,7 @@ def test_every_option_is_used(folder, as_json):
     assert document['settings'] == {
         'strictness': 0.6, 'adaptive': False, 'rescue': False, 'similarity': 0.95,
         'type': 'ext:jpg', 'pairs': 'raw', 'top': 2, 'profile': 'originals',
-        'people_coverage': False, 'alike': 0.4,
+        'people_coverage': False, 'alike': 0.4, 'suggest_crops': False,
         'weights': {**DEFAULT_WEIGHTS, 'sharpness': 50, 'color': 0}}
     assert len(selected(document)) == 2
     assert reasons(document)['phone.heic'] == 'other type'
@@ -427,10 +427,10 @@ def test_a_second_ctrl_c_ends_it_at_once(folder, tmp_path):
 def test_doctor(command, as_json):
     code, out, err = command('doctor')
     assert (code, err) == (0, '')
-    assert [line.split()[0] for line in out.splitlines()] == ['ok'] * 6
+    assert [line.split()[0] for line in out.splitlines()] == ['ok'] * 7
     assert curator.__version__ in out and str(data_folder()) in out
     code, document = as_json('doctor')
-    assert code == 0 and document['ok'] and len(document['checks']) == 6
+    assert code == 0 and document['ok'] and len(document['checks']) == 7
 
 
 @pytest.mark.parametrize('flag, library', [('HAS_RAWPY', 'rawpy'), ('HAS_HEIF', 'pillow-heif')])
