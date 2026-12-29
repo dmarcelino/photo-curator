@@ -86,13 +86,14 @@ def features_of(values):
 # --------------------------------------------------------------------------- #
 #  Measuring with reuse
 # --------------------------------------------------------------------------- #
-def measure(store, photo, step, version=None, function=None):
+def measure(store, photo, step, version=None, function=None, or_saved=None):
     """What `step` says about the photo: saved values, or else new ones, which
     are saved at once. Raises PhotoProblem if there are none; the next run then
     tries again.
 
     A step that isn't one of the above, because it needs a model, comes with its
-    version and the function that measures."""
+    version and the function that measures. `or_saved` is the name and version of
+    another step whose saved values are as good, and are used first."""
     version, function = version or VERSIONS[step], function or _STEPS[step]
     try:
         if not photo.is_unchanged():
@@ -102,10 +103,11 @@ def measure(store, photo, step, version=None, function=None):
             if not photo.is_unchanged():
                 raise PhotoProblem(CHANGED)
             photo.identity = found
-        values = store.measurement(photo, step, version)
-        if values is not None:
-            store.add(photo)
-            return values
+        for saved in (or_saved, (step, version)):
+            values = store.measurement(photo, *saved) if saved else None
+            if values is not None:
+                store.add(photo)
+                return values
         try:
             values, complete = function(photo.path)
         except Exception as e:       # one odd photo must not end the run

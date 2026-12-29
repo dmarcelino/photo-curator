@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -148,27 +149,37 @@ def test_a_photo_that_cannot_be_searched(folder, command, monkeypatch, body_mode
 
 # ------------------------------------------------------------------------- refusals
 
-def test_without_the_models(tmp_path, command, monkeypatch):
+@pytest.fixture
+def included(tmp_path, monkeypatch):
+    """A copy of the model files that are part of the app, for tests that damage them."""
+    folder = shutil.copytree(models.INCLUDED, tmp_path / 'included')
+    monkeypatch.setattr(models, 'INCLUDED', folder)
+    return folder
+
+
+def test_without_people_recognition(tmp_path, command):
+    """With the real models, in a photo without people."""
     save(tmp_path / 'photos' / 'a.png', scene(1))
+    code, document, err = command(tmp_path / 'photos', '--suggest-crops')
+    assert code == 0 and 'With a suggestion for a crop: 0.' in err
+    assert not models.models_folder().exists()
+
+
+@pytest.mark.parametrize('entry', [faces.FINDER, bodies.CURRENT], ids=['faces', 'bodies'])
+def test_with_a_damaged_model(tmp_path, command, monkeypatch, included, entry):
+    save(tmp_path / 'photos' / 'a.png', scene(1))
+    (included / entry.files[0].name).write_bytes(b'damaged')
     monkeypatch.setattr(measure, '_STEPS', {})                # measuring would fail
     code, document, err = command(tmp_path / 'photos', '--suggest-crops')
     assert code == 1 and document['outcome'] == 'failed'
-    assert faces.CURRENT.install in err and bodies.CURRENT.install in err
+    assert entry.files[0].name in err and 'Download Photo Curator again.' in err
+    assert 'Crop suggestions' in err and 'models install' not in err
     assert not data_folder().exists()
 
 
-@pytest.mark.parametrize('missing', ['faces', 'bodies'])
-def test_with_one_of_them_missing(folder, command, monkeypatch, missing):
-    entries = {'faces': faces.CURRENT, 'bodies': bodies.CURRENT}
-
-    def load(entry):
-        if entry is entries[missing]:
-            raise models.ModelError('it is missing')
-        return entry.load({})
-    monkeypatch.setattr(models, 'load', load)
-    for more in ([], ['--people-coverage']):
-        code, _, err = command(folder, '--suggest-crops', *more)
-        assert code == 1 and entries[missing].install in err and 'Crop suggestions' in err
-        assert ('People Coverage' in err) == (missing == 'faces' and more != [])
-        other = entries['bodies' if missing == 'faces' else 'faces']
-        assert other.install not in err
+def test_with_people_coverage_but_without_people_recognition(tmp_path, command, monkeypatch):
+    save(tmp_path / 'photos' / 'a.png', scene(1))
+    monkeypatch.setattr(measure, '_STEPS', {})
+    code, _, err = command(tmp_path / 'photos', '--suggest-crops', '--people-coverage')
+    assert code == 1 and "People Coverage can't be used" in err and 'Crop suggestions' not in err
+    assert faces.CURRENT.install in err

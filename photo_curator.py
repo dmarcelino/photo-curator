@@ -17,7 +17,7 @@ Ranking Studio:
              user accepted them.
 
 PEOPLE is separate from these steps: it shows who is in which photos of the
-folder, and needs model files that are installed with the command line. With
+folder, and needs a model file that is downloaded if the user asks for it. With
 People Coverage, which is off by default, Rank also looks for people and selects
 photos so that everyone appears.
 
@@ -25,7 +25,7 @@ Steps feed each other: Rank uses Dedup survivors if present, else Cull
 survivors, else the whole folder. "Blurry" and "duplicate" are only labels: the
 photo folder is never written to.
 
-Pure cv2 / numpy / Pillow + Flask. Fully offline. Port 5001.
+Pure cv2 / numpy / Pillow + Flask. Offline, except for that download. Port 5014.
 """
 
 import os
@@ -51,11 +51,12 @@ from curator.folders import IMG_EXTS, RECENTS_FILE, THUMB_DIR, fmt_of, ftype_lab
 from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview,
                             open_image_pil)
 from curator.measure import CHANGED
-from curator.models import ModelError
+from curator.models import IncludedError, ModelError
 from curator.people import everyone, without_ignored
 from curator.pipeline import (DEFAULT_WEIGHTS, Analysis, Settings, accepted_crops,
                               with_everyone)
-from curator.store import TIERS, StoreError, notice, open_store
+from curator.store import (TIERS, StoreError, damaged_files, delete_measured, notice,
+                           open_store)
 from curator.workers import Stopped
 
 logging.basicConfig(level=logging.INFO)
@@ -211,6 +212,8 @@ state = {
     # `ignored`: {name: the numbers of its faces that the user ignores}, too.
     'people': {**_blank(), 'found': {}, 'ignored': {}},
     'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
+    # The download for People. `error` says why the last one failed.
+    'install': {'running': False, 'progress': 0, 'status': 'Idle', 'error': None},
 }
 
 
@@ -952,7 +955,8 @@ def _not_searched(count, what):
 # --------------------------------------------------------------------------- #
 #  FINISH
 # --------------------------------------------------------------------------- #
-_run_lock = threading.Lock()      # held while a search is started, or Rank
+# Held while Rank, People or a search is started, and while face data is deleted.
+_run_lock = threading.Lock()
 
 
 def finish_problem(folder):
@@ -966,9 +970,9 @@ def finish_problem(folder):
     return None
 
 
-def run_finish(ranking, model, body_model):
+def run_finish(ranking, finder, body_model):
     """Look for crops to suggest in all photos of a `ranking`, state['rank'] as it was when
-    this was started, with the loaded models of faces.CURRENT and bodies.CURRENT. Doesn't
+    this was started, with the loaded models of faces.FINDER and bodies.CURRENT. Doesn't
     change which photos are selected."""
     s, search = state['finish'], ranking['search']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…'})
@@ -994,7 +998,7 @@ def run_finish(ranking, model, body_model):
                             f"elapsed {clock.elapsed()} · ETA {clock.eta(now, in_folder + few)}")
                 return watch
 
-            analysis.people(faces.CURRENT, model, found, watching(
+            analysis.where_faces_are(faces.FINDER, finder, found, watching(
                 'looking for faces in', 0, in_folder))
             analysis.crops(bodies.CURRENT, body_model, found, search['suggested'], watching(
                 'looking for crops in', in_folder, few))
@@ -1026,24 +1030,59 @@ def run_finish(ranking, model, body_model):
 _ignore_lock = threading.Lock()
 
 
-def problem_with(entry):
-    """Why the models of this entry can't be used, or None."""
-    name = entry.name[0].upper() + entry.name[1:]
-    try:
-        return None if models.is_installed(entry) else f'{name} is not installed.'
-    except ModelError as e:
-        return f'{name} is damaged: {e}.'
-
-
 def people_problem():
-    """Why People can't be used, or None."""
-    return problem_with(faces.CURRENT)
+    """(why People can't be used, whether installing helps), or None."""
+    try:
+        return None if models.is_installed(faces.CURRENT) else (
+            'People recognition is not installed.', True)
+    except IncludedError as e:
+        return f"People recognition can't be used: {e}.", False
+    except ModelError as e:
+        return f'People recognition is damaged: {e}.', True
 
 
 def crop_problems():
-    """[(why crops can't be suggested, the command that helps)]"""
-    found = [(problem_with(entry), entry.install) for entry in (faces.CURRENT, bodies.CURRENT)]
-    return [(problem, install) for problem, install in found if problem]
+    """Why crops can't be suggested, for each model that is missing or damaged. They are all
+    part of the app, so installing doesn't help."""
+    problems = []
+    for entry in (faces.FINDER, bodies.CURRENT):
+        try:
+            models.is_installed(entry)
+        except ModelError as e:
+            problems.append(f'{e}.')
+    return problems
+
+
+# --------------------------------------------------------------------------- #
+#  INSTALLING WHAT PEOPLE NEEDS
+# --------------------------------------------------------------------------- #
+_install_lock = threading.Lock()  # two requests at once start one download
+
+
+def run_install():
+    """Download what People needs. What that is and where it comes from is fixed in the
+    code. Runs next to any step."""
+    s = state['install']
+
+    def watch(done, total):
+        if s['cancel']:
+            raise Stopped
+        s['progress'] = int(done / total * 100)
+        if done:                             # or else it is still connecting
+            s['status'] = f'{done / 1e6:.1f} of {models.megabytes(total)}'
+
+    try:
+        models.install(faces.CURRENT, say=lambda text: None, progress=watch)
+        s.update(progress=100, status='Installed')
+    except Stopped:
+        s['status'] = 'Stopped. Nothing was installed.'
+    except ModelError as e:
+        s.update(status='Failed', error=f'{e}.')
+    except Exception as e:
+        logger.error(f"install failed: {e}", exc_info=True)
+        s.update(status='Failed', error=f'{e}.')
+    finally:
+        s['running'] = False
 
 
 def run_people(folder, entry, model):
@@ -1105,12 +1144,18 @@ def _around(box, width, height):
             min(max(0, round(top + h / 2 - side / 2)), height - side), side)
 
 
-_face_lock = threading.Lock()     # the faces of a photo are asked for all at once
+# The faces of a photo are asked for all at once. Also held while they are deleted.
+_face_lock = threading.Lock()
 
 
 def face_file(path, number, size=160):
     """A thumbnail of a face that People or Rank found in the photo, or None. The first
     request for a photo makes those of all its faces, because decoding is slow."""
+    with _face_lock:
+        return _face_file(path, number, size)
+
+
+def _face_file(path, number, size):
     for found in (state['people']['found'], (state['rank']['people'] or {}).get('found', {})):
         photo, those = found.get(Path(path).name, (None, []))
         if 0 <= number < len(those) and str(photo.path) == path:
@@ -1119,27 +1164,26 @@ def face_file(path, number, size=160):
         return None
     key = hashlib.md5(f'{path}:{photo.mtime}:{faces.CURRENT.step}:'
                       f'{faces.CURRENT.version}'.encode()).hexdigest()
-    with _face_lock:
-        out = folders.FACE_DIR / f'{key}_{number}.jpg'
-        if out.exists():
-            return out
-        try:
-            if not photo.is_unchanged():       # the faces are somewhere else by now
-                return None
-            # Decoded like for the model, so that the boxes fit whatever the format.
-            bgr = images.imread_bgr(path, reduced=False)
-            if bgr is None:
-                return None
-            folders.FACE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-            for n, face in enumerate(those):
-                left, top, side = _around(face.box, bgr.shape[1], bgr.shape[0])
-                square = Image.fromarray(bgr[top:top + side, left:left + side, ::-1])
-                square.thumbnail((size, size), Image.Resampling.LANCZOS)
-                square.save(folders.FACE_DIR / f'{key}_{n}.jpg', format='JPEG', quality=85)
-            return out
-        except OSError as e:
-            logger.warning(f"face thumb fail {path}: {e}")
+    out = folders.FACE_DIR / f'{key}_{number}.jpg'
+    if out.exists():
+        return out
+    try:
+        if not photo.is_unchanged():           # the faces are somewhere else by now
             return None
+        # Decoded like for the model, so that the boxes fit whatever the format.
+        bgr = images.imread_bgr(path, reduced=False)
+        if bgr is None:
+            return None
+        folders.FACE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for n, face in enumerate(those):
+            left, top, side = _around(face.box, bgr.shape[1], bgr.shape[0])
+            square = Image.fromarray(bgr[top:top + side, left:left + side, ::-1])
+            square.thumbnail((size, size), Image.Resampling.LANCZOS)
+            square.save(folders.FACE_DIR / f'{key}_{n}.jpg', format='JPEG', quality=85)
+        return out
+    except OSError as e:
+        logger.warning(f"face thumb fail {path}: {e}")
+        return None
 
 
 # --------------------------------------------------------------------------- #
@@ -1225,6 +1269,8 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .btn{width:100%;padding:11px;border:none;border-radius:9px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer;font-size:14px}
   .btn:hover{filter:brightness(1.07)}
   .btn.stopping{background:var(--bad)}
+  .btn.plain{background:var(--panel2);color:var(--text);border:1px solid var(--border)}
+  .notice p{margin:0 0 8px}
   .btn-ghost{width:100%;padding:9px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text);cursor:pointer;font-weight:500}
   .btn.god{background:linear-gradient(90deg,#f59e0b,#d946ef);font-weight:700}
   .btn.god.stopping{background:var(--bad)}
@@ -1308,7 +1354,17 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .face img{display:block;width:84px;height:84px;object-fit:cover;border-radius:9px;background:var(--panel2)}
   .face:hover img,.face:focus-visible img{box-shadow:0 0 0 3px var(--accent)}
   .face:focus{outline:none}
-  .command{display:inline-block;padding:9px 13px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;user-select:all}
+  /* installing what People needs: in the People view, and in the sidebar in Rank */
+  .install{text-align:left;font-size:13px;line-height:1.5;color:var(--text);overflow-wrap:anywhere}
+  .empty .install{display:inline-block;width:100%;max-width:520px}
+  .install p{margin:0 0 8px;font-size:inherit}
+  .install .btn{width:auto;padding:9px 20px}
+  .install .btn:focus-visible{outline:3px solid #fbbf24;outline-offset:2px}
+  .install p:focus{outline:none}
+  .install .progress-bar{margin:4px 0 5px;background:var(--border)}
+  .install ul{margin:0 0 10px;padding-left:18px}
+  .install code{display:block;margin:3px 0 8px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--panel2);font-size:12px;overflow-wrap:anywhere;user-select:all}
+  .notice .install{font-size:12px}
   /* who appears in the TOP N */
   .appear{margin-bottom:14px;font-size:13px}
   .appear p{margin:0 0 8px}.appear .muted{color:var(--muted)}
@@ -1531,9 +1587,10 @@ function settingsHTML(step){
   if(step==='people') return `<div class="wgroup"><label for="alike">How alike faces must be <b id="alikeVal">${alike.toFixed(2)}</b></label>
       <input type="range" id="alike" min="${PEOPLE.min}" max="${PEOPLE.max}" step="0.01" value="${alike}">
       <div class="slider-value">Lower = different people can become one · higher = one person can appear as two</div></div>
-      <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, also blurry ones and duplicates. Changes nothing in the other steps, unless People Coverage is on in Rank: then this slider and the people you ignore also change the selection.</div>`;
+      <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, also blurry ones and duplicates. Changes nothing in the other steps, unless People Coverage is on in Rank: then this slider and the people you ignore also change the selection.</div>
+      <div id="faceData" style="margin-top:14px"></div>`;
   if(step==='finish') return `<label class="check"><input type="checkbox" id="suggestCrops" aria-describedby="cropsHelp"> Suggest crops</label>
-    <div class="slider-value" id="cropsHelp" style="margin-top:4px">For photos in which the people are far away. You compare each suggestion with the whole photo and decide. Your originals never change. Needs people recognition and one more model.</div>
+    <div class="slider-value" id="cropsHelp" style="margin-top:4px">For photos in which the people are far away. You compare each suggestion with the whole photo and decide. Your originals never change.</div>
     <div class="notice" id="cropsProblem" role="status"></div>`;
   // rank
   return `<div class="sidebar-title" style="margin-bottom:4px">⚖️ Scoring weights</div>
@@ -1542,7 +1599,7 @@ function settingsHTML(step){
     <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" min="1" max="500" value="50"></div>
     <label class="check"><input type="checkbox" id="peopleCoverage" aria-describedby="coverageHelp"> People Coverage: show everyone</label>
     <div class="slider-value" id="coverageHelp" style="margin-top:4px">Selects photos so that everyone who is recognised appears, twice if possible. You can ignore people in the People tab. Run Dedup first, so that similar photos count once. Needs people recognition.</div>
-    <div class="notice" id="coverageProblem" role="status"></div>`;
+    <div class="notice" id="coverageProblem"></div>`;
 }
 function renderWeights(){
   const wp=document.getElementById('weightPanel'); if(!wp)return;
@@ -1573,19 +1630,88 @@ function selectAgain(){
       return true;})
     .catch(()=>{toast("The selection couldn't be updated. Is Photo Curator still running?",'bad');return false;});
 }
-/* Without the model files, say what to install. Returns whether they are missing. */
-async function checkCoverage(){
-  if(!peopleCoverage)return false;
-  const d=await fetch('/api/people/problem').then(r=>r.json()), box=document.getElementById('coverageProblem');
-  if(box&&peopleCoverage)box.innerHTML=d.problem?`⚠️ ${esc(d.problem)} Install it with this command, and then press <b>Start</b>:<br><code>${esc(PEOPLE.install)}</code>`:'';
-  if(box&&d.problem)box.scrollIntoView({block:'nearest'});
+/* ---- installing what People needs ---- */
+/* People and Rank show the same box. Nothing is downloaded before the user presses the button.
+   The download runs in the app, so it goes on when this page shows something else. */
+let installTimer=null, installRequest=0;
+function installPlace(){                     // where the box belongs now, or null
+  if(currentStep==='people'&&!isRunning&&!peopleShown){
+    const inside=document.querySelector('#gallery .install-place');
+    if(inside)return inside;
+    const g=document.getElementById('gallery');
+    g.innerHTML='<div class="empty"><div class="icon">👥</div><div class="title"></div><div class="install-place"></div></div>';
+    return g.querySelector('.install-place');}
+  return currentStep==='rank'&&peopleCoverage?document.getElementById('coverageProblem'):null;
+}
+/* Ask the app what is missing, and show it. Returns whether something is. */
+async function checkInstall(){
+  const n=++installRequest;
+  clearTimeout(installTimer);
+  // In this order: if the download ends in between, the second answer knows the file.
+  const s=await fetch('/api/progress/install').then(r=>r.json());
+  const d=await fetch('/api/people/problem').then(r=>r.json());
+  if(n===installRequest)showInstall(d,s);
   return !!d.problem;
 }
-/* The same for suggestions for crops, which need two things. Finish shows it. */
+function showInstall(d,s){
+  const old=document.querySelector('.install');
+  if(!d.problem&&!old)return;                // there was nothing to install
+  const place=installPlace();
+  if(!place)return;
+  const state=!d.problem?'done':s.running?'running':!d.can_install?'broken':s.error?'failed':'offer';
+  let box=place.querySelector('.install');
+  if(!box||box.dataset.state!==state){
+    const focused=!!box&&box.contains(document.activeElement);
+    box=document.createElement('div');box.className='install';box.dataset.state=state;
+    const files=(d.files||[]).map(f=>`<li>${esc(f.title)}: ${esc(f.size)} from ${esc(f.host)}, licence ${esc(f.licence)}</li>`).join('');
+    const what=files&&`<p>Photo Curator can download what is missing:</p><ul>${files}</ul><p>The download says nothing about you or your photos. After that, everything works offline again.</p>`;
+    box.innerHTML={
+      offer:()=>`<p role="status">⚠️ ${esc(d.problem)}</p>${what}<button class="btn">${d.problem.includes('damaged')?'Install again':'Install'}</button>`,
+      running:()=>`<p role="status">Downloading what People needs. You can use the other steps meanwhile.</p><div class="progress-bar" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill"></div></div><p class="install-text"></p><button class="btn stopping">Stop</button>`,
+      failed:()=>`<p role="alert">⚠️ ${esc(s.error)}</p><button class="btn">Try again</button>
+        <p style="margin-top:12px">Or install it by hand. Download this file, also on another computer:</p>${d.files.map(f=>`<code>${esc(f.url)}</code>`).join('')}
+        <p>Put it into this folder without changing its name, and then press <b>Start</b>:</p><code>${esc(d.folder)}</code>`,
+      broken:()=>`<p role="status">⚠️ ${esc(d.problem)}</p>`,
+      done:()=>`<p role="status" tabindex="-1">✅ People recognition is installed. Press <b>Start</b> to use it.</p>`
+    }[state]();
+    place.replaceChildren(box);
+    if(currentStep==='people')place.previousElementSibling.textContent=state==='done'?'People is ready':state==='broken'?"People can't be used":'People needs an extra file';
+    const b=box.querySelector('button');       // not disabled meanwhile, or it would lose the focus
+    if(b)b.onclick=()=>{if(b.dataset.busy)return;b.dataset.busy='1';state==='running'?stopInstall(b):startInstall(d,s);};
+    if(focused)(b||box.querySelector('[tabindex]')||startBtn).focus();     // the keyboard keeps its place
+    if(currentStep==='rank')box.scrollIntoView({block:'nearest'});
+  }
+  if(state==='running'){
+    box.querySelector('.progress-fill').style.width=s.progress+'%';
+    box.querySelector('.progress-bar').setAttribute('aria-valuenow',s.progress);
+    box.querySelector('.install-text').textContent=s.status;
+    installTimer=setTimeout(followInstall,400);}
+}
+function followInstall(){
+  if(!document.querySelector('.install'))return;       // the user has opened another step
+  checkInstall().catch(()=>{installTimer=setTimeout(followInstall,2000);});
+}
+function startInstall(d,s){
+  installRequest++;                          // an answer from before is outdated
+  showInstall(d,{running:true,progress:0,status:'Connecting…'});      // at once, or a quick error looks like nothing happened
+  clearTimeout(installTimer);
+  const b=document.querySelector('.install button');
+  if(b)b.dataset.busy='1';                   // nothing to stop yet
+  fetch('/api/install/people',{method:'POST'}).then(r=>r.json()).then(r=>{if(r.error)toast(r.error,'bad');return checkInstall();})
+    .catch(()=>{toast("The download couldn't be started. Is Photo Curator still running?",'bad');showInstall(d,s);})
+    .finally(()=>{if(b)delete b.dataset.busy;});
+}
+function stopInstall(b){
+  b.textContent='Stopping…';
+  fetch('/api/stop/install',{method:'POST'}).catch(()=>{delete b.dataset.busy;b.textContent='Stop';});
+}
+/* Without what People Coverage needs, offer to install it. Returns whether it is missing. */
+async function checkCoverage(){return peopleCoverage?checkInstall():false;}
+/* What suggestions for crops need is part of the app, so it is only missing if that is damaged. */
 async function checkCrops(){
   if(!suggestCrops)return false;
   const {problems}=await fetch('/api/crops/problems').then(r=>r.json()), box=document.getElementById('cropsProblem');
-  if(box&&suggestCrops)box.innerHTML=problems.length?problems.map(p=>`⚠️ ${esc(p.problem)} Install it with this command:<br><code>${esc(p.install)}</code><br>`).join('')+'Then try again.':'';
+  if(box&&suggestCrops)box.innerHTML=problems.map(p=>`⚠️ ${esc(p)}`).join('<br>');
   if(box&&problems.length)box.scrollIntoView({block:'nearest'});
   return problems.length>0;
 }
@@ -1616,6 +1742,7 @@ function renderSettings(){
       checkCoverage();selectAgain();};
     checkCoverage();
     const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights={...DEFAULTS};renderWeights();scheduleReweight();};}
+  if(currentStep==='people')offerDeletingFaces();
   if(currentStep==='finish'){
     const sc=document.getElementById('suggestCrops');
     sc.checked=suggestCrops;
@@ -1640,7 +1767,7 @@ function activateStep(step){
   peopleShown=false;
   clearRanking();
   if(photos.length){renderCullStep(photos);document.getElementById('sImages').textContent=photos.length;}
-  if(step==='people'){if(folder&&folder===peopleFolder)loadPeople();else checkPeople();}
+  if(step==='people'){if(folder&&folder===peopleFolder)loadPeople();else checkInstall();}
   // Other weights, the slider and the ignored people in People, and marks in Cull can have
   // changed the TOP N since it was last shown.
   if(again)selectAgain();
@@ -1767,7 +1894,7 @@ function refuseStep(step,reason,before){   /* the run never started, so the rank
   else{
     document.getElementById('progressWrap').style.display='none';
     document.getElementById('gallery').innerHTML=emptyHTML(step);
-    if(step==='people')checkPeople();}
+    if(step==='people')checkInstall();}
   if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
 }
 function doStart(){
@@ -1795,7 +1922,7 @@ async function godRun(){
     return;}
   if(await checkCrops()){
     activateStep('finish');
-    toast('Suggesting crops needs files that can\'t be used. Nothing was started.','bad');
+    toast('Suggesting crops needs a file that can\'t be used. Nothing was started.','bad');
     return;}
   if(isRunning||godMode)return;
   godMode=true;godAbort=false;setGodBtn(true);startBtn.disabled=true;
@@ -2074,14 +2201,32 @@ function faceButton(list,i,label,old){
   b.onclick=()=>{lbList=list;openLb(i);};
   return b;
 }
-function checkPeople(){   /* explain what is missing, instead of how it works */
-  fetch('/api/people/problem').then(r=>r.json()).then(d=>{
-    if(!d.problem||currentStep!=='people'||isRunning)return;
-    document.getElementById('gallery').innerHTML=`<div class="empty"><div class="icon">👥</div>
-      <div class="title">People needs extra files</div><p>${esc(d.problem)}</p>
-      <p>Install it with this command, and then press <b>Start</b>:</p><code class="command">${esc(PEOPLE.install)}</code>
-      <p style="margin-top:16px">For now, this needs Photo Curator from source, not an offline package. See “People” in its README.<br>
-      This page downloads nothing by itself. Everything else works without it.</p></div>`;});
+/* The button that deletes face data, with what the last one did. The page asks before it does. */
+function offerDeletingFaces(said='',focus=false){
+  const box=document.getElementById('faceData');
+  box.innerHTML=`<button class="btn plain">Delete face data…</button><div class="slider-value" role="status" style="margin-top:6px;overflow-wrap:anywhere">${esc(said)}</div>`;
+  const b=box.querySelector('button');b.onclick=askDeletingFaces;if(focus)b.focus();
+}
+function askDeletingFaces(){
+  const box=document.getElementById('faceData');
+  if(isRunning||godMode){toast('Stop the current step first.','bad');return;}
+  box.innerHTML=`<div class="notice" role="group" aria-labelledby="deleteFacesAsk"><p id="deleteFacesAsk"><b>Delete the face data of all photo folders?</b> This removes where faces are, the descriptions that tell people apart, whom you ignore and the face thumbnails. It can't be undone.</p>
+    <p>Your photos, the tiers you set by hand and the crops you accepted stay. People stays installed.</p>
+    <div style="display:flex;gap:8px"><button class="btn stopping">Delete</button><button class="btn plain">Cancel</button></div></div>`;
+  const [yes,no]=box.querySelectorAll('button');
+  no.onclick=()=>offerDeletingFaces('',true);
+  box.firstChild.onkeydown=e=>{if(e.key==='Escape'&&!yes.disabled)no.onclick();};
+  yes.onclick=()=>{yes.disabled=no.disabled=true;yes.textContent='Deleting…';deleteFaces();};
+  no.focus();
+}
+function deleteFaces(){
+  fetch('/api/people/delete',{method:'POST'}).then(r=>r.json().then(d=>({d,refused:r.status===400})))
+    .catch(()=>({d:{error:"The face data couldn't be deleted. Is Photo Curator still running?"},refused:true})).then(({d,refused})=>{
+      if(!refused){peopleFolder=null;peopleRequest++;}      // also if a part is left, the app no longer shows it
+      if(currentStep!=='people'){toast(d.error||'Face data deleted',d.error?'bad':'good');if(!refused&&showsRanking(currentStep))selectAgain();return;}
+      if(!refused)activateStep('people');
+      offerDeletingFaces(d.error||(d.deleted?'All face data was deleted.':'There was no face data.')
+        +(d.damaged.length?` This damaged file was kept and can still contain some. Delete it yourself if you don't need it: ${d.damaged.join(', ')}`:''),true);});
 }
 function loadPeople(){
   const n=++peopleRequest;
@@ -2489,7 +2634,7 @@ def index():
     return render_template_string(
         HTML, profiles=[asdict(p) for p in PROFILES.values()], downloads=downloads_folder().name,
         people={'alike': entry.alike, 'min': entry.alike_range[0], 'max': entry.alike_range[1],
-                'smallest': entry.smallest, 'install': entry.install})
+                'smallest': entry.smallest})
 
 
 @app.route('/api/shortcuts')
@@ -2577,7 +2722,7 @@ def api_face():
     if not f:
         abort(404)
     resp = send_file(str(f))
-    resp.headers['Cache-Control'] = 'no-store'     # `models remove people` can't reach the browser
+    resp.headers['Cache-Control'] = 'no-store'     # deleting face data can't reach the browser
     return resp
 
 
@@ -2710,7 +2855,7 @@ def api_run(step):
         try:
             model = models.load(faces.CURRENT) if state['people_coverage'] else None
         except ModelError:
-            return jsonify({'error': _how_to_install()}), 400
+            return jsonify({'error': _people_refusal()}), 400
         state['topn'] = int(data.get('topn', 50))
         with _run_lock:
             state['rank']['running'] = True       # already now, so that no search starts
@@ -2722,7 +2867,9 @@ def api_run(step):
         try:
             model = models.load(faces.CURRENT)
         except ModelError:
-            return jsonify({'error': _how_to_install()}), 400
+            return jsonify({'error': _people_refusal()}), 400
+        with _run_lock:
+            state['people']['running'] = True     # already now, so that nothing is deleted
         threading.Thread(target=run_people, args=(folder, faces.CURRENT, model),
                          daemon=True).start()
     else:
@@ -2735,22 +2882,22 @@ def _start_finish(folder, data):
     if problem:
         return jsonify({'error': problem}), 400
     try:
-        model, body_model = models.load(faces.CURRENT), models.load(bodies.CURRENT)
-    except ModelError:
-        return jsonify({'error': ' '.join(f'{problem} Install it with: {install}.'
-                                          for problem, install in crop_problems())}), 400
+        finder, body_model = models.load(faces.FINDER), models.load(bodies.CURRENT)
+    except ModelError as e:
+        return jsonify({'error': ' '.join(crop_problems()) or f'{e}.'}), 400
     with _run_lock:
         problem = finish_problem(folder)          # loading takes a moment
         if problem:
             return jsonify({'error': problem}), 400
         state['finish']['running'] = True
         ranking = dict(state['rank'])
-    threading.Thread(target=run_finish, args=(ranking, model, body_model), daemon=True).start()
+    threading.Thread(target=run_finish, args=(ranking, finder, body_model), daemon=True).start()
     return jsonify({'ok': True})
 
 
-def _how_to_install():
-    return f'{people_problem()} Install it with: {faces.CURRENT.install}'
+def _people_refusal():
+    problem, can_install = people_problem() or ("People recognition can't be used.", False)
+    return problem + (' Press Install on the page first.' if can_install else '')
 
 
 def _alike_problem(alike):
@@ -2777,7 +2924,7 @@ def _take_options(data):
 @app.route('/api/stop/<step>', methods=['POST'])
 def api_stop(step):
     """Signal a running step to cancel at its next iteration (e.g. wrong folder)."""
-    if step in ('cull', 'dedup', 'rank', 'finish', 'people', 'export'):
+    if step in ('cull', 'dedup', 'rank', 'finish', 'people', 'export', 'install'):
         state[step]['cancel'] = True
         return jsonify({'ok': True})
     abort(404)
@@ -2811,12 +2958,39 @@ def api_progress(step):
     if step == 'export':
         s = state['export']
         return jsonify({k: s[k] for k in ('running', 'progress', 'status', 'result')})
+    if step == 'install':
+        s = state['install']
+        return jsonify({k: s[k] for k in ('running', 'progress', 'status', 'error')})
     abort(404)
 
 
 @app.route('/api/people/problem')
 def api_people_problem():
-    return jsonify({'problem': people_problem()})
+    """Why People can't be used, and if installing helps, what that downloads, and the folder
+    for files that the user downloads by hand."""
+    problem, can_install = people_problem() or (None, False)
+    answer = {'problem': problem, 'can_install': can_install}
+    if can_install:
+        answer.update(folder=str(models.models_folder()), files=[
+            {'name': f.name, 'title': f.title, 'size': models.megabytes(f.size),
+             'licence': f.licence, 'host': f.host, 'url': f.url}
+            for f in models.missing(faces.CURRENT)])
+    return jsonify(answer)
+
+
+@app.route('/api/install/people', methods=['POST'])
+def api_install_people():
+    """Start the download, or join the one that is running. Nothing in the request matters:
+    what is downloaded, and from where, is fixed in the code."""
+    s = state['install']
+    with _install_lock:
+        if not s['running']:
+            problem = people_problem()
+            if problem and not problem[1]:
+                return jsonify({'error': problem[0]}), 400
+            s.update(running=True, cancel=False, progress=0, status='Connecting…', error=None)
+            threading.Thread(target=run_install, daemon=True).start()
+    return jsonify({'ok': True})
 
 
 @app.route('/api/people')
@@ -2853,13 +3027,13 @@ def api_ignore_people():
     asked, ignored = data.get('faces'), data.get('ignored')
     if not isinstance(asked, list) or not asked or not isinstance(ignored, bool):
         return jsonify({'error': 'Say which faces, and whether to ignore them'}), 400
-    those = [_known_face(face) for face in asked]
-    if None in those:
-        return jsonify({'error': 'Photo Curator no longer has these faces. '
-                                 'Please run People again'}), 404
     entry = faces.CURRENT
     try:
         with _ignore_lock, open_store() as store:
+            those = [_known_face(face) for face in asked]
+            if None in those:
+                return jsonify({'error': 'Photo Curator no longer has these faces. '
+                                         'Please run People again'}), 404
             store.set_ignored(those, entry.step, entry.version, ignored)
             # The selection follows at once. Each has its own folder: they can differ.
             for known, folder in ((state['people'], state['people']['src_folder']),
@@ -2869,6 +3043,31 @@ def api_ignore_people():
     except StoreError as e:
         return jsonify({'error': str(e)}), 500
     return jsonify({'ok': True})
+
+
+@app.route('/api/people/delete', methods=['POST'])
+def api_delete_people():
+    """Delete all face data, of every folder, and also what this program has in memory. Like
+    `models remove people`, but the model file stays, because it isn't personal."""
+    with _run_lock:
+        if any(state[step]['running']
+               for step in ('cull', 'dedup', 'rank', 'finish', 'people', 'export')):
+            return jsonify({'error': 'Wait until the current step is done, or stop it first'}), 400
+        # So that a request that has already begun brings nothing back.
+        with _ignore_lock, _face_lock:
+            state['people'].update({**_blank(), 'found': {}, 'ignored': {}})
+            state['rank'].update(people=None, covered=None)
+            deleted, problems = False, []
+            for delete in (lambda: delete_measured(faces.STEP_PREFIX),
+                           folders.delete_face_thumbnails):
+                try:
+                    deleted = bool(delete()) or deleted
+                except (StoreError, OSError) as e:
+                    logger.error(f"deleting face data failed: {e}")
+                    problems.append(str(e))
+    if problems:
+        return jsonify({'error': f'Not everything could be deleted: {". ".join(problems)}'}), 500
+    return jsonify({'deleted': deleted, 'damaged': [str(path) for path in damaged_files()]})
 
 
 def _known_face(face):
@@ -2883,8 +3082,7 @@ def _known_face(face):
 
 @app.route('/api/crops/problems')
 def api_crop_problems():
-    return jsonify({'problems': [{'problem': problem, 'install': install}
-                                 for problem, install in crop_problems()]})
+    return jsonify({'problems': crop_problems()})
 
 
 @app.route('/api/crop')

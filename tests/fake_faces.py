@@ -75,6 +75,14 @@ def entry(model=None, **changes):
         alike_range=(0.3, 0.6), smallest=40), **changes)
 
 
+def finder_entry(model=None, **changes):
+    """The same, for a model that doesn't describe the faces that it finds."""
+    model = model or ColourModel()
+    return entry(**{'load': lambda contents: lambda bgr: [
+        dataclasses.replace(face, vector=None) for face in model(bgr)],
+        'alike': None, 'alike_range': None, **changes})
+
+
 def drawn_face(size):
     """A drawing that YuNet takes for a face. About 65% of its width is the face."""
     k = size / 200

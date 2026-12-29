@@ -256,7 +256,9 @@ python3 -m curator run ~/Pictures/Christmas --top 30 --people-coverage --alike 0
 
 ### Installing it
 
-People and People Coverage are optional and need two model files, 39 MB in total. They are not part of Photo Curator, and it never downloads them by itself. For now, installing them needs the version [from source](#%EF%B8%8F-run-from-source):
+People and People Coverage are optional. They need one file that is not part of Photo Curator, because it isn't documented what it was trained with: SFace, which tells people apart. Photo Curator never downloads it by itself.
+
+Open **People**, or switch **People Coverage** on in Rank. The page says what is missing, how large it is, where it comes from and under which licence. Press **Install**, and when it is done, press **Start**. You can stop the download, and use the other steps meanwhile. This works in the offline packages too. If you [run from source](#%EF%B8%8F-run-from-source), this command does the same:
 
 ```bash
 python3 -m curator models install people
@@ -264,16 +266,21 @@ python3 -m curator models install people
 
 | File | What it does | Licence | Source |
 |---|---|---|---|
-| `face_detection_yunet_2026may.onnx` | YuNet finds faces | MIT | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_detection_yunet) |
-| `face_recognition_sface_2021dec.onnx` | SFace tells them apart | Apache 2.0 | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_recognition_sface) |
+| `face_recognition_sface_2021dec.onnx` (38.7 MB) | SFace tells people apart | Apache 2.0 | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_recognition_sface) |
 
-This command is the only part of Photo Curator that uses the internet. It sends nothing about your photos or folders, and installs a file only if it is exactly the expected one. Without a network connection, download both files on another computer and name their folder:
+This is the only time that Photo Curator uses the internet. It sends nothing about you, your photos or your folders, and installs the file only if it is exactly the expected one.
+
+**By hand:** if the download fails, for example because a company network blocks it, the page shows the address of the file and a folder. Download the file, also on another computer, put it into that folder without changing its name, and press **Start**. On the command line, you can name the folder that has the file instead:
 
 ```bash
 python3 -m curator models install people --from ~/Downloads
 ```
 
-To delete the model files, all face data and the face thumbnails, and nothing else, quit Photo Curator and run:
+### Deleting face data
+
+Select **Delete face data…** in People, and confirm. This deletes the face data of all photo folders, whom you ignore and the face thumbnails. Your photos, the tiers you set by hand and the crops you accepted stay, and People can be used again.
+
+If you [run from source](#%EF%B8%8F-run-from-source), a command does the same and also deletes the installed file. Quit Photo Curator first:
 
 ```bash
 python3 -m curator models remove people
@@ -299,7 +306,7 @@ Photo Curator looks in all photos of the folder, so photos that come into the TO
 
 A photo with an accepted crop has the label **Cropped** and a cropped thumbnail in Finish. Rank always shows the whole photo, because its scores are for that. **Keep whole photo** undoes it. If a crop can't be saved, the page says why, and the photo stays as it was.
 
-Photo Curator remembers accepted crops for this photo folder, also after a restart, when you rename a photo, or if you switch suggestions off or remove the model. If you edit or replace a photo, its crop no longer applies. Copies of a photo are not cropped.
+Photo Curator remembers accepted crops for this photo folder, also after a restart, when you rename a photo, or if you switch suggestions off. If you edit or replace a photo, its crop no longer applies. Copies of a photo are not cropped.
 
 Crops apply when you export with **WhatsApp HD**. **Original files** are always exact copies. See [Finish and export](#4-finish-and-export).
 
@@ -316,20 +323,18 @@ The crop has the shape of the photo and is between 1.2 and 1.4 times closer. A h
 
 So expect few suggestions, and none in some folders. The first search takes the longest, because it looks for faces in all photos. If People or Rank with People Coverage did that already, it isn't done again.
 
-### Installing the model
+### What it needs
 
-Suggestions need [people recognition](#installing-it) and one more model file of 3.8 MB. As with people recognition, installing it needs the version [from source](#%EF%B8%8F-run-from-source) for now:
-
-```bash
-python3 -m curator models install people
-python3 -m curator models install crops
-```
+Nothing to install, and no network connection. The two model files are part of Photo Curator, in the folder `curator/included`, together with their licences:
 
 | File | What it does | Licence | Source |
 |---|---|---|---|
-| `object_detection_nanodet_2022nov.onnx` | NanoDet finds whole bodies | Apache 2.0 | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/object_detection_nanodet) |
+| `face_detection_yunet_2026may.onnx` (0.2 MB) | YuNet finds faces | [MIT](curator/included/LICENSE-YuNet.txt) | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_detection_yunet) |
+| `object_detection_nanodet_2022nov.onnx` (3.8 MB) | NanoDet finds whole bodies | [Apache 2.0](curator/included/LICENSE-NanoDet.txt) | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/object_detection_nanodet) |
 
-`--from` works here too. To delete this file and where it found bodies, and nothing else, quit Photo Curator and run the command below. Crops you accepted are kept, and still apply.
+Photo Curator checks them each time it uses them. If one is missing or damaged, it says so: then download Photo Curator again. [People](#people) uses YuNet too.
+
+Looking for crops saves where faces and bodies are, but no description of a face that could be used to recognise someone. [Delete face data](#deleting-face-data) also deletes where faces are. If you [run from source](#%EF%B8%8F-run-from-source), quit Photo Curator and run the command below to delete both, but not the face data of People. Crops you accepted are kept, and still apply.
 
 ```bash
 python3 -m curator models remove crops
@@ -367,9 +372,9 @@ python3 -m curator run --help
 
 Press Ctrl-C to stop. The same command then continues where it stopped. With `--json`, the standard output is one JSON document with the settings, the decision for every photo and the export; progress and messages go to the standard error output.
 
-`models install` and `models remove` install and remove what optional features need: `people` is for [People](#people) and [People Coverage](#people-coverage), and `crops` for [crop suggestions](#crop-suggestions). With `--people-coverage`, `run` selects photos so that everyone appears. With `--suggest-crops`, it says which photos could get a closer crop.
+`models install people` installs what [People](#people) and [People Coverage](#people-coverage) need, and `models remove people` deletes it and the face data. `models remove crops` deletes what was measured for [crop suggestions](#crop-suggestions). With `--people-coverage`, `run` selects photos so that everyone appears. With `--suggest-crops`, it says which photos could get a closer crop.
 
-To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used, and people recognition and the model for crop suggestions are installed:
+To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used, crop suggestions work, and people recognition is installed:
 
 ```bash
 python3 -m curator doctor
@@ -378,7 +383,7 @@ python3 -m curator doctor
 | Exit code | Meaning |
 |---|---|
 | 0 | Everything succeeded |
-| 1 | Failed, there was nothing to select, or a model file is needed and not installed |
+| 1 | Failed, there was nothing to select, or a model file is needed and missing or damaged |
 | 2 | Wrong option, photo folder or output folder; nothing was done |
 | 3 | Finished, but some photos could not be read or exported |
 | 130 | Stopped with Ctrl-C |
@@ -395,8 +400,8 @@ python3 -m curator doctor
 | Dedup | 192-bit perceptual hash (avg + dual difference hash) + ORB confirm | Global clustering; EXIF-timed bursts get a relaxed bar; keeps the sharpest frame. RAW+JPG pairs can pre-collapse to one. |
 | Rank | Weighted focus / lighting / contrast / color / composition | Per-photo radar + TOP-N average profile. |
 | People Coverage | `var(Laplacian) / var(image)` of each face, reduced to 40 px on its shorter side, without the outermost pixels | Optional. Tells whether a face is sharp enough to count, apart from the rest of the photo. |
-| People | YuNet at 2048 and 640 px, then SFace on the full-size photo, with OpenCV | Optional. Groups are merged by the average similarity of their faces; two faces in one photo are never the same person. |
-| Crop suggestions | NanoDet at 416 px, with OpenCV, then fixed rules | Optional. Only looks for bodies in photos with distant people. |
+| People | YuNet at 2048 and 640 px, then SFace on the full-size photo, with OpenCV | Optional, and SFace has to be [installed](#installing-it). Groups are merged by the average similarity of their faces; two faces in one photo are never the same person. |
+| Crop suggestions | YuNet as for People, then NanoDet at 416 px, with OpenCV, then fixed rules | Optional. Only looks for bodies in photos with distant people. |
 | Export | Pillow, with LittleCMS for colours | Upright, cropped if you accepted a crop, converted to sRGB, resized with Lanczos, 4:4:4. Each file is read back before it gets its final name. |
 
 Every photo is measured once. Another run, also with other settings or after a restart, reuses the results, and so does a run that was stopped halfway. Only new and edited photos are measured again.
@@ -412,8 +417,8 @@ Photo Curator keeps what it measured, the tiers you set by hand and a record of 
 | Linux | `$XDG_DATA_HOME/photo-curator`, usually `~/.local/share/photo-curator` |
 
 - It has the names of your photos and folders, and numbers about each photo, but no copies of photos. Expect about 2 KB per photo, and about 10 KB more for photos that are hard to tell apart.
-- If you use [People](#people) or [People Coverage](#people-coverage), it also has the model files and, for every face, its position, its sharpness and a numeric description, about 1 KB per face, and which faces you ignore. This is sensitive: see [SECURITY.md](SECURITY.md#face-data). `models remove people` deletes it and keeps the rest.
-- If you use [crop suggestions](#crop-suggestions), it also has their model file, where the bodies are in photos with distant people, and the crops you accepted. `models remove crops` deletes the model file and the bodies, and keeps the crops.
+- If you use [People](#people) or [People Coverage](#people-coverage), it also has the installed model file and, for every face, its position, its sharpness and a numeric description, about 1 KB per face, and which faces you ignore. This is sensitive: see [SECURITY.md](SECURITY.md#face-data). [Delete face data](#deleting-face-data) in People deletes it and keeps the rest.
+- If you use [crop suggestions](#crop-suggestions), it also has where the faces are, where the bodies are in photos with distant people, and the crops you accepted. `models remove crops` deletes all of that except the crops, and keeps the face data of People.
 - Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand, whom you ignore and crops you accepted survive renaming a photo within its folder, but **not moving the folder**.
 - To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand, whom you ignore and the crops you accepted are gone, and every photo is measured again.
 - If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.

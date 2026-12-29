@@ -97,9 +97,10 @@ def main():
           f'everything done after {sum(times.values()):.1f} s')
 
     if args.models:
-        from curator import faces, images
+        from curator import faces, images, models
         entry, read, decoded = faces.CURRENT, images.imread_bgr, []
-        model = entry.load({f.name: (args.models / f.name).read_bytes() for f in entry.files})
+        model = entry.load({f.name: ((models.INCLUDED if f.included else args.models)
+                                     / f.name).read_bytes() for f in entry.files})
         images.imread_bgr = lambda path, **how: decoded.append(path) or read(path, **how)
         timed('people', app.run_people, entry, model)
         print(f'People decoded {len(decoded)} photos')
@@ -123,17 +124,15 @@ def main():
               f'{covered["people"]} people')
 
         from curator import bodies
-        entry = bodies.CURRENT
-        if not all((args.models / f.name).exists() for f in entry.files):
-            return
-        find = entry.load({f.name: (args.models / f.name).read_bytes() for f in entry.files})
+        finder, find = models.load(faces.FINDER), models.load(bodies.CURRENT)
 
         def with_distant(bgr):
-            return model(bgr) + [a_face('someone', (0.45, 0.2, 0.04, 0.06), 180)]
+            return finder(bgr) + [dataclasses.replace(
+                a_face('someone', (0.45, 0.2, 0.04, 0.06), 180), vector=None)]
 
         def with_body(bgr):
             return find(bgr) + [(0.43, 0.18, 0.08, 0.5)]
-        faces.CURRENT = dataclasses.replace(entry_of_faces, id='benchmark-crops')
+        faces.CURRENT = dataclasses.replace(entry_of_faces, id='benchmark-crops')      # reuse nothing
         app.state.update(people_coverage=False, suggest_crops=True)
         # Rank has its scores already. It doesn't look for faces or bodies.
         decoded.clear()

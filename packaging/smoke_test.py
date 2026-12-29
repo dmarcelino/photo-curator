@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Start an offline bundle through its own launcher, check that it works, and
-run Cull, Dedup, Rank and an export on a few photos.
+run Cull, Dedup, Rank, the search for crops and an export on a few photos.
 
-    python packaging/smoke_test.py <archive or unpacked folder>
+    python packaging/smoke_test.py <archive or unpacked folder> [--install-people]
 
-Run it on the OS the bundle is for, with port 5014 free.
+Run it on the OS the bundle is for, with port 5014 free. It needs no network, and
+the app gets none. With --install-people, it also installs what People needs, like
+the button on the page does, and runs People. That downloads 39 MB.
 """
 
+import argparse
 import json
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -39,18 +43,27 @@ def unpack(archive, dest):
     return folder
 
 
-# Four photos, two of them the same. Run by the bundle's own Python and libraries.
+# Five photos, two of them the same, and one with a drawn face that is far away. Run by the
+# bundle's own Python and libraries.
 MAKE_PHOTOS = """
 import sys
 from pathlib import Path
-sys.path.insert(0, sys.argv[1])
+sys.path[:0] = [sys.argv[1], sys.argv[3]]
+from fake_faces import drawn_face
 from helpers import raw_photo, save, scene
 folder = Path(sys.argv[2])
 save(folder / 'a.jpg', scene(1))
 save(folder / 'copy.jpg', scene(1))
 save(folder / 'phone.heic', scene(2))
 raw_photo(folder / 'camera.rw2')
+distant = scene(3, (1600, 1200))
+distant.paste(drawn_face(90), (700, 400))
+save(folder / 'distant.jpg', distant)
 """
+
+# Nothing listens on this port, so a request to another computer fails at once.
+NO_NETWORK = {name: 'http://127.0.0.1:9' for name in (
+    'http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY')}
 
 
 def bundle_python(folder):
@@ -64,7 +77,8 @@ def bundle_python(folder):
 
 def make_photos(folder, dest):
     python, env = bundle_python(folder)
-    subprocess.run([python, '-c', MAKE_PHOTOS, str(TESTS), str(dest)], env=env, check=True)
+    subprocess.run([python, '-c', MAKE_PHOTOS, str(TESTS), str(dest), str(folder / 'app')],
+                   env=env, check=True)
 
 
 def port_open():
@@ -73,10 +87,10 @@ def port_open():
         return s.connect_ex(('127.0.0.1', PORT)) == 0
 
 
-def start(folder, shim, home, log):
+def start(folder, shim, home, log, network):
     (launcher,) = [folder / name for name in LAUNCHERS if (folder / name).exists()]
     # A data folder and a home of its own keep the test out of the user's.
-    env = dict(os.environ, PHOTOCURATOR_DATA=str(home / 'data'))
+    env = dict(os.environ, PHOTOCURATOR_DATA=str(home / 'data'), **({} if network else NO_NETWORK))
     if os.name == 'nt':
         # The .bat needs a real console: `timeout` refuses redirected input.
         return subprocess.Popen(['cmd', '/c', str(launcher)], env=env,
@@ -119,18 +133,18 @@ def snapshot(folder):
             for p in [folder, *folder.rglob('*')]}
 
 
-def run_step(step, folder):
-    get(f'/api/run/{step}', {'folder': str(folder)})
+def run_step(step, folder, **options):
+    get(f'/api/run/{step}', {'folder': str(folder), **options})
     return wait_for(step)
 
 
-def wait_for(step):
+def wait_for(step, end='Done'):
     deadline = time.monotonic() + TIMEOUT
     while time.monotonic() < deadline:
         time.sleep(0.5)
         progress = json.loads(get(f'/api/progress/{step}'))
         if not progress['running'] and progress['status'] != 'Idle':
-            assert progress['status'].startswith('Done'), f'{step}: {progress["status"]}'
+            assert progress['status'].startswith(end), f'{step}: {progress}'
             return progress
     sys.exit(f'{step} did not finish: {progress["status"]}')
 
@@ -138,14 +152,45 @@ def wait_for(step):
 def command_line(folder, home, *args):
     """The JSON of a command, run by the bundle's own Python with data of its own."""
     python, env = bundle_python(folder)
-    env.update(HOME=str(home), PHOTOCURATOR_DATA=str(home / 'command line data'))
+    env.update(NO_NETWORK, HOME=str(home), PHOTOCURATOR_DATA=str(home / 'command line data'))
     result = subprocess.run([python, '-m', 'curator', *map(str, args), '--json'], env=env,
                             cwd=folder / 'app', stdout=subprocess.PIPE, timeout=TIMEOUT)
     assert result.returncode == 0, f'curator {args[0]} ended with {result.returncode}'
     return json.loads(result.stdout)
 
 
-def check(folder, home, photos, output):
+def check_crops(photos):
+    """What finds faces and bodies is part of the bundle."""
+    problems = json.loads(get('/api/crops/problems'))['problems']
+    assert not problems, f'Crops: {problems}'
+    found = run_step('finish', photos, suggest_crops=True)
+    assert found['crop_suggestions']['complete'], f'Crops: {found["status"]}'
+    assert "couldn't" not in found['status'], f'Crops: {found["status"]}'
+
+
+def saved_steps(data):
+    """{step: how many photos it measured}, with a program that has ended."""
+    (file,) = data.glob('*.db')
+    db = sqlite3.connect(file)
+    try:
+        return dict(db.execute('SELECT step, count(*) FROM measurement GROUP BY step'))
+    finally:
+        db.close()
+
+
+def check_people(photos):
+    """Install what People needs, as the button on the page does, and use it."""
+    before = json.loads(get('/api/people/problem'))
+    assert before['can_install'], f'People: {before}'
+    get('/api/install/people', {})
+    wait_for('install', 'Installed')
+    after = json.loads(get('/api/people/problem'))
+    assert after['problem'] is None, f'People: {after}'
+    people = run_step('people', photos)
+    assert people['stats']['faces'] == 1, f'People: {people}'
+
+
+def check(folder, home, photos, output, install_people):
     assert b'<title>Photo Curator v' in get('/'), 'unexpected start page'
     support = json.loads(get('/api/shortcuts'))
     assert support['rawpy'], 'RAW support is off'
@@ -156,14 +201,16 @@ def check(folder, home, photos, output):
     culled = sorted(p['name'] for p in run_step('cull', photos)['photos'])
     assert culled == names, f'Cull read {culled}, not {names}'
     groups = run_step('dedup', photos)['stats']['groups']
-    assert groups == 3, f'Dedup kept {groups} photos, not 3'
+    assert groups == 4, f'Dedup kept {groups} photos, not 4'
     ranked = [p['name'] for p in run_step('rank', photos)['photos']]
-    assert len(ranked) == 3, f'Rank scored {ranked}, not 3 photos'
+    assert len(ranked) == 4, f'Rank scored {ranked}, not 4 photos'
     assert {'phone.heic', 'camera.rw2'} < set(ranked), f'Rank scored only {ranked}'
+    check_crops(photos)
+    assert not (home / 'data' / 'models').exists(), 'The app installed something by itself'
 
-    get('/api/export', {'profile': 'whatsapp-hd', 'output': str(output), 'topn': 3})
+    get('/api/export', {'profile': 'whatsapp-hd', 'output': str(output), 'topn': 4})
     result = wait_for('export')['result']
-    assert result['exported'] == 3 and not result['failed'], f'Export: {result}'
+    assert result['exported'] == 4 and not result['failed'], f'Export: {result}'
     exported = sorted(Path(result['folder']).iterdir())
     expected = [f'{rank:03d}_{Path(name).stem}.jpg' for rank, name in enumerate(ranked, 1)]
     assert [p.name for p in exported] == expected, f'Exported {exported}, not {expected}'
@@ -174,7 +221,11 @@ def check(folder, home, photos, output):
 
     checks = command_line(folder, home, 'doctor')['checks']
     assert all(c['result'] == 'ok' for c in checks), f'doctor: {checks}'
-    document = command_line(folder, home, 'run', photos, '--output', output)
+    document = command_line(folder, home, 'run', photos, '--output', output, '--suggest-crops')
+    assert not document['warnings'], f'The command line warned: {document["warnings"]}'
+    steps = saved_steps(home / 'command line data')
+    found = {step.split(':')[0]: count for step, count in steps.items() if ':' in step}
+    assert found == {'faces': 4, 'bodies': 1}, f'Looking for crops measured {steps}'
     chosen = sorted((p for p in document['photos'] if p['rank']), key=lambda p: p['rank'])
     assert [p['name'] for p in chosen] == ranked, f'The command line chose {chosen}, not {ranked}'
     again = sorted(Path(document['export']['folder']).iterdir())
@@ -182,6 +233,8 @@ def check(folder, home, photos, output):
     assert [(p.name, p.stat().st_size) for p in again] == [
         (p.name, p.stat().st_size) for p in exported], (
         'The command line exported something else than the page')
+    if install_people:
+        check_people(photos)
 
     after = snapshot(photos)
     changed = sorted(p for p in {*before, *after} if before.get(p) != after.get(p))
@@ -189,7 +242,12 @@ def check(folder, home, photos, output):
 
 
 def main():
-    target = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description='Check that an offline bundle works.')
+    parser.add_argument('target', type=Path, help='the archive or the unpacked folder')
+    parser.add_argument('--install-people', action='store_true',
+                        help='also download what People needs, and run People')
+    args = parser.parse_args()
+    target = args.target.resolve()
     if port_open():
         sys.exit(f'Port {PORT} is already in use')
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -199,7 +257,7 @@ def main():
         folder = target if target.is_dir() else unpack(target, tmp / 'bundle')
         make_photos(folder, tmp / 'photos')
         with (tmp / 'launcher.log').open('w+b') as log:
-            process = start(folder, tmp / 'shim', tmp / 'home', log)
+            process = start(folder, tmp / 'shim', tmp / 'home', log, args.install_people)
             try:
                 deadline = time.monotonic() + TIMEOUT
                 while not port_open():
@@ -208,11 +266,12 @@ def main():
                         sys.exit('The app did not start:\n'
                                  + log.read().decode('utf-8', 'replace'))
                     time.sleep(1)
-                check(folder, tmp / 'home', tmp / 'photos', tmp / 'exports')
+                check(folder, tmp / 'home', tmp / 'photos', tmp / 'exports', args.install_people)
             finally:
                 stop(process)
-    print(f'OK: {target.name} starts, and culls, dedups, ranks and exports JPEG, HEIC and RAW, '
-          'on the page and on the command line')
+    print(f'OK: {target.name} starts, and culls, dedups, ranks, looks for crops and exports '
+          'JPEG, HEIC and RAW, on the page and on the command line'
+          + ('. It also installs what People needs' if args.install_people else ''))
 
 
 if __name__ == '__main__':

@@ -211,7 +211,7 @@ def test_without_the_models(folder, command, monkeypatch):
 
 def test_with_damaged_models(folder, command, monkeypatch):
     models.models_folder().mkdir(parents=True)
-    path = models.models_folder() / faces.CURRENT.files[0].name
+    path = models.models_folder() / faces.CURRENT.files[1].name
     path.write_bytes(b'damaged')
     monkeypatch.setattr(measure, '_STEPS', {})
     code, _, err = command(folder, '--people-coverage')

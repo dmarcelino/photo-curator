@@ -1,0 +1,2 @@
+# Model files: git must never change their bytes.
+*.onnx binary

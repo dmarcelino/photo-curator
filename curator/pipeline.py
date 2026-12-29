@@ -77,7 +77,8 @@ class Analysis:
         return values
 
     def _measure_each(self, names, step, use, watch, *how):
-        """Call `use(name, values or None)` for each photo, in their order."""
+        """Call `use(name, values or None)` for each photo, in their order. For `how`, see
+        measure()."""
         self._for_each(names, lambda name: self._try(name, step, *how),
                        lambda name, tried: use(name, self._values(name, tried)), watch)
 
@@ -151,11 +152,19 @@ class Analysis:
     def people(self, entry, model, found, watch):
         """Find the faces in all photos of the folder, whatever the other steps
         say about them, into the dictionary `found`: {name: its faces}."""
+        self._faces(entry, model, found, watch)
+
+    def where_faces_are(self, entry, model, found, watch):
+        """The same with a model that doesn't describe the faces. For photos in which
+        faces.CURRENT has found them already, it uses those."""
+        self._faces(entry, model, found, watch, (faces.CURRENT.step, faces.CURRENT.version))
+
+    def _faces(self, entry, model, found, watch, *or_saved):
         def use(name, values):
             if values is not None:         # it can be empty: a photo without faces
                 found[name] = faces.from_saved(values)
         self._measure_each(self.photos, entry.step, use, watch, entry.version,
-                           faces.measuring(model))
+                           faces.measuring(model), *or_saved)
 
     def face_sharpness(self, entry, found, sharpness, watch):
         """Measure how sharp the faces in `found` are, into the dictionary
@@ -175,7 +184,7 @@ class Analysis:
         """Look for bodies in the photos whose faces in `found` are of distant people, and
         add their suggestions to the dictionary `suggested`: {name: its Crops}. For the
         page and the command line, whether or not a photo is selected."""
-        smallest = faces.CURRENT.smallest
+        smallest = faces.FINDER.smallest
 
         def use(name, values):
             if values is not None:
@@ -254,10 +263,10 @@ def accepted_crops(photos, boxes):
             for name, box in boxes.items() if name in photos}
 
 
-def run(store, folder, settings, watch, model=None, body_model=None):
+def run(store, folder, settings, watch, model=None, finder=None, body_model=None):
     """All three steps, as God Mode runs them. `watch(step, done, total, photo)`
-    is called as in Analysis. People Coverage and suggestions for crops need the
-    loaded model of faces.CURRENT, and suggestions also that of bodies.CURRENT."""
+    is called as in Analysis. People Coverage needs the loaded `model` of faces.CURRENT,
+    and suggestions for crops those of faces.FINDER and bodies.CURRENT."""
     def step(name):
         return lambda *progress: watch(name, *progress)
 
@@ -275,16 +284,18 @@ def run(store, folder, settings, watch, model=None, body_model=None):
     left_out = [name for name in tiers if name not in set(best)]
     analysis.rank_others(left_out, others, step('others'))
     groups = {name: c.best for name, c in analysis.groups.group_of.items()}
-    covered, problems, found, sharpness = None, dict(analysis.problems), {}, {}
-    if settings.people_coverage or settings.suggest_crops:
-        analysis.people(faces.CURRENT, model, found, step('faces'))
+    covered, problems = None, dict(analysis.problems)
     if settings.people_coverage:
+        found, sharpness = {}, {}
+        analysis.people(faces.CURRENT, model, found, step('faces'))
         analysis.face_sharpness(faces.CURRENT, found, sharpness, step('sharpness'))
         covered, *_ = with_everyone(scores, others, settings.weights, settings.top, groups,
                                     analysis.left_out(sharp_enough), found, sharpness,
                                     settings.alike, analysis.ignored_faces(faces.CURRENT))
+    found, suggested = {}, {}
+    if settings.suggest_crops:
+        analysis.where_faces_are(faces.FINDER, finder, found, step('faces'))
     no_faces = [name for name in analysis.problems if name not in problems]
-    suggested = {}
     if settings.suggest_crops:
         analysis.crops(bodies.CURRENT, body_model, found, suggested, step('bodies'))
     return Result(

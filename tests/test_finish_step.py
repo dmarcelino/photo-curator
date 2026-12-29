@@ -200,20 +200,43 @@ def test_while_rank_is_running(folder, client, monkeypatch, body_model):
     assert body_model.calls == 0 and app.state['finish'] == app._blank()
 
 
-@pytest.mark.parametrize('damaged', ['faces', 'bodies'])
+@pytest.mark.parametrize('damaged', ['FINDER', 'bodies'])
 def test_a_damaged_model(folder, client, monkeypatch, model, body_model, damaged):
-    ranked, entry = up_to_rank(client, folder), {'faces': faces, 'bodies': bodies}[damaged].CURRENT
+    ranked = up_to_rank(client, folder)
+    entry = faces.FINDER if damaged == 'FINDER' else bodies.CURRENT
 
     def check(asked):
         if asked is entry:
-            raise models.ModelError('it is incomplete or was changed')
+            raise models.IncludedError('a.onnx is part of Photo Curator, but is missing or '
+                                       'damaged. Download Photo Curator again')
         return True
     monkeypatch.setattr(models, 'is_installed', check)
     monkeypatch.setattr(models, 'load', lambda asked: check(asked) and asked.load({}))
     error = refusal(client, folder)
-    assert 'is damaged' in error and entry.install in error
+    assert error == ('a.onnx is part of Photo Curator, but is missing or damaged. '
+                     'Download Photo Curator again.')
+    assert client.get('/api/crops/problems').json == {'problems': [error]}
     assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
     assert choose(client)['photos'] == ranked['photos']
+
+
+@pytest.mark.parametrize('coverage', [False, True])
+def test_people_recognition_is_not_loaded(folder, client, monkeypatch, coverage):
+    """Neither if it is missing, nor if it is there."""
+    loaded, load = [], models.load
+    up_to_rank(client, folder, people_coverage=coverage)
+    monkeypatch.setattr(models, 'load', lambda entry: loaded.append(entry) or load(entry))
+    assert len(marks(start(client, 'finish', folder, suggest_crops=True))) == 2
+    assert loaded == [faces.FINDER, bodies.CURRENT]
+
+
+def test_nothing_that_is_saved_describes_a_face(folder, client):
+    up_to_rank(client, folder)
+    start(client, 'finish', folder, suggest_crops=True)
+    with open_store() as store:
+        saved = store._query("SELECT step, \"values\" FROM measurement WHERE step LIKE 'faces%'")
+    assert len(saved) == 4 and {step for step, _ in saved} == {faces.FINDER.step}
+    assert not any('vector' in values for _, values in saved)
 
 
 def test_a_search_for_an_earlier_ranking(folder, client, held, tmp_path):

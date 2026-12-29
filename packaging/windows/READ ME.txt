@@ -54,7 +54,10 @@ YOUR PHOTOS ARE NEVER CHANGED:
   To include those again, drag them back into the photo folder.
 
 NOTES:
-- 100% offline and local. Nothing is uploaded.
+- Offline and local. Nothing is uploaded. Everything works with the network off.
+  Only People and People Coverage need one more file (38.7 MB), which tells
+  people apart. Photo Curator downloads it from GitHub if you press Install
+  there, and never by itself. After that, they work offline too.
 - Photos are measured once. The results and the tiers you set by hand are in
   %LOCALAPPDATA%\Photo Curator.
   Delete that folder to start afresh. It has no copies of photos.

@@ -2,7 +2,7 @@ import copy
 import time
 
 import pytest
-from fake_faces import BodyModel, ColourModel, body_entry, entry
+from fake_faces import BodyModel, ColourModel, body_entry, entry, finder_entry
 
 import photo_curator
 from curator import bodies, crops, faces, folders, models, workers
@@ -76,8 +76,8 @@ def rank(app):
 @pytest.fixture
 def finish(app):
     """Look for crops in the photos that `rank` ranked, with fake models."""
-    def run(model, body_model):
-        app.run_finish(dict(app.state['rank']), model, body_model)
+    def run(finder, body_model):
+        app.run_finish(dict(app.state['rank']), finder, body_model)
         assert not app.state['finish']['status'].startswith('Error')
         return app.state['finish']['status']
     return run
@@ -85,9 +85,11 @@ def finish(app):
 
 @pytest.fixture
 def model(monkeypatch):
-    """An installed model, that finds coloured squares."""
+    """An installed model, that finds coloured squares. It counts how often it was used, also
+    for only finding them."""
     model = ColourModel()
     monkeypatch.setattr(faces, 'CURRENT', entry(model))
+    monkeypatch.setattr(faces, 'FINDER', finder_entry(model))
     monkeypatch.setattr(models, 'is_installed', lambda entry: True)
     monkeypatch.setattr(models, 'load', lambda entry: entry.load({}))
     return model

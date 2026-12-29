@@ -1,5 +1,6 @@
 """Finding the photos in a folder, and which folders can't be used."""
 
+import shutil
 import tempfile
 from collections import defaultdict
 from pathlib import Path
@@ -98,3 +99,11 @@ def folder_problem(folder, cache=THUMB_DIR, recents=RECENTS_FILE):
         return ('Photo Curator keeps its own settings or cache in this folder, and it '
                 'never writes to a photo folder. Please choose a more specific folder.')
     return None
+
+
+def delete_face_thumbnails():
+    """Returns whether there were any."""
+    if not FACE_DIR.exists():
+        return False
+    shutil.rmtree(FACE_DIR)
+    return True

@@ -152,31 +152,38 @@ def test_stopping(folder, client, monkeypatch, body_model, one_at_a_time):
     assert len(marks(start(client, 'finish', folder))) == 2 and done == 1 and body_model.calls == 2
 
 
-# ----------------------------------------------------------------------- the two models
+# --------------------------------------------------------------- without an installation
 
-@pytest.mark.parametrize('missing', [['faces'], ['bodies'], ['faces', 'bodies']])
-def test_a_missing_model(folder, client, monkeypatch, missing):
-    entries = {'faces': faces.CURRENT, 'bodies': bodies.CURRENT}
-    gone = [entries[m] for m in missing]
-
-    def load(entry):
-        if entry in gone:
-            raise models.ModelError('it is missing')
-        return entry.load({})
-    monkeypatch.setattr(models, 'load', load)
-    monkeypatch.setattr(models, 'is_installed', lambda entry: entry not in gone)
-    problems = client.get('/api/crops/problems').json['problems']
-    assert [p['install'] for p in problems] == [e.install for e in gone]
-    ranked = start(client, 'rank', folder, suggest_crops=True)
-    response = client.post('/api/run/finish', json={'folder': str(folder)})
-    assert response.status_code == 400
-    assert all(e.install in response.json['error'] for e in gone)
-    assert app.state['finish']['status'] == 'Idle' and choose(client)['photos'] == ranked['photos']
-
-
-def test_both_models_are_there(folder, client, monkeypatch):
-    monkeypatch.setattr(models, 'is_installed', lambda entry: True)
+def test_nothing_has_to_be_installed(client):
+    assert client.get('/api/people/problem').json['problem']
     assert client.get('/api/crops/problems').json == {'problems': []}
+
+
+def test_the_same_suggestions_without_people_recognition(folder, client, capsys, monkeypatch):
+    """In Finish, in God Mode and in `run`."""
+    def in_run(*options):
+        capsys.readouterr()
+        assert cli.main(['run', str(folder), '--suggest-crops', '--json', *options]) == 0
+        photos = json.loads(capsys.readouterr().out)['photos']
+        return {p['name'] for p in photos if p['crop'] == 'suggested'}
+
+    def suggested(answer):
+        return {p['name']: [(c['kind'], c['zoom'], c['image']) for c in p['crops']]
+                for p in answer['photos'] if 'crops' in p}
+    with_people = suggested(god_mode(client, folder, suggest_crops=True, people_coverage=True))
+    assert set(with_people) == in_run('--people-coverage') == {'far1.png', 'far2.png'}
+    with open_store() as db:
+        db.delete_measurements(''), restart()
+    load = models.load
+
+    def without_people(entry):
+        if entry is faces.CURRENT:
+            raise models.ModelError('it is not installed')
+        return load(entry)
+    monkeypatch.setattr(models, 'load', without_people)
+    assert suggested(god_mode(client, folder, suggest_crops=True,
+                              people_coverage=False)) == with_people
+    assert in_run() == set(with_people)
 
 
 # ------------------------------------------------------------------- accepting and undoing
