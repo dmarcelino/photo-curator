@@ -300,6 +300,35 @@ def test_remove(used, command, app):
     assert code == 0 and 'nothing to delete' in text
 
 
+def ignored_rows():
+    with open_store() as saved:
+        return saved._query('SELECT * FROM ignored_face')
+
+
+def test_remove_also_deletes_who_is_ignored(used, command):
+    """For every model and version. The names of the steps are only in these rows."""
+    folder, _ = used
+    steps = ('faces:a removed model', 'faces:another one')
+    with open_store() as saved:
+        saved.delete_measurements(faces.STEP_PREFIX)
+        those = [(photo, n) for photo in saved.photos(folder, folders.list_images(folder))
+                 for n in range(20)]
+        for step in steps:
+            saved.set_ignored(those, step, 1, True)
+        saved.set_ignored(those[:100], steps[0], 1, False)         # deleted rows leave traces
+    models.remove(faces.CURRENT), command('models', 'remove', 'people')
+    with open_store() as saved:
+        saved.set_ignored(those, steps[1], 3, True)
+    before = saved_rows()
+    assert ignored_rows() and in_data_folder(steps[1].encode())
+    code, text = command('models', 'remove', 'people')              # there are only marks
+    assert code == 0 and 'Deleted: the face data.' in text
+    assert ignored_rows() == [] and saved_rows() == before and len(before[0]) == 1
+    assert [step for step in steps if in_data_folder(step.encode())] == []
+    code, text = command('models', 'remove', 'people')
+    assert code == 0 and 'nothing to delete' in text
+
+
 def test_nothing_to_remove(command):
     code, text = command('models', 'remove', 'people')
     assert code == 0 and 'nothing to delete' in text and not data_folder().exists()

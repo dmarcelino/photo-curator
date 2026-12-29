@@ -129,8 +129,8 @@ def _parser():
                         '(default: {})'.format(*WEIGHT, ' '.join(
                             f'{k}={v}' for k, v in DEFAULT_WEIGHTS.items())))
     p.add_argument('--people-coverage', action='store_true',
-                   help='select photos so that everyone who is recognised appears; needs people '
-                        'recognition (see: models)')
+                   help='select photos so that everyone who is recognised appears, except the '
+                        'people you ignored on the page; needs people recognition (see: models)')
     p.add_argument('--alike', type=_number(float, faces.CURRENT.alike_range), metavar='X',
                    help='with --people-coverage: how alike two faces must be to be the same '
                         'person, from {} to {} (default: {})'.format(
@@ -355,10 +355,18 @@ def _process(store, settings, document, interrupt, progress, model, warn):
         message += f' {_photos(unreadable)} could not be read.'
     if result.coverage:
         # Only numbers: neither this nor the saved record says who is in which photo.
-        found, missing = result.coverage.people, len(result.coverage.missing)
-        document['people'] = {'found': found, 'covered': found - missing, 'not_covered': missing}
-        message += (f' People found: {found}, covered: {found - missing}, not covered: {missing}.'
-                    if found else ' No people were found.')
+        covered, missing = result.coverage.covered, len(result.coverage.missing)
+        ignored = result.coverage.ignored
+        found = covered + missing + ignored
+        document['people'] = {'found': found, 'covered': covered, 'not_covered': missing,
+                              'ignored': ignored}
+        if not found:
+            message += ' No people were found.'
+        elif found == ignored:
+            message += f' People found: {found}, all of them ignored.'
+        else:
+            message += (f' People found: {found}, covered: {covered}, not covered: {missing}'
+                        + (f', ignored: {ignored}.' if ignored else '.'))
     if document['output'] is None:
         return INCOMPLETE if unreadable else OK, 'finished', message
 

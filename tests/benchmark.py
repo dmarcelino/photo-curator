@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -103,10 +104,8 @@ def main():
 
         sys.path.insert(0, str(HERE))
         from fake_faces import a_face
-        count = iter(range(10 ** 6))
-
         def with_prepared(bgr):
-            i = next(count)
+            i = zlib.crc32(bgr[::50, ::50].tobytes())       # whatever photo comes first
             return model(bgr) + [a_face(f'{i % 30}', (0.1, 0.1, 0.2, 0.3), 800),
                                  a_face(f'{i * 7 % 50} too', (0.5, 0.5, 0.1, 0.15), 400)]
         # An entry of its own, so that nothing of People is reused.

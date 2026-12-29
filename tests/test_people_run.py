@@ -70,7 +70,8 @@ def test_without_people_coverage_nothing_looks_for_faces(folder, command, model,
 def test_everyone_appears(folder, command, model):
     _, standard, _ = command(folder, '--top', 4)
     code, document, err = command(folder, '--top', 4, '--people-coverage')
-    assert code == 0 and document['people'] == {'found': 3, 'covered': 2, 'not_covered': 1}
+    assert code == 0 and document['people'] == {
+        'found': 3, 'covered': 2, 'not_covered': 1, 'ignored': 0}
     assert 'People found: 3, covered: 2, not covered: 1.' in err
     chosen = selected(document)
     assert len(chosen) == 4 and 'both.png' in chosen
@@ -91,7 +92,7 @@ def test_a_second_run_measures_nothing(folder, command, model, monkeypatch):
 
 
 @pytest.mark.parametrize('step', ['faces', 'sharpness'])
-def test_a_stopped_run_continues(folder, model, step):
+def test_a_stopped_run_continues(folder, model, step, one_at_a_time):
     def stop(now, done, total, photo):
         if (now, done) == (step, 2):
             raise Stopped
@@ -111,7 +112,7 @@ def test_nobody_in_the_photos(tmp_path, command, model):
     code, document, err = command(tmp_path / 'photos', '--top', 2, '--people-coverage')
     assert code == 0 and 'No people were found.' in err
     assert document['photos'] == standard['photos']
-    assert document['people'] == {'found': 0, 'covered': 0, 'not_covered': 0}
+    assert document['people'] == {'found': 0, 'covered': 0, 'not_covered': 0, 'ignored': 0}
 
 
 def test_how_alike(folder, command, monkeypatch, model):
@@ -136,10 +137,10 @@ def test_a_photo_that_was_marked_blurry(folder, command, model):
         store.set_mark(folder / 'both.png', 'blurry')
     _, document, _ = command(folder, '--people-coverage')
     assert 'both.png' not in selected(document)
-    assert document['people'] == {'found': 3, 'covered': 1, 'not_covered': 2}
+    assert document['people'] == {'found': 3, 'covered': 1, 'not_covered': 2, 'ignored': 0}
 
 
-def test_a_photo_that_cannot_be_searched(folder, command, monkeypatch, model):
+def test_a_photo_that_cannot_be_searched(folder, command, monkeypatch, model, one_at_a_time):
     """It is not reported as unreadable, because it has a score."""
     def fail_once(bgr):
         if not model.calls:
@@ -156,6 +157,45 @@ def test_an_unreadable_photo(folder, command, model):
     (folder / 'broken.jpg').write_bytes(b'not a photo')
     code, document, _ = command(folder, '--people-coverage')
     assert code == 3 and document['warnings'] == [] and document['people']['found'] == 3
+
+
+# --------------------------------------------------------------------- ignored people
+
+def ignore(folder, *those):
+    """Ignore faces like the page does, each a file name and a number. The model finds
+    them in the order red, green, blue."""
+    with open_store() as store:
+        photos = {p.name: p for p in store.photos(folder, list(folder.iterdir()))}
+        store.set_ignored([(photos[name], number) for name, number in those],
+                          faces.CURRENT.step, faces.CURRENT.version, True)
+
+
+RED = [('red1.png', 0), ('red2.png', 0), ('red3.png', 0)]
+GREEN, BLUE = ('both.png', 0), ('both.png', 1)
+
+
+def test_no_photo_is_chosen_for_ignored_people(folder, command, model):
+    """The two who are in the photo with the lowest score."""
+    face_photo(folder / 'both.png', 'green', 'blue', seed=19)
+    assert 'both.png' in selected(command(folder, '--top', 4, '--people-coverage')[1])
+    ignore(folder, GREEN, BLUE)
+    code, document, err = command(folder, '--top', 4, '--people-coverage')
+    assert code == 0 and document['people'] == {
+        'found': 3, 'covered': 1, 'not_covered': 0, 'ignored': 2}
+    assert 'People found: 3, covered: 1, not covered: 0, ignored: 2.' in err
+    assert 'both.png' not in selected(document)
+    ignore(folder, *RED[:2])                              # one face of red still counts
+    assert command(folder, '--top', 4, '--people-coverage')[1] == document
+
+
+def test_everyone_is_ignored(folder, command, model):
+    _, standard, _ = command(folder, '--top', 4)
+    command(folder, '--people-coverage')
+    ignore(folder, GREEN, BLUE, *RED)
+    code, document, err = command(folder, '--top', 4, '--people-coverage')
+    assert code == 0 and document['photos'] == standard['photos']
+    assert document['people'] == {'found': 3, 'covered': 0, 'not_covered': 0, 'ignored': 3}
+    assert 'People found: 3, all of them ignored.' in err and 'No people' not in err
 
 
 # ------------------------------------------------------------------------- refusals
@@ -212,12 +252,34 @@ def test_the_results_do_not_say_who_is_in_a_photo(tmp_path, command, monkeypatch
 
     numbers, *same = chosen_for('someone', 'someone')
     other_numbers, *different = chosen_for('someone', 'someone else')
-    assert numbers == {'found': 1, 'covered': 1, 'not_covered': 0}
-    assert other_numbers == {'found': 2, 'covered': 2, 'not_covered': 0}
+    assert numbers == {'found': 1, 'covered': 1, 'not_covered': 0, 'ignored': 0}
+    assert other_numbers == {'found': 2, 'covered': 2, 'not_covered': 0, 'ignored': 0}
     assert same == different
     details = {p['name']: p['detail'] for p in same[0]['photos'] if p['detail']}
     assert details == dict.fromkeys(worst, decide.FOR_COVERAGE)
     assert same[1][1] == same[0]['photos']
+
+
+def test_the_results_do_not_say_who_is_ignored(tmp_path, command, monkeypatch, model):
+    """All photos are selected, and one of them shows somebody who is ignored. It makes no
+    difference which one."""
+    folder = tmp_path / 'photos'
+    for i in range(4):
+        save(folder / f'{i}.png', scene(i, (400, 300)))
+    monkeypatch.setattr(models, 'load', lambda entry: lambda bgr: [
+        a_face(bgr[:9, :9].tobytes(), (0.1, 0.1, 0.8, 0.8))])       # another one in each photo
+    command(folder, '--people-coverage')
+    results = []
+    for name in ('0.png', '3.png'):
+        ignore(folder, (name, 0))
+        code, document, err = command(folder, '--people-coverage')
+        with open_store() as store:
+            ((*record,),) = store._query('SELECT outcome, message, settings, decisions FROM run '
+                                         'ORDER BY id DESC LIMIT 1')
+            store._query('DELETE FROM ignored_face')
+        assert code == 0 and document['people']['ignored'] == 1 and len(selected(document)) == 4
+        results.append((document, err, record))
+    assert results[0] == results[1]
 
 
 # -------------------------------------------------------------------------- the README

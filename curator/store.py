@@ -73,8 +73,17 @@ def _format_1(db):
         settings TEXT NOT NULL, decisions TEXT NOT NULL DEFAULT '[]')''')
 
 
+def _format_2(db):
+    # A face that the user ignored. Its number only means something together with the
+    # version of the step that found it.
+    db.execute('''CREATE TABLE ignored_face (
+        photo INTEGER NOT NULL REFERENCES photo (id) ON DELETE CASCADE,
+        step TEXT NOT NULL, version INTEGER NOT NULL, number INTEGER NOT NULL,
+        PRIMARY KEY (photo, step, version, number))''')
+
+
 # UPGRADES[n] turns format n into n + 1. Never change one that was released.
-UPGRADES = [_format_1]
+UPGRADES = [_format_1, _format_2]
 
 
 def _upgrade(db):
@@ -160,8 +169,9 @@ def _version(file):
 
 
 def _connect(file):
+    # Store lets only one thread in at a time.
     db = sqlite3.connect(f'{file.as_uri()}?mode=rw', uri=True, timeout=_WAIT,
-                         isolation_level=None)
+                         isolation_level=None, check_same_thread=False)
     try:
         db.execute('PRAGMA journal_mode = WAL')
         db.execute('PRAGMA synchronous = NORMAL')
@@ -208,8 +218,8 @@ def _set_aside(file):
 
 
 def open_store():
-    """Open the saved data, and create or upgrade it if needed. For use in one
-    thread, and to be closed by it. Raises StoreError.
+    """Open the saved data, and create or upgrade it if needed. Several threads can
+    use it, and all have to be done before it is closed. Raises StoreError.
 
     Creates the data folder, so check first that it isn't in the photo folder."""
     folder = data_folder()
@@ -309,10 +319,12 @@ def _now():
 
 
 class Store:
-    """An open connection to the saved data."""
+    """An open connection to the saved data, for one or more threads."""
 
     def __init__(self, db, file):
         self._db, self._file = db, file
+        self._lock = threading.Lock()        # held for each query and each transaction
+        self._refused = []                   # why, for each time another program was in the way
 
     def close(self):
         self._db.close()
@@ -336,13 +348,29 @@ class Store:
             raise StoreError(f"Photo Curator can't use its data folder {self._file.parent}: "
                              f'{_explain(e)}') from e
 
+    @contextmanager
+    def _alone(self):
+        """Let one thread in at a time. If another program is in its way for too long, the
+        threads that waited behind it fail too, or each of them would wait as long."""
+        before = len(self._refused)
+        with self._lock:
+            if len(self._refused) > before:
+                raise StoreError(self._refused[-1])
+            try:
+                with self._errors():
+                    yield
+            except StoreError as e:
+                if 'locked' in str(e.__cause__):
+                    self._refused.append(str(e))
+                raise
+
     def _query(self, sql, *values):
-        with self._errors():
+        with self._alone():
             return self._db.execute(sql, values).fetchall()
 
     @contextmanager
     def _transaction(self):
-        with self._errors():
+        with self._alone():
             self._db.execute('BEGIN IMMEDIATE')
             try:
                 yield self._db
@@ -453,13 +481,14 @@ class Store:
         photo.saved = True
 
     def delete_measurements(self, prefix):
-        """Delete what every step whose name starts with `prefix` measured, and
-        leave no trace of it in the files. Returns how many there were."""
-        with self._errors():
-            self._db.execute('PRAGMA secure_delete = ON')
+        """Delete what every step whose name starts with `prefix` measured, and which
+        of the faces it found are ignored, and leave no trace of it in the files.
+        Returns how many there were."""
+        self._query('PRAGMA secure_delete = ON')
         with self._transaction() as db:
-            count = db.execute('DELETE FROM measurement WHERE substr(step, 1, ?) = ?',
-                               (len(prefix), prefix)).rowcount
+            count = sum(db.execute(f'DELETE FROM {table} WHERE substr(step, 1, ?) = ?',
+                                   (len(prefix), prefix)).rowcount
+                        for table in ('measurement', 'ignored_face'))
         # Rows that were replaced earlier can still be in unused parts of the file,
         # so write it anew, and then empty the log.
         self._query('VACUUM')
@@ -488,6 +517,46 @@ class Store:
         with self._transaction() as db:
             db.execute('INSERT OR REPLACE INTO mark SELECT id, ? FROM photo '
                        'WHERE folder = ? AND name = ?', (tier, *where))
+
+    def ignored_faces(self, folder, step, version):
+        """{file name: the numbers of its ignored faces}, of the faces that this version
+        of a step found."""
+        ignored = {}
+        for name, number in self._query(
+                'SELECT name, number FROM ignored_face JOIN photo ON photo.id = ignored_face.photo '
+                'WHERE folder = ? AND step = ? AND version = ?', _folder_key(folder), step, version):
+            ignored.setdefault(_from_db(name), set()).add(number)
+        return ignored
+
+    def set_ignored(self, faces, step, version, ignored):
+        """Remember that the user ignores these faces, or no longer does: all of them, or
+        none if it raises StoreError. Each is a Photo and the number of the face."""
+        with self._transaction() as db:
+            for photo, number in faces:
+                values = self._row_of(db, photo), step, version, number
+                if ignored:
+                    db.execute('INSERT OR IGNORE INTO ignored_face VALUES (?, ?, ?, ?)', values)
+                else:
+                    db.execute('DELETE FROM ignored_face WHERE photo = ? AND step = ? '
+                               'AND version = ? AND number = ?', values)
+
+    def _row_of(self, db, photo):
+        """The id of the row of a photo that was measured. Raises StoreError if there is
+        another photo by now."""
+        def find():
+            return db.execute('SELECT id, identity FROM photo WHERE folder = ? AND name = ?',
+                              (_folder_key(photo.path.parent), _to_db(photo.name))).fetchone()
+        row = find()
+        try:
+            if not row and photo.is_unchanged():     # the data folder was deleted in the meantime
+                self._add(db, photo)
+                row = find()
+        except OSError:
+            pass                                     # the photo is gone too
+        if not row or row[1] != photo.identity:
+            raise StoreError(f'{photo.name} has changed since Photo Curator looked for faces in it. '
+                             'Please run People again')
+        return row[0]
 
     # -------------------------------------------------------------------- runs
     def start_run(self, settings):

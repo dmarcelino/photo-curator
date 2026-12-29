@@ -3,6 +3,8 @@ that changes because of it."""
 
 import io
 import os
+import shutil
+import sqlite3
 import time
 
 import numpy as np
@@ -11,7 +13,8 @@ from fake_faces import PEOPLE, ColourModel, entry, face_photo
 from helpers import blurred, save, scene
 from PIL import Image, ImageDraw
 
-from curator import faces, folders, images, models
+from curator import faces, folders, images, models, store as saved_data
+from curator.store import open_store
 
 
 @pytest.fixture
@@ -56,7 +59,7 @@ def test_a_run(folder, client, model):
     assert rows(client) == ([['1.png', '2.png', '3.png'], ['1.png'], ['2.png']], [])
 
 
-def test_another_limit_decodes_nothing(folder, client, model, monkeypatch):
+def test_another_limit_decodes_nothing(folder, client, model, monkeypatch, one_at_a_time):
     """The same person is a bit different in each photo."""
     centre = np.eye(128, dtype=np.float32)
 
@@ -118,7 +121,8 @@ def test_nothing_was_run_yet(client, model):
     assert rows(client) == ([], [])
 
 
-def test_a_stopped_run_shows_what_it_found_and_continues(folder, client, app, model, people):
+def test_a_stopped_run_shows_what_it_found_and_continues(folder, client, app, model, people,
+                                                         one_at_a_time):
     find = model.__call__
 
     def stop_after_two(bgr):
@@ -266,3 +270,146 @@ def test_a_photo_in_another_folder_with_the_same_name(folder, client, app, model
     query = {'path': str(other / '1.png'), 'number': 0}
     assert client.get('/api/thumb', query_string=query).status_code == 200
     assert client.get('/api/face', query_string=query).status_code == 404
+
+
+# --------------------------------------------------------------------- ignored people
+
+def ignore(client, *those, ignored=True):
+    """The request of the page for some faces of /api/people."""
+    return client.post('/api/people/ignore', json={
+        'faces': [{'path': f['path'], 'number': f['number']} for f in those], 'ignored': ignored})
+
+
+def shown(client, **query):
+    """The people who count and those who are ignored, each as a list of their photos."""
+    answer = client.get('/api/people', query_string=query).json
+    return tuple([[f['name'] for f in person] for person in answer[section]]
+                 for section in ('people', 'ignored'))
+
+
+RED, BLUE, GREEN = ['1.png', '2.png', '3.png'], ['1.png'], ['2.png']
+
+
+def test_ignoring_and_undoing(folder, client, model):
+    run(client, folder)
+    red, blue, green = client.get('/api/people').json['people']
+    assert not any(f['ignored'] for f in red)
+    assert ignore(client, *red).json == {'ok': True}
+    assert ignore(client, *blue).json == {'ok': True}
+    assert shown(client) == ([GREEN], [RED, BLUE])
+    assert all(f['ignored'] for f in client.get('/api/people').json['ignored'][0])
+    assert ignore(client, *red, ignored=False).json == {'ok': True}
+    assert shown(client) == ([RED, GREEN], [BLUE])
+    assert client.get('/api/people').json['people'] == [red, green]
+
+
+def test_ignored_people_after_a_restart(folder, client, app, model):
+    run(client, folder)
+    ignore(client, *client.get('/api/people').json['people'][0])
+    app.state['people'].update(found={}, ignored={})
+    assert shown(client) == ([], [])
+    run(client, folder)
+    assert shown(client) == ([BLUE, GREEN], [RED])
+
+
+def test_a_new_photo_of_an_ignored_person(folder, client, model):
+    run(client, folder)
+    ignore(client, *client.get('/api/people').json['people'][0])
+    face_photo(folder / '5.png', 'red', seed=5)
+    run(client, folder)
+    assert shown(client) == ([[*RED, '5.png'], BLUE, GREEN], [])
+    red = client.get('/api/people').json['people'][0]
+    assert [f['ignored'] for f in red] == [True, True, True, False]
+    ignore(client, *red)
+    assert shown(client) == ([BLUE, GREEN], [[*RED, '5.png']])
+
+
+def test_an_ignored_row_that_splits(folder, client, model, monkeypatch, one_at_a_time):
+    centre = np.eye(128, dtype=np.float32)
+
+    def someone(bgr):                        # each photo is a bit different: similarity 0.5
+        model.calls += 1
+        return [faces.Face(f.box, f.landmarks, f.pixels, f.confidence,
+                           (centre[0] + centre[model.calls]) / np.sqrt(2))
+                for f in ColourModel()(bgr)[:1]]
+    monkeypatch.setattr(faces, 'CURRENT', entry(someone))
+    run(client, folder)
+    ignore(client, *client.get('/api/people').json['people'][0])
+    assert shown(client) == ([], [RED])
+    assert shown(client, alike=0.55) == ([], [[name] for name in RED])
+
+
+def test_another_folder_with_the_same_photos(folder, client, model, tmp_path):
+    run(client, folder)
+    ignore(client, *client.get('/api/people').json['people'][0])
+    shutil.copytree(folder, tmp_path / 'copy')
+    run(client, tmp_path / 'copy')
+    assert shown(client) == ([RED, BLUE, GREEN], [])
+    run(client, folder)
+    assert shown(client) == ([BLUE, GREEN], [RED])
+
+
+def test_ignoring_changes_nothing_else(folder, client, cull, dedup, rank, model):
+    cull(folder), dedup(folder), rank(folder), run(client, folder)
+    steps = [client.get(f'/api/progress/{step}').json for step in ('cull', 'dedup', 'rank',
+                                                                    'people')]
+    before = client.get('/api/people').json
+    ignore(client, *before['people'][0])
+    assert steps == [client.get(f'/api/progress/{step}').json
+                     for step in ('cull', 'dedup', 'rank', 'people')]
+    after = client.get('/api/people').json
+    assert after['people'] == before['people'][1:]
+
+
+@pytest.mark.parametrize('change', [
+    {'number': 2}, {'number': -1}, {'number': '0'}, {'number': True}, {'number': None},
+    {'path': '4.png'}, {'path': 'missing.png'}, {'path': None}, {'path': '../other/1.png'}])
+def test_a_request_with_an_unknown_face_changes_nothing(folder, client, model, change):
+    face_photo(folder.parent / 'other' / '1.png', 'red')
+    run(client, folder)
+    red = client.get('/api/people').json['people'][0]
+    if change.get('path'):
+        change = {'path': str(folder / change['path'])}
+    response = ignore(client, *red, {**red[0], **change})
+    assert response.status_code == 404 and 'run People again' in response.json['error']
+    assert shown(client) == ([RED, BLUE, GREEN], [])
+    with open_store() as store:
+        assert store._query('SELECT * FROM ignored_face') == []
+
+
+@pytest.mark.parametrize('request_', [
+    {}, {'faces': [], 'ignored': True}, {'faces': 'x', 'ignored': True}, {'faces': [{}]},
+    {'faces': [{}], 'ignored': 'yes'}])
+def test_an_incomplete_request(client, model, request_):
+    assert client.post('/api/people/ignore', json=request_).status_code == 400
+
+
+def test_nothing_was_found_yet(client, model):
+    assert ignore(client, {'path': '1.png', 'number': 0}).status_code == 404
+    response = client.post('/api/people/ignore', json={'faces': ['x'], 'ignored': True})
+    assert response.status_code == 404
+
+
+def test_ignoring_that_cannot_be_saved(folder, client, model, monkeypatch):
+    """Another program keeps the data locked."""
+    run(client, folder)
+    red = client.get('/api/people').json['people'][0]
+    monkeypatch.setattr(saved_data, '_WAIT', 0.1)
+    other = sqlite3.connect(saved_data.data_folder() / saved_data.FILE_NAME, isolation_level=None)
+    other.execute('BEGIN IMMEDIATE')
+    response = ignore(client, *red)
+    assert response.status_code == 500 and 'another program' in response.json['error']
+    assert shown(client) == ([RED, BLUE, GREEN], [])
+    other.close()
+    assert ignore(client, *red).json == {'ok': True} and shown(client) == ([BLUE, GREEN], [RED])
+
+
+def test_a_photo_that_was_edited_and_measured_again(folder, client, cull, model):
+    """The number would belong to another face."""
+    run(client, folder)
+    red = client.get('/api/people').json['people'][0]
+    face_photo(folder / '3.png', 'green', seed=8)
+    cull(folder)
+    response = ignore(client, *red)
+    assert response.status_code == 500 and '3.png has changed' in response.json['error']
+    assert shown(client) == ([RED, BLUE, GREEN], [])

@@ -3,10 +3,15 @@ which the selection only uses with People Coverage.
 
 The page runs one step at a time and shows it live; the command line runs the
 three steps. Both get the same result, because everything is decided here and in
-decide.py.
+decide.py. It doesn't depend on how many photos are measured at the same time either.
 """
 
-from dataclasses import dataclass, field
+import os
+import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, field, replace
+from itertools import islice
 from typing import Optional
 
 from . import decide, faces
@@ -14,7 +19,7 @@ from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
 from .measure import PhotoProblem, features_of, measure, signature_of
-from .people import everyone
+from .people import everyone, without_ignored
 from .ranking import PhotoScoreV3
 
 DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
@@ -41,38 +46,105 @@ class Stopped(Exception):
     """The user asked to stop. Everything that was measured is saved."""
 
 
+def photos_at_once():
+    """How many photos are measured at the same time. Half of the processor cores, so
+    that the computer stays usable, and few enough for its memory."""
+    return max(1, min(8, (os.cpu_count() or 1) // 2))
+
+
 class Analysis:
     """What is known about the photos of a folder, filled in by the steps.
 
-    Each step calls `watch(done, total, photo)` before every photo, which shows
-    the progress and raises Stopped to end the step."""
+    Each step calls `watch(done, total, photo)` before it uses what was measured for
+    a photo. That shows the progress, and raises Stopped to end the step."""
 
-    def __init__(self, store, folder, settings):
+    def __init__(self, store, folder, settings, at_once=None):
         self.store, self.folder, self.settings = store, folder, settings
+        self.at_once = at_once or photos_at_once()
         self.photos = {p.name: p for p in store.photos(folder, list_images(folder))}
         self.problems = {}           # {name: why it could not be measured}
         self.culled = {}             # {name: what `cull` measured}
         self.marked = set()          # names of culled photos with a tier set by hand
         self.groups = None           # filled by dedup()
 
-    def _measured(self, names, step, watch, *how):
-        """Yield (name, values or None) for each photo."""
-        for done, name in enumerate(names):
-            watch(done, len(names), self.photos[name])
-            yield name, self._measure(name, step, *how)
+    def _for_each(self, names, work, use, watch):
+        """Call `work(name)` for several photos at a time, each in a worker thread, and
+        `use(name, its result)` in this thread and in the order of `names`, whichever is
+        ready first. So `work` must not change anything here.
 
-    def _measure(self, name, step, *how):
+        No worker is left when this ends, also if it is stopped or fails: photos in
+        progress are finished, and the others that were taken on are dropped."""
+        names, failed = list(names), threading.Event()
+
+        def unless_failed(name):
+            # The photos are started in their order, so use() never gets to one that is
+            # skipped here: the result of the one that failed comes first.
+            if failed.is_set():
+                return None
+            try:
+                return work(name)
+            except BaseException:
+                failed.set()
+                raise
+
+        # A few more than there are workers, so that a slow photo keeps none waiting. Not
+        # all, because Python only ends after everything that was handed to the workers.
+        most = 2 * self.at_once if self.at_once > 1 else 1
+        coming, taken_on = iter(names), deque()
+        pool = ThreadPoolExecutor(self.at_once)
         try:
-            return measure(self.store, self.photos[name], step, *how)
+            for done, name in enumerate(names):
+                watch(done, len(names), self.photos[name])
+                for other in islice(coming, most - len(taken_on)):
+                    taken_on.append(self._start(pool, unless_failed, other))
+                use(name, self._result(taken_on.popleft()))
+        finally:
+            pool.shutdown(cancel_futures=True)
+
+    @staticmethod
+    def _result(photo):
+        # On Windows, Python can't react to Ctrl-C while it waits for another thread. So
+        # wait a moment at a time, or a second Ctrl-C has no effect before the photo is done.
+        while not photo.done():
+            wait([photo], timeout=0.1)
+        return photo.result()
+
+    @staticmethod
+    def _start(pool, work, name):
+        try:
+            return pool.submit(work, name)
+        except RuntimeError as error:
+            # Only _for_each() shuts down its pool, and not before this. So if no more is
+            # accepted, Python itself is ending, because the app is being closed.
+            if 'cannot schedule new futures' not in str(error):
+                raise
+            raise Stopped from None
+
+    def _try(self, name, step, *how):
+        """(values, None), or (None, why it could not be measured)."""
+        try:
+            return measure(self.store, self.photos[name], step, *how), None
         except PhotoProblem as problem:
-            self.problems.setdefault(name, str(problem))
-            return None
+            return None, str(problem)
+
+    def _values(self, name, tried):
+        """The values in what _try() returned, or None. Remembers the problem."""
+        values, problem = tried
+        if problem is not None:
+            self.problems.setdefault(name, problem)
+        return values
+
+    def _measure_each(self, names, step, use, watch, *how):
+        """Call `use(name, values or None)` for each photo, in their order."""
+        self._for_each(names, lambda name: self._try(name, step, *how),
+                       lambda name, tried: use(name, self._values(name, tried)), watch)
 
     # -------------------------------------------------------------------- cull
     def cull(self, watch):
-        for name, values in self._measured(self.photos, 'cull', watch):
+        def use(name, values):
             if values:
                 self.culled[name] = values
+        self._measure_each(self.photos, 'cull', use, watch)
 
     def tiers(self):
         """{name: (tier, rescued)}, with the marks as they are now."""
@@ -84,8 +156,7 @@ class Analysis:
     def dedup(self, names, watch):
         """Group the photos that can be selected."""
         self.groups = FastBatchDeduplicator(self.settings.similarity, self._features)
-        for name, values in self._measured(names, 'dedup', watch):
-            self._group(name, values)
+        self._measure_each(names, 'dedup', self._group, watch)
 
     def use_groups(self, groups):
         """Go on with the groups of an earlier Dedup of this folder."""
@@ -93,7 +164,9 @@ class Analysis:
         groups.features = self._features
 
     def _features(self, name):
-        values = self._measure(name, 'orb') if name in self.photos else None
+        if name not in self.photos:
+            return None
+        values = self._values(name, self._try(name, 'orb'))
         return features_of(values) if values else None
 
     def _group(self, name, values, left_out=False):
@@ -110,56 +183,75 @@ class Analysis:
     # -------------------------------------------------------------------- rank
     def rank(self, names, scores, watch):
         """Score the photos that can be selected, into the list `scores`."""
-        for name, values in self._measured(names, 'rank', watch):
+        def use(name, values):
             if values:
                 scores.append(self._score(name, values))
+        self._measure_each(names, 'rank', use, watch)
 
     def rank_others(self, names, scores, watch):
         """Score the photos that are left out, and find the group of each if
         there was a Dedup. Changes nothing for those that can be selected."""
-        for done, name in enumerate(names):
-            watch(done, len(names), self.photos[name])
-            if self.groups and name not in self.groups.group_of:
-                self._group(name, self._measure(name, 'dedup'), left_out=True)
-            values = self._measure(name, 'rank')
+        def work(name):
+            # Only use(), for this photo, gives it a group.
+            grouped = not self.groups or name in self.groups.group_of
+            return None if grouped else self._try(name, 'dedup'), self._try(name, 'rank')
+
+        def use(name, tried):
+            for_group, for_score = tried
+            if for_group:
+                self._group(name, self._values(name, for_group), left_out=True)
+            values = self._values(name, for_score)
             if values:
                 scores.append(self._score(name, values))
+        self._for_each(names, work, use, watch)
 
     # ------------------------------------------------------------------ people
     def people(self, entry, model, found, watch):
         """Find the faces in all photos of the folder, whatever the other steps
         say about them, into the dictionary `found`: {name: its faces}."""
-        for name, values in self._measured(self.photos, entry.step, watch, entry.version,
-                                           faces.measuring(model)):
+        def use(name, values):
             if values is not None:         # it can be empty: a photo without faces
                 found[name] = faces.from_saved(values)
+        self._measure_each(self.photos, entry.step, use, watch, entry.version,
+                           faces.measuring(model))
 
     def face_sharpness(self, entry, found, sharpness, watch):
         """Measure how sharp the faces in `found` are, into the dictionary
         `sharpness`: {name: a number for each of its faces}."""
-        for done, (name, those) in enumerate(found.items()):
-            watch(done, len(found), self.photos[name])
-            values = self._measure(name, entry.sharpness_step, entry.sharpness_version,
-                                   faces.measuring_sharpness(those))
+        def work(name):
+            return self._try(name, entry.sharpness_step, entry.sharpness_version,
+                             faces.measuring_sharpness(found[name]))
+
+        def use(name, tried):
+            values = self._values(name, tried)
             if values is not None:
                 sharpness[name] = values
+        self._for_each(found, work, use, watch)
 
     def left_out(self, can_be_selected, ranked=()):
         """The photos that the user left out, as decide.left_out() says."""
         return decide.left_out(self.photos, can_be_selected, self.store.marks(self.folder),
                                self.settings, ranked)
 
+    def ignored_faces(self, entry):
+        """{name: the numbers of the faces that the user ignores}, as it is now."""
+        return self.store.ignored_faces(self.folder, entry.step, entry.version)
+
     def _score(self, name, values):
         return PhotoScoreV3(name, str(self.photos[name].path), **values)
 
 
-def with_everyone(scores, others, weights, top, groups, left_out, found, sharpness, alike):
+def with_everyone(scores, others, weights, top, groups, left_out, found, sharpness, alike,
+                  ignored):
     """The selection with People Coverage, for the page and the command line: its Coverage,
-    and the people that this is about. For the arguments, see choose(); `found` is
-    {name: its faces}."""
+    the people that this is about, and separately those whom the user ignores. For the
+    arguments, see choose(); `found` is {name: its faces}, and `ignored` {name: the numbers
+    of those that are ignored}."""
     people, _, _ = everyone(found, alike, faces.CURRENT.smallest)
-    return choose(scores, others, weights, top, groups, left_out, people, sharpness,
-                  faces.SHARP_ENOUGH), people
+    people, not_counted = without_ignored(people, ignored)
+    result = choose(scores, others, weights, top, groups, left_out, people, sharpness,
+                    faces.SHARP_ENOUGH)
+    return replace(result, ignored=len(not_counted)), people, not_counted
 
 
 @dataclass
@@ -181,7 +273,7 @@ class Result:
 
 def run(store, folder, settings, watch, model=None):
     """All three steps, as God Mode runs them. `watch(step, done, total, photo)`
-    is called before every photo. People Coverage needs the loaded model of
+    is called as in Analysis. People Coverage needs the loaded model of
     faces.CURRENT."""
     def step(name):
         return lambda *progress: watch(name, *progress)
@@ -205,9 +297,9 @@ def run(store, folder, settings, watch, model=None):
         found, sharpness = {}, {}
         analysis.people(faces.CURRENT, model, found, step('faces'))
         analysis.face_sharpness(faces.CURRENT, found, sharpness, step('sharpness'))
-        covered, _ = with_everyone(scores, others, settings.weights, settings.top, groups,
-                                   analysis.left_out(sharp_enough), found, sharpness,
-                                   settings.alike)
+        covered, *_ = with_everyone(scores, others, settings.weights, settings.top, groups,
+                                    analysis.left_out(sharp_enough), found, sharpness,
+                                    settings.alike, analysis.ignored_faces(faces.CURRENT))
     return Result(
         decisions=decide.select(analysis.photos, reasons, problems, groups,
                                 scores, settings, covered),

@@ -5,7 +5,7 @@ import random
 import numpy as np
 import pytest
 
-from curator.people import Sample, grouped
+from curator.people import Sample, grouped, without_ignored
 
 
 def at(*degrees, length=8):
@@ -128,3 +128,43 @@ def test_the_same_as_the_plain_calculation(spread):
     found, _ = grouped(samples, 0.4, 40)
     assert {frozenset((s.photo, s.number) for s in p) for p in found} == expected
     assert 1 < len(expected) < len(samples)
+
+
+# --------------------------------------------------------------------- ignored people
+
+def divided(samples, ignored, alike=0.4):
+    """Those who count and those who are ignored, as lists of 'photo/number'."""
+    people, _ = grouped(samples, alike, 40)
+    return tuple([[f'{s.photo}/{s.number}' for s in person] for person in some]
+                 for some in without_ignored(people, ignored))
+
+
+def test_a_person_is_ignored_if_all_their_faces_are():
+    a, b, c = at(0, 10, 120)
+    samples = [sample('1', a), sample('2', b), sample('2', c, 1), sample('3', c)]
+    both = [['1/0', '2/0'], ['2/1', '3/0']]
+    assert divided(samples, {}) == (both, [])
+    assert divided(samples, {'1': {0}}) == (both, [])                       # some
+    assert divided(samples, {'1': {0}, '2': {1}}) == (both, [])             # some of each
+    assert divided(samples, {'1': {0}, '2': {0}}) == (both[1:], both[:1])   # all
+    assert divided(samples, {'1': {0}, '2': {0, 1}, '3': {0}}) == ([], both)
+    assert divided(samples, {'1': {1}, '9': {0}}) == (both, [])             # no such face
+    assert divided([], {'1': {0}}) == ([], [])
+
+
+def test_ignored_people_when_the_limit_changes():
+    a, b = at(0, 60)                     # 0.5 alike
+    samples, all_faces = [sample('1', a), sample('2', b)], {'1': {0}, '2': {0}}
+    together, apart = [['1/0', '2/0']], [['1/0'], ['2/0']]
+    assert divided(samples, all_faces, 0.4) == ([], together)
+    assert divided(samples, all_faces, 0.6) == ([], apart)          # the row splits
+    # One of them was ignored alone: together they count, and apart again only the other.
+    assert divided(samples, {'1': {0}}, 0.6) == (apart[1:], apart[:1])
+    assert divided(samples, {'1': {0}}, 0.4) == (together, [])
+
+
+def test_a_new_face_joins_an_ignored_person():
+    a, b, c = at(0, 5, 10)
+    samples, ignored = [sample('1', a), sample('2', b)], {'1': {0}, '2': {0}}
+    assert divided(samples, ignored) == ([], [['1/0', '2/0']])
+    assert divided([*samples, sample('3', c)], ignored) == ([['1/0', '2/0', '3/0']], [])

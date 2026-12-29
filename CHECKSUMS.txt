@@ -1,26 +1,26 @@
 # Photo Curator — SHA-256 checksums
 # Verify with:  shasum -a 256 -c CHECKSUMS.txt   (macOS)
 #               sha256sum -c CHECKSUMS.txt        (Linux)
-# Generated: 2026-12-28T18:00:27Z
+# Generated: 2026-12-28T22:58:43Z
 
-36b7b2d843d76532cc73420ed196cf411b0c203c6a76bb8f3c6e7211bf4309c4  photo_curator.py
+0833280cb941eb93f08289cc0484147668391b92a744e49bd0d2742839afcc2a  photo_curator.py
 58c929ce1b55de86ec81aa1fcf894fa6bb592f4b76d63c2883d8bb504666b4b9  curator/__init__.py
 c88fdf22a0baf379cc8032ce9b86f216e925be435610514c0aef187d1f3dc1bb  curator/__main__.py
-4c98be3ee6ea41db1fee7b87939a1e5faed9875a38cc9d8d1f5608368bad9a45  curator/cli.py
-6e25fef97a71cc580b14afc3de6e37151dcb47087ade8c6486d25e0ff9094462  curator/coverage.py
+22cf6215daa81f1abb8b56224f5edd64d28e0e8f822af495947b72452d49b5db  curator/cli.py
+7da232fb09ea5e823c22db8efc06e88d464a38d83af5b92419d2ee81ff4af773  curator/coverage.py
 fbd1f5d6002fc3fffff9291f5fbe71660bad17a89b29ddb79627b1b313cdfbaf  curator/decide.py
 1d8c5650c8ac12145b3abda903ea8709ff3b990ec325f3e40fcbc955a2db2e52  curator/dedup.py
 15e76d63cf1b2766a899f0481f4bf30fd10f2fbade48538a520070071dd8a05c  curator/export.py
-cf6162ef9e19424860ae7951534d33f0117e61f2f76f097486fa0b9df9f05688  curator/faces.py
+3997bec2f3843e7edc9fb3336c426c4d290fe7de0411d3bf3738243e30796983  curator/faces.py
 c8e4867244fffed023735b717348792cd8231901a2a342bff6178f84fc460ecf  curator/folders.py
-a31f71a78042656fe6d29b800ef3d975fe8fbeb4eae36213554280c4f104400b  curator/images.py
+89adb37b92257b6799d6e7ce28eacac3d571ee09b23d8f25c56c2be863d72f97  curator/images.py
 a5684471e1657df80cda5dd1680cc9a54f5113b76569615936f88dd320b2eb40  curator/measure.py
 e9c092795ad57946088e43e6570eb6787f25ed5d48f886ec95c0582213245b0e  curator/models.py
-f0e77d8f9f5d57949ed2e39dd4bb1e9ed3761e47f3fa3dd56d271a7b983f75b4  curator/people.py
-3991c9d232d79d34410d1b7594d21ce416727caae7e4bb741199071c15f464b5  curator/pipeline.py
+f4fb33dde2c577e624300e83aa864e0cd414474326e2306f087231e43e5b73f9  curator/people.py
+47fceb9af00402e2d3b04b0cef481bc1bfb87c4f60261a9cf65bb439872e4aa1  curator/pipeline.py
 04c5f758f96557fdd45021645e392ed622cd341c55d1a04899e0847df2051c44  curator/ranking.py
 b033c6a4f575eaf6e4cfe3a8cfaeb74f63f1e89aa56cb3c9251dfb61c841d656  curator/sharpness.py
-3f274f3205bac6e3812b62174fd2c81e4d76f30b4c9324d5b16a7535509494fa  curator/store.py
+c066f75bb71c48bded2c9e0cba16dda3ee23fa1ecea9ef1b014b39b2c731ceb2  curator/store.py
 895be60a140a4fc3ae4ea8df2733203ae8d5c86ac0fd7ef3e7c465a1a95608e6  requirements.txt
 d723e07f29867f64223a9ee80fb48ba1e64fe9c679e87b4e0895935778eecfb0  photo-curator-7.zip
 

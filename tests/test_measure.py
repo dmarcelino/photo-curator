@@ -215,7 +215,7 @@ def test_the_page_reports_a_photo_that_changes(folder, cull, client, monkeypatch
 
 # -------------------------------------------------------------------- interruptions
 
-def test_a_stopped_run_continues(folder, steps):
+def test_a_stopped_run_continues(folder, steps, one_at_a_time):
     def stop_at_the_third(step, done, total, photo):
         if done == 3:
             raise Stopped
@@ -230,9 +230,11 @@ def test_a_stopped_run_continues(folder, steps):
 
 _RUN = '''
 import json, os, sys
-from curator import images
+from curator import images, pipeline
 from curator.pipeline import Settings, run
 from curator.store import open_store
+if sys.argv[2]:
+    pipeline.photos_at_once = lambda: 1
 read = images.imread_bgr
 def read_or_die(path, *options):
     if sys.argv[2] and path.endswith(sys.argv[2]):

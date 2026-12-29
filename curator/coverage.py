@@ -35,8 +35,9 @@ class Coverage:
     chosen: set                 # those that are in it only so that everyone appears
     blurred: set                # those that stand for someone with a blurred face
     made_room: set              # names that would be in the standard selection
-    people: int                 # how many were found
+    people: int                 # how many were found, without those who are ignored
     missing: dict               # {person who isn't covered: one of the reasons above}
+    ignored: int = 0            # how many others the user ignores
 
     @property
     def covered(self):

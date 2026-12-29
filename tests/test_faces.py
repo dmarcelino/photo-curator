@@ -1,6 +1,8 @@
 """Finding faces: the adapter for the real models, and what is saved for a photo."""
 
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -107,6 +109,45 @@ def test_the_real_vectors_are_those_of_opencv(real_contents, real_model, tmp_pat
         assert vector @ expected / np.linalg.norm(expected) > 0.999
 
 
+def test_the_real_models_find_the_same_with_several_threads(real_model):
+    photos = []
+    for i in range(12):
+        photo = scene(i, (1600 - 100 * i, 1200))
+        for n in range(i % 4):
+            photo.paste(drawn_face(150 + 20 * i), (20 + 450 * n % 1000, 50 + 100 * n))
+        photos.append(cv2.cvtColor(np.asarray(photo), cv2.COLOR_RGB2BGR))
+
+    def saved(photo):
+        return [faces._to_saved(face) for face in real_model(photo)]
+    one_by_one = [saved(photo) for photo in photos]
+    assert sum(map(len, one_by_one)) >= 10
+    with ThreadPoolExecutor(8) as pool:
+        assert list(pool.map(saved, photos * 3)) == one_by_one * 3
+
+
+def test_only_one_thread_is_in_the_model(monkeypatch):
+    inside, most = [], []
+
+    class Detector:
+        def __init__(self, *_):
+            pass
+
+        def setInputSize(self, size):
+            inside.append(size)
+
+        def detect(self, photo):
+            time.sleep(0.005)
+            most.append(len(inside))
+            inside.pop()
+            return None, None
+    monkeypatch.setattr(cv2.FaceDetectorYN, 'create', Detector)
+    monkeypatch.setattr(cv2.dnn, 'readNetFromONNX', lambda content: None)
+    model = faces.YUNET_SFACE.load({f.name: b'model' for f in faces.YUNET_SFACE.files})
+    with ThreadPoolExecutor(8) as pool:
+        assert list(pool.map(model, [np.zeros((30, 40, 3), np.uint8)] * 24)) == [[]] * 24
+    assert most == [1] * 24
+
+
 # --------------------------------------------------------------- measuring a folder
 
 @pytest.fixture
@@ -178,7 +219,7 @@ def test_blurry_similar_and_unreadable_photos(folder):
     assert find(folder, model)[1] == problems and model.calls == calls
 
 
-def test_a_stopped_run_continues(folder):
+def test_a_stopped_run_continues(folder, one_at_a_time):
     def stop(done, total, photo):
         if done == 2:
             raise Stopped
@@ -187,7 +228,7 @@ def test_a_stopped_run_continues(folder):
     assert find(folder, model)[0] == EXPECTED and model.calls == 3
 
 
-def test_a_photo_that_changes_meanwhile(folder):
+def test_a_photo_that_changes_meanwhile(folder, one_at_a_time):
     def change(bgr):
         face_photo(folder / 'red.png', 'green', 'blue')
         return []
@@ -195,7 +236,7 @@ def test_a_photo_that_changes_meanwhile(folder):
     assert problems == {'red.png': CHANGED} and 'red.png' not in found
 
 
-def test_a_model_that_fails_for_one_photo(folder):
+def test_a_model_that_fails_for_one_photo(folder, one_at_a_time):
     colours = ColourModel()
 
     def fail_once(bgr):

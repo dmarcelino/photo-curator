@@ -72,14 +72,17 @@ is needed to open your photos or exports.
 If you use the optional People view or People Coverage, the app saves for each
 face where it is in the photo and a list of 128 numbers that describes it, to
 compare it with other faces. Such a description can be used to recognise a
-person, so treat the data folder as sensitive. With People Coverage, the app also
-saves a number for how sharp each face is. The app has no names for the faces,
-compares only faces of the same photo folder, and never writes face data into
-exports or results.
+person, so treat the data folder as sensitive. With People Coverage, the app
+also saves a number for how sharp each face is. If you ignore people, it saves
+which faces you ignored, for the photo folder in which you did it. That says who
+doesn't matter to you, so it is treated like the other face data. The app has no
+names for the faces, compares only faces of the same photo folder, and never
+writes face data into exports or results.
 
 With People Coverage, the result of a command line run and its saved record have
-the numbers of people who were found and covered, and say which photos were
-chosen so that everyone appears. They don't say which photos show the same person.
+the numbers of people who were found, covered and ignored, and say which photos
+were chosen so that everyone appears. They don't say which photos show the same
+person, or someone you ignore.
 
 To delete all of it, quit the app and run this in the app's folder:
 
@@ -87,9 +90,10 @@ To delete all of it, quit the app and run this in the app's folder:
 python3 -m curator models remove people
 ```
 
-It deletes the model files, the face data and the face thumbnails, and rewrites
-the saved data so that nothing of the faces is left in the file. The tiers you set
-by hand and all other measurements are kept. It can't reach these copies:
+It deletes the model files, the face data, which faces you ignored and the face
+thumbnails, and rewrites the saved data so that nothing of the faces is left in
+the file. The tiers you set by hand and all other measurements are kept. It
+can't reach these copies:
 
 - Damaged data that the app kept aside: files in the data folder whose names start
   with `photo-curator-damaged`. The command lists them. Delete them yourself if
