@@ -8,6 +8,7 @@ import shlex
 import shutil
 import sqlite3
 import ssl
+import struct
 import subprocess
 import threading
 import time
@@ -19,6 +20,7 @@ from fake_faces import a_face, body_entry, finder_entry
 from helpers import save, scene
 
 from curator import bodies, cli, faces, folders, models, store
+from curator.brighter import Brighter
 from curator.faces import Entry, ModelFile
 from curator.store import data_folder, open_store
 from curator.workers import Stopped
@@ -756,6 +758,11 @@ def test_remove_says_what_it_cannot_delete(used, command, monkeypatch):
 # ----------------------------------------------------------------------------- crops
 
 BODY = b'finds bodies' * 2000
+LIGHTNESS = {'faces': [17.2931], 'rest': 46.8375}
+
+
+def left_of_the_lightness():
+    return [text for text in (b'17.2931', b'46.8375', b':lightness') if in_data_folder(text)]
 
 
 def crops_check(command):
@@ -792,6 +799,8 @@ def accept_a_crop(folder):
         found = dataclasses.replace(a_face('someone'), vector=None)
         saved.save_measurement(photo, finder_entry().step, 1, [faces._to_saved(found)])
         saved.set_crop(photo, (0.1, 0.1, 0.5, 0.5))
+        saved.save_measurement(photo, finder_entry().step + ':lightness', 1001, LIGHTNESS)
+        saved.set_brighter(photo, Brighter(0.5, -4.25, -0.5))
 
 
 def rows(table, where='1'):
@@ -808,6 +817,9 @@ def with_older_files(used, monkeypatch):
     monkeypatch.setattr(faces, 'CURRENT', partly_included())
     (models.models_folder() / 'bodies.onnx').write_bytes(BODY)
     accept_a_crop(used[0])
+    with open_store() as saved:
+        (photo, *_) = saved.photos(used[0], folders.list_images(used[0]))
+        saved.save_measurement(photo, 'faces:small:lightness', 1001, LIGHTNESS)
     return used
 
 
@@ -815,12 +827,13 @@ def test_removing_what_crops_measured(with_older_files, command, included):
     """Everything else is kept, also the face data of People."""
     before = saved_rows()
     face_data = rows('measurement', "step LIKE 'faces%' AND step NOT LIKE 'faces:found%'")
-    assert len(rows('measurement', "step LIKE 'faces:found%'")) == 1
+    assert len(rows('measurement', "step LIKE 'faces:found%'")) == 2
     code, text = command('models', 'remove', 'crops')
-    assert code == 0 and ('Deleted: the model file of an earlier version, where faces were found '
-                          'for crops, where bodies were found.') in text
+    assert code == 0 and ('Deleted: the model file of an earlier version, what was measured '
+                          'about faces for suggestions, where bodies were found.') in text
     assert in_folder() == CONTENTS
     assert rows('measurement', "step LIKE 'bodies%'") == [] and len(rows('crop')) == 1
+    assert len(rows('brighter')) == 1
     assert rows('measurement', "step LIKE 'faces%'") == face_data and face_data
     assert saved_rows()[:2] == before[:2] and len(before[0]) == 1 and folders.FACE_DIR.exists()
     assert {p.name: p.read_bytes() for p in included.iterdir()} == PART_OF_APP
@@ -832,6 +845,7 @@ def test_removing_people_recognition_keeps_the_rest(with_older_files, command, i
     """But not where faces are, also from looking for crops."""
     assert command('models', 'remove', 'people')[0] == 0
     assert in_folder() == {'bodies.onnx': BODY} and len(rows('crop')) == 1
+    assert len(rows('brighter')) == 1 and left_of_the_lightness() == []
     assert rows('measurement', "step LIKE 'faces%'") == []
     assert len(rows('measurement', "step LIKE 'bodies%'")) == 1
     assert {p.name: p.read_bytes() for p in included.iterdir()} == PART_OF_APP
@@ -842,8 +856,45 @@ def test_only_data_of_crops_to_remove(command, tmp_path, cull):
     cull(tmp_path / 'photos')
     accept_a_crop(tmp_path / 'photos')
     code, text = command('models', 'remove', 'crops')
-    assert code == 0 and 'Deleted: where faces were found for crops, where bodies' in text
+    assert code == 0 and 'Deleted: what was measured about faces for suggestions, where bodies' in text
     assert [step for _, step, *_ in rows('measurement')] == ['cull'] and len(rows('crop')) == 1
+
+
+@pytest.mark.parametrize('how', ['people', 'crops', 'the page'])
+def test_nothing_is_left_of_how_light_faces_are(command, client, tmp_path, cull, how):
+    folder = tmp_path / 'photos'
+    save(folder / 'a.png', scene(1, (80, 60)))
+    cull(folder)
+    with open_store() as saved:
+        (photo,) = saved.photos(folder, folders.list_images(folder))
+        saved.save_measurement(photo, finder_entry().step + ':lightness', 1001, LIGHTNESS)
+        saved.set_brighter(photo, Brighter(0.5, -4.25, -0.5))
+    assert len(left_of_the_lightness()) == 3
+    if how == 'the page':
+        assert client.post('/api/people/delete').status_code == 200
+    else:
+        assert command('models', 'remove', how)[0] == 0
+    assert left_of_the_lightness() == []
+    assert [step for _, step, *_ in rows('measurement')] == ['cull']
+    assert [row[1:] for row in rows('brighter')] == [(0.5, -4.25, -0.5)]
+
+
+def test_nothing_is_left_of_a_brighter_version_that_was_undone(client, tmp_path, cull):
+    """If the face data is deleted afterwards, as SECURITY.md says."""
+    folder, dark = tmp_path / 'photos', [-4.1 - i / 7 for i in range(8)]
+    for i in range(8):
+        save(folder / f'{i}.png', scene(i, (80, 60)))
+    cull(folder)
+    with open_store() as saved:
+        photos = saved.photos(folder, folders.list_images(folder))
+        for photo, value in zip(photos, dark):
+            saved.set_brighter(photo, Brighter(0.5, value, -0.5))
+    assert all(in_data_folder(struct.pack('>d', value)) for value in dark)
+    with open_store() as saved:
+        for photo in photos[1:]:
+            saved.set_brighter(photo, None)
+    assert client.post('/api/people/delete').status_code == 200
+    assert [value for value in dark if in_data_folder(struct.pack('>d', value))] == dark[:1]
 
 
 def test_no_crops_to_remove(command):

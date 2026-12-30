@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Start an offline bundle through its own launcher, check that it works, and
-run Cull, Dedup, Rank, the search for crops and an export on a few photos.
+run Cull, Dedup, Rank, the search for crops and brighter versions and an export on a few
+photos.
 
     python packaging/smoke_test.py <archive or unpacked folder> [--install-people]
 
@@ -159,13 +160,15 @@ def command_line(folder, home, *args):
     return json.loads(result.stdout)
 
 
-def check_crops(photos):
+def check_suggestions(photos):
     """What finds faces and bodies is part of the bundle."""
-    problems = json.loads(get('/api/crops/problems'))['problems']
-    assert not problems, f'Crops: {problems}'
-    found = run_step('finish', photos, suggest_crops=True)
+    for kind in ('crops', 'brighter'):
+        problems = json.loads(get(f'/api/{kind}/problems'))['problems']
+        assert not problems, f'Suggestions: {problems}'
+    found = run_step('finish', photos, suggest_crops=True, suggest_brighter=True)
     assert found['crop_suggestions']['complete'], f'Crops: {found["status"]}'
-    assert "couldn't" not in found['status'], f'Crops: {found["status"]}'
+    assert found['brighter_suggestions']['complete'], f'Brighter faces: {found["status"]}'
+    assert "couldn't" not in found['status'], f'Suggestions: {found["status"]}'
 
 
 def saved_steps(data):
@@ -205,7 +208,7 @@ def check(folder, home, photos, output, install_people):
     ranked = [p['name'] for p in run_step('rank', photos)['photos']]
     assert len(ranked) == 4, f'Rank scored {ranked}, not 4 photos'
     assert {'phone.heic', 'camera.rw2'} < set(ranked), f'Rank scored only {ranked}'
-    check_crops(photos)
+    check_suggestions(photos)
     assert not (home / 'data' / 'models').exists(), 'The app installed something by itself'
 
     get('/api/export', {'profile': 'whatsapp-hd', 'output': str(output), 'topn': 4})
@@ -221,11 +224,13 @@ def check(folder, home, photos, output, install_people):
 
     checks = command_line(folder, home, 'doctor')['checks']
     assert all(c['result'] == 'ok' for c in checks), f'doctor: {checks}'
-    document = command_line(folder, home, 'run', photos, '--output', output, '--suggest-crops')
+    document = command_line(folder, home, 'run', photos, '--output', output, '--suggest-crops',
+                            '--suggest-brighter')
     assert not document['warnings'], f'The command line warned: {document["warnings"]}'
     steps = saved_steps(home / 'command line data')
-    found = {step.split(':')[0]: count for step, count in steps.items() if ':' in step}
-    assert found == {'faces': 4, 'bodies': 1}, f'Looking for crops measured {steps}'
+    found = {'lightness' if step.endswith(':lightness') else step.split(':')[0]: count
+             for step, count in steps.items() if ':' in step}
+    assert found == {'faces': 4, 'lightness': 1, 'bodies': 1}, f'Suggestions measured {steps}'
     chosen = sorted((p for p in document['photos'] if p['rank']), key=lambda p: p['rank'])
     assert [p['name'] for p in chosen] == ranked, f'The command line chose {chosen}, not {ranked}'
     again = sorted(Path(document['export']['folder']).iterdir())
@@ -269,7 +274,8 @@ def main():
                 check(folder, tmp / 'home', tmp / 'photos', tmp / 'exports', args.install_people)
             finally:
                 stop(process)
-    print(f'OK: {target.name} starts, and culls, dedups, ranks, looks for crops and exports '
+    print(f'OK: {target.name} starts, and culls, dedups, ranks, looks for crops and '
+          'brighter versions, and exports '
           'JPEG, HEIC and RAW, on the page and on the command line'
           + ('. It also installs what People needs' if args.install_people else ''))
 

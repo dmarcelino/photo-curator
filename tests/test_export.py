@@ -16,7 +16,7 @@ from curator import export as export_module
 from curator import workers
 from curator.export import PROFILES, export_photos, output_problem
 from curator.folders import list_images
-from curator.pipeline import accepted_crops
+from curator.pipeline import to_apply
 from curator.ranking import PhotoScoreV3
 from curator.store import open_store
 
@@ -532,7 +532,7 @@ def test_phone_backgrounds_are_gone(folder, client):
 def accepted(boxes, folder):
     with open_store() as store:
         photos = {p.name: p for p in store.photos(folder, list_images(folder))}
-    return accepted_crops(photos, boxes)
+    return to_apply(photos, boxes)
 
 
 def test_only_accepted_crops_are_applied(folder, output):

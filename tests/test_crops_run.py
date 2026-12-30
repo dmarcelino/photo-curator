@@ -51,6 +51,22 @@ def test_suggestions(folder, command, tmp_path, body_model):
         assert Image.open(path).size == (1200, 900)                  # nothing is accepted
 
 
+def test_only_selected_photos_are_searched(folder, command, model, body_model):
+    _, everything, _ = command(folder)
+    _, document, _ = command(folder, '--suggest-crops', '--suggest-brighter', '--top', 4)
+    top = selected(document)
+    assert top == selected(everything)[:4] and model.calls == 4
+    assert body_model.calls == len({'far1.png', 'far2.png'} & set(top)) > 0
+    command(folder, '--suggest-crops', '--top', 5)
+    assert model.calls == 5 and body_model.calls == 2               # only the new one
+
+
+def test_only_selected_photos_are_searched_with_people_coverage(folder, command, model, body_model):
+    _, document, _ = command(folder, '--suggest-crops', '--people-coverage', '--top', 1)
+    assert model.calls == 5                                         # People needs all of them
+    assert body_model.calls == len({'far1.png', 'far2.png'} & set(selected(document))) < 2
+
+
 def test_only_selected_photos_are_reported(folder, command):
     _, document, err = command(folder, '--suggest-crops', '--top', 1)
     (name,) = selected(document)

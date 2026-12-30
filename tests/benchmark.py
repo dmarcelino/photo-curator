@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Time Cull, Dedup, Rank, People, People Coverage and the search for crops on 250
-generated 12-megapixel photos, a third of them blurry or similar to another. Not a test:
-pytest doesn't collect it.
+"""Time Cull, Dedup, Rank, People, People Coverage, the searches in Finish for the TOP 50 and
+an export on 250 generated 12-megapixel photos, a third of them blurry or similar to another.
+Not a test: pytest doesn't collect it.
 
     python tests/benchmark.py <folder for the photos> [--app <folder of the app>]
 
@@ -11,8 +11,9 @@ be timed on the same photos. Its data goes to a new temporary folder; pass
 --models <folder>. The photos have no faces, so telling faces apart isn't timed. For
 People Coverage, which is Rank with its extra work, each photo gets two prepared faces
 in addition to looking for real ones. For crops, which Finish looks for, each photo gets a
-prepared person who is far away, so bodies are looked for in all of them. In real folders,
-that is a small part.
+prepared person who is far away, so bodies are looked for in all of them. How light that
+person's face is gets measured in all of them, too. In real folders, that is a small part.
+The export of the TOP 50 is timed without and with a brighter version of each photo.
 """
 
 import argparse
@@ -132,6 +133,8 @@ def main():
 
         def with_body(bgr):
             return find(bgr) + [(0.43, 0.18, 0.08, 0.5)]
+        def top():
+            return [p['name'] for p in app.build_topn()]
         faces.CURRENT = dataclasses.replace(entry_of_faces, id='benchmark-crops')      # reuse nothing
         app.state.update(people_coverage=False, suggest_crops=True)
         # Rank has its scores already. It doesn't look for faces or bodies.
@@ -141,13 +144,34 @@ def main():
         for _ in range(2):                 # the second time says what is reused
             decoded.clear()
             timed('finish', lambda folder: app.run_finish(
-                dict(app.state['rank']), with_distant, with_body))
+                dict(app.state['rank']), top(), with_distant, with_body))
             print(f'The search for crops decoded {len(decoded)} times')
         start = time.perf_counter()
         ranked = app.ranking()['photos']
         print(f'{len(app.state["rank"]["search"]["suggested"])} photos with suggestions, '
               f'{sum("crops" in p for p in ranked)} of them in the TOP {len(ranked)}. '
               f'Selecting took {time.perf_counter() - start:.3f} s')
+
+        read_colours = faces.upright_in_srgb
+        faces.upright_in_srgb = lambda path, *how: decoded.append(path) or read_colours(path, *how)
+        for _ in range(2):                 # where the faces are is known already
+            decoded.clear()
+            timed('finish', lambda folder: app.run_finish(
+                dict(app.state['rank']), top(), with_distant, look_for_brighter=True))
+            print(f'The search for brighter versions decoded {len(decoded)} times')
+
+        from curator.brighter import Brighter
+        from curator.export import PROFILES, export_photos
+        from curator.pipeline import to_apply
+        paths = [p['path'] for p in ranked]
+        every = to_apply(app.state['rank']['photos'],
+                         {p['name']: Brighter(1.0, -5.2, -0.6) for p in ranked})
+        for what, versions in (('as they are', None), ('brighter', every)):
+            start = time.perf_counter()
+            result = export_photos(paths, folder, tempfile.mkdtemp(), PROFILES['whatsapp-hd'],
+                                   brighter=versions)
+            assert result.exported == len(paths) and not result.notes, result
+            print(f'Exporting {len(paths)} photos {what}: {time.perf_counter() - start:.1f} s')
 
 
 if __name__ == '__main__':

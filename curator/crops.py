@@ -57,13 +57,18 @@ def pixels(box, width, height):
 # --------------------------------------------------------------------------- #
 #  Which photos
 # --------------------------------------------------------------------------- #
-def main_people(faces, smallest):
-    """The faces of the people that the photo is about, if they are far away, or else an
-    empty list. Faces under `smallest` pixels don't count."""
+def main_faces(faces, smallest):
+    """The faces of the people that the photo is about, however far away they are. Faces
+    under `smallest` pixels don't count. brighter.py uses it too."""
     faces = [f for f in faces if f.pixels >= smallest]
-    largest = max((f.box[3] for f in faces), default=1)
-    main = [f for f in faces if f.box[3] >= _MAIN * largest]
-    if largest >= _DISTANT:
+    largest = max((f.box[3] for f in faces), default=0)
+    return [f for f in faces if f.box[3] >= _MAIN * largest]
+
+
+def main_people(faces, smallest):
+    """The main faces if they are far away, or else an empty list."""
+    main = main_faces(faces, smallest)
+    if not main or max(f.box[3] for f in main) >= _DISTANT:
         return []
     width = max(f.box[0] + f.box[2] for f in main) - min(f.box[0] for f in main)
     return main if width < _NARROW else []

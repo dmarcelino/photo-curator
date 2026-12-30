@@ -9,7 +9,7 @@ decide.py. It doesn't depend on how many photos are measured at the same time ei
 from dataclasses import dataclass, field, replace
 from typing import Optional
 
-from . import bodies, crops, decide, faces, workers
+from . import bodies, brighter, crops, decide, faces, workers
 from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
@@ -36,6 +36,7 @@ class Settings:
     people_coverage: bool = False
     alike: float = faces.CURRENT.alike      # two faces, to be the same person
     suggest_crops: bool = False
+    suggest_brighter: bool = False
 
 
 class Analysis:
@@ -81,6 +82,12 @@ class Analysis:
         measure()."""
         self._for_each(names, lambda name: self._try(name, step, *how),
                        lambda name, tried: use(name, self._values(name, tried)), watch)
+
+    def not_measured(self, names, *steps):
+        """Those of `names` that have no saved values from any of these steps, each given by its
+        name and version. Only measuring those takes time."""
+        return {name for name in names if all(
+            self.store.measurement(self.photos[name], *step) is None for step in steps)}
 
     # -------------------------------------------------------------------- cull
     def cull(self, watch):
@@ -180,10 +187,14 @@ class Analysis:
         self._for_each(found, work, use, watch)
 
     # ------------------------------------------------------------------- crops
+    @staticmethod
+    def can_be_cropped(those):
+        """Whether these faces, all of one photo, are of distant people."""
+        return bool(crops.main_people(those, faces.FINDER.smallest))
+
     def crops(self, entry, model, found, suggested, watch):
         """Look for bodies in the photos whose faces in `found` are of distant people, and
-        add their suggestions to the dictionary `suggested`: {name: its Crops}. For the
-        page and the command line, whether or not a photo is selected."""
+        add their suggestions to the dictionary `suggested`: {name: its Crops}."""
         smallest = faces.FINDER.smallest
 
         def use(name, values):
@@ -191,9 +202,33 @@ class Analysis:
                 those = crops.suggestions(found[name], values['boxes'], values['size'], smallest)
                 if those:
                     suggested[name] = those
-        self._measure_each([name for name, those in found.items()
-                            if crops.main_people(those, smallest)],
+        self._measure_each([name for name, those in found.items() if self.can_be_cropped(those)],
                            entry.step, use, watch, entry.version, bodies.measuring(model))
+
+    # ---------------------------------------------------------------- brighter
+    @staticmethod
+    def can_be_brighter(those):
+        """Whether some of these faces, all of one photo, are large enough to compare."""
+        return bool(crops.main_faces(those, faces.FINDER.smallest))
+
+    def brighter(self, found, suggested, watch):
+        """Measure how light the faces in `found` are, in the photos in which some are large
+        enough to compare, and add the suggestions for brighter versions to the dictionary
+        `suggested`: {name: its Brighter}."""
+        entry = faces.FINDER
+
+        def work(name):
+            return self._try(name, entry.lightness_step, entry.lightness_version,
+                             faces.measuring_lightness(found[name]))
+
+        def use(name, tried):
+            values = self._values(name, tried)
+            if values is not None:
+                how = brighter.suggestion(found[name], values, entry.smallest)
+                if how:
+                    suggested[name] = how
+        self._for_each([name for name, those in found.items() if self.can_be_brighter(those)],
+                       work, use, watch)
 
     # --------------------------------------------------------------- selection
     def left_out(self, can_be_selected, ranked=()):
@@ -236,7 +271,13 @@ class Result:
     suggested: dict = field(default_factory=dict)      # {name: its Crops}, if asked for
     # Names of photos that could not be searched for bodies then.
     no_bodies: list = field(default_factory=list)
-    crops: dict = field(default_factory=dict)          # as accepted_crops() returns them
+    crops: dict = field(default_factory=dict)          # as to_apply() returns them
+    # The same three for brighter versions: {name: its Brighter} without the photos that the
+    # user keeps as they are, the names of photos in which the lightness could not be
+    # measured, and what to_apply() returns.
+    suggested_brighter: dict = field(default_factory=dict)
+    no_lightness: list = field(default_factory=list)
+    brighter: dict = field(default_factory=dict)
 
     def selected(self):
         """Best first."""
@@ -244,29 +285,31 @@ class Result:
 
 
 @dataclass(frozen=True)
-class AcceptedCrop:
+class Accepted:
+    """A crop or a brighter version that the user accepted."""
     photo: object              # the Photo that the user saw
-    box: tuple
+    what: object               # a box, or a Brighter
 
     def now(self):
-        """The box, or None if the photo was changed since."""
+        """The box or the Brighter, or None if the photo was changed since."""
         try:
-            return self.box if self.photo.is_unchanged() else None
+            return self.what if self.photo.is_unchanged() else None
         except OSError:
             return None
 
 
-def accepted_crops(photos, boxes):
-    """{path: its AcceptedCrop} for an export of these `photos` ({name: Photo}), from the
-    `boxes` that the user accepted ({name: box})."""
-    return {str(photos[name].path): AcceptedCrop(photos[name], box)
-            for name, box in boxes.items() if name in photos}
+def to_apply(photos, accepted):
+    """{path: its Accepted} for an export of these `photos` ({name: Photo}), from the crops
+    or the brighter versions that the user accepted, {name: its box or its Brighter}."""
+    return {str(photos[name].path): Accepted(photos[name], what)
+            for name, what in accepted.items() if name in photos}
 
 
 def run(store, folder, settings, watch, model=None, finder=None, body_model=None):
     """All three steps, as God Mode runs them. `watch(step, done, total, photo)`
     is called as in Analysis. People Coverage needs the loaded `model` of faces.CURRENT,
-    and suggestions for crops those of faces.FINDER and bodies.CURRENT."""
+    suggestions for brighter versions that of faces.FINDER, and suggestions for crops also
+    that of bodies.CURRENT."""
     def step(name):
         return lambda *progress: watch(name, *progress)
 
@@ -292,18 +335,33 @@ def run(store, folder, settings, watch, model=None, finder=None, body_model=None
         covered, *_ = with_everyone(scores, others, settings.weights, settings.top, groups,
                                     analysis.left_out(sharp_enough), found, sharpness,
                                     settings.alike, analysis.ignored_faces(faces.CURRENT))
-    found, suggested = {}, {}
-    if settings.suggest_crops:
-        analysis.where_faces_are(faces.FINDER, finder, found, step('faces'))
     no_faces = [name for name in analysis.problems if name not in problems]
+    decisions = decide.select(analysis.photos, reasons, problems, groups, scores, settings, covered)
+
+    # Improvements are only looked for in the selected photos, best first.
+    chosen = sorted((d for d in decisions if d.rank), key=lambda d: d.rank)
+    selected = Analysis(store, folder, settings,
+                        photos={d.name: analysis.photos[d.name] for d in chosen})
+    found, suggested, suggested_brighter = {}, {}, {}
+    if settings.suggest_crops or settings.suggest_brighter:
+        selected.where_faces_are(faces.FINDER, finder, found, step('faces'))
+    # The same photo can fail for each kind, so each one starts with only these problems.
+    without_faces, no_lightness, no_bodies = dict(selected.problems), [], []
+    if settings.suggest_brighter:
+        selected.brighter(found, suggested_brighter, step('lightness'))
+        for name in store.kept_as_they_are(folder):
+            suggested_brighter.pop(name, None)
+        no_lightness = [name for name in selected.problems if name not in without_faces]
+        selected.problems = dict(without_faces)
     if settings.suggest_crops:
-        analysis.crops(bodies.CURRENT, body_model, found, suggested, step('bodies'))
+        selected.crops(bodies.CURRENT, body_model, found, suggested, step('bodies'))
+        no_bodies = [name for name in selected.problems if name not in without_faces]
     return Result(
-        decisions=decide.select(analysis.photos, reasons, problems, groups,
-                                scores, settings, covered),
+        decisions=decisions,
         tiers=tiers, marked=analysis.marked, groups=groups,
         scores={s.filename: s for s in scores + others}, coverage=covered,
-        no_faces=no_faces, suggested=suggested,
-        no_bodies=[name for name in analysis.problems
-                   if name not in problems and name not in no_faces],
-        crops=accepted_crops(analysis.photos, store.crops(folder)))
+        no_faces=no_faces + [name for name in without_faces if name not in no_faces],
+        suggested=suggested, no_bodies=no_bodies,
+        crops=to_apply(analysis.photos, store.crops(folder)),
+        suggested_brighter=suggested_brighter, no_lightness=no_lightness,
+        brighter=to_apply(analysis.photos, store.brighter(folder)))

@@ -13,10 +13,11 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from pathlib import Path
 from typing import Optional
 
+from .brighter import Brighter
 from .images import is_heif, is_raw
 
 logger = logging.getLogger(__name__)
@@ -89,8 +90,16 @@ def _format_3(db):
         "left" REAL NOT NULL, top REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL)''')
 
 
+def _format_4(db):
+    # A brighter version that the user accepted: the numbers of a brighter.Brighter. Without
+    # numbers, the user keeps the photo as it is.
+    db.execute('''CREATE TABLE brighter (
+        photo INTEGER PRIMARY KEY REFERENCES photo (id) ON DELETE CASCADE,
+        stops REAL, dark REAL, light REAL)''')
+
+
 # UPGRADES[n] turns format n into n + 1. Never change one that was released.
-UPGRADES = [_format_1, _format_2, _format_3]
+UPGRADES = [_format_1, _format_2, _format_3, _format_4]
 
 
 def _upgrade(db):
@@ -556,6 +565,27 @@ class Store:
     def set_crop(self, photo, box):
         """Remember that the user accepted this crop, or with None that there is none any
         more. Raises StoreError if it can't be saved, or if the photo was changed."""
+        self._set_accepted('crop', photo, box)
+
+    def brighter(self, folder):
+        """{file name: its Brighter} of the brighter versions that the user accepted."""
+        return {_from_db(name): Brighter(*numbers) for name, *numbers in self._query(
+            'SELECT name, stops, dark, light FROM brighter '
+            'JOIN photo ON photo.id = brighter.photo WHERE folder = ? AND stops IS NOT NULL',
+            _folder_key(folder))}
+
+    def kept_as_they_are(self, folder):
+        """The file names of the photos for which the user doesn't want a brighter version."""
+        return {_from_db(name) for name, in self._query(
+            'SELECT name FROM brighter JOIN photo ON photo.id = brighter.photo '
+            'WHERE folder = ? AND stops IS NULL', _folder_key(folder))}
+
+    def set_brighter(self, photo, how):
+        """Remember that the user accepted this Brighter, or with None that the photo stays as
+        it is. Raises the same as set_crop()."""
+        self._set_accepted('brighter', photo, astuple(how) if how else (None,) * 3)
+
+    def _set_accepted(self, table, photo, values):
         try:
             unchanged = photo.is_unchanged()
         except OSError:
@@ -564,10 +594,11 @@ class Store:
             raise StoreError(self._changed(photo))
         with self._transaction() as db:
             row = self._row_of(db, photo)
-            if box is None:
-                db.execute('DELETE FROM crop WHERE photo = ?', (row,))
+            if values is None:
+                db.execute(f'DELETE FROM {table} WHERE photo = ?', (row,))
             else:
-                db.execute('INSERT OR REPLACE INTO crop VALUES (?, ?, ?, ?, ?)', (row, *box))
+                places = ', '.join('?' * (1 + len(values)))
+                db.execute(f'INSERT OR REPLACE INTO {table} VALUES ({places})', (row, *values))
 
     @staticmethod
     def _changed(photo):

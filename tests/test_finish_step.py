@@ -92,7 +92,7 @@ def test_rank_does_not_look_for_crops(folder, client, model, body_model):
     answer = up_to_rank(client, folder, suggest_crops=True)
     assert model.calls == body_model.calls == 0 and marks(answer) == {}
     assert not answer['crop_suggestions']['complete']
-    assert 'Press Start' in answer['crop_suggestions']['message']
+    assert 'Press Start' in answer['not_searched']
     start(client, 'rank', folder, people_coverage=True)
     assert model.calls == 4 and body_model.calls == 0
 
@@ -116,7 +116,7 @@ def test_the_selection_stays_the_same(folder, client, held):
     assert reached.wait(30)
     during = client.get('/api/progress/finish').json
     assert during['running'] and not during['crop_suggestions']['complete']
-    assert 'Press Start' not in during['crop_suggestions']['message']
+    assert 'Press Start' not in during['not_searched']
     go_on.set()
     wait_until_done(client)
     after = client.get('/api/progress/finish').json
@@ -126,11 +126,223 @@ def test_the_selection_stays_the_same(folder, client, held):
     assert client.get('/api/progress/rank').json['photos'] == after['photos']
 
 
-def test_photos_that_are_not_selected_are_searched_too(folder, client, body_model):
-    up_to_rank(client, folder, topn=1)
+def searched(answer):
+    return answer['crop_suggestions']['complete'] and not answer['not_searched']
+
+
+def measured():
+    """{the name of a photo: the steps of Finish that were saved for it}."""
+    with open_store() as store:
+        rows = store._query("SELECT photo.name, measurement.step FROM photo JOIN measurement "
+                            "USING (identity) WHERE step LIKE 'faces%' OR step LIKE 'bodies%'")
+    return {name: {step for other, step in rows if other == name} for name, _ in rows}
+
+
+def test_only_the_top_n_is_searched(folder, client, model, body_model):
+    top = up_to_rank(client, folder, topn=2)
+    answer = start(client, 'finish', folder, suggest_crops=True, suggest_brighter=True)
+    assert set(measured()) == set(names(top)) and model.calls == 2
+    assert body_model.calls == len(marks(answer)) == len({'far1.png', 'far2.png'} & set(names(top)))
+    assert searched(answer) and answer['brighter_suggestions']['complete']
+    assert ' in 2 photos' in answer['status']
+
+
+def test_photos_that_are_new_in_the_top_n(folder, client, model, body_model):
+    up_to_rank(client, folder, topn=2)
+    first = start(client, 'finish', folder, suggest_crops=True)
+    assert searched(first) and searched(choose(client, topn=1))
+    more = choose(client, topn=4)
+    assert marks(more) == marks(first) and not searched(more)       # what was found stays
+    assert 'for crops in all of these photos yet. Press Start' in more['not_searched']
+    assert model.calls == 2
+    more = start(client, 'finish', folder)
+    assert set(marks(more)) == {'far1.png', 'far2.png'} and searched(more)
+    assert model.calls == 4 and body_model.calls == 2               # only the new ones
+    assert searched(choose(client, topn=2)) and searched(choose(client, topn=4))
+
+
+def test_removed_photos_and_the_search(folder, client, model):
+    top = names(up_to_rank(client, folder, topn=2))
     start(client, 'finish', folder, suggest_crops=True)
-    assert body_model.calls == 2
-    assert set(marks(choose(client, topn=4))) == {'far1.png', 'far2.png'}
+    # Nobody takes the place of a photo removed in Finish, but in Rank the next one does.
+    assert searched(client.post('/api/exclude', json={
+        'path': str(folder / top[0]), 'step': 'finish'}).json)
+    assert searched(client.post('/api/restore', json={'all': True}).json)
+    page = client.post('/api/exclude', json={'path': str(folder / top[0]), 'step': 'rank'}).json
+    assert not searched(page) and len(page['photos']) == 2 and model.calls == 2
+    assert searched(start(client, 'finish', folder)) and model.calls == 3
+    assert searched(client.post('/api/restore', json={'all': True}).json)
+
+
+def test_other_weights_and_the_search(folder, client, model):
+    first = names(up_to_rank(client, folder, topn=1))
+    start(client, 'finish', folder, suggest_crops=True)
+    for weight in ('composition', 'technical', 'sharpness', 'color', 'aesthetic'):
+        page = choose(client, weights={w: 100 if w == weight else 0 for w in (
+            'composition', 'technical', 'sharpness', 'color', 'aesthetic')})
+        assert searched(page) == (names(page) == first)
+        if names(page) != first:
+            assert searched(start(client, 'finish', folder)) and model.calls == 2
+            return
+    pytest.fail('every weight selects the same photo, so this tests nothing')
+
+
+def test_the_search_is_for_the_selection_in_its_request(folder, client, model):
+    """The page sends the weights and N along: its request that changes them can still be on
+    its way."""
+    first = names(up_to_rank(client, folder, topn=1))
+    for weight in ('composition', 'technical', 'sharpness', 'color', 'aesthetic'):
+        weights = {w: 100 if w == weight else 0 for w in (
+            'composition', 'technical', 'sharpness', 'color', 'aesthetic')}
+        best = names(choose(client, weights=weights))
+        choose(client, weights=dict(app.DEFAULT_WEIGHTS))
+        if best != first:
+            break
+    else:
+        pytest.fail('every weight selects the same photo, so this tests nothing')
+    assert names(start(client, 'rank', folder, weights=weights)) == best    # the same for Rank
+    choose(client, weights=dict(app.DEFAULT_WEIGHTS))
+    answer = start(client, 'finish', folder, suggest_crops=True, weights=weights)
+    assert names(answer) == best and set(measured()) == set(best) and searched(answer)
+    answer = start(client, 'finish', folder, topn=3)
+    assert len(names(answer)) == 3 and names(answer)[0] == best[0]  # still with these weights
+    assert set(measured()) == set(names(answer)) and searched(answer) and model.calls == 3
+
+
+def test_the_top_n_changes_during_the_search(folder, client, held, body_model):
+    """The search goes on with the photos from when it started, and only counts for those."""
+    top = names(up_to_rank(client, folder, topn=3))
+    assert {'far1.png', 'far2.png'} & set(top)                      # or no body is looked for
+    client.post('/api/run/finish', json={'folder': str(folder), 'suggest_crops': True})
+    reached, go_on = held
+    assert reached.wait(30)
+    choose(client, topn=4)
+    go_on.set()
+    wait_until_done(client)
+    answer = client.get('/api/progress/finish').json
+    assert len(answer['photos']) == 4 and not searched(answer)
+    assert ' in 3 photos' in answer['status'] and searched(choose(client, topn=3))
+
+
+def test_a_stopped_search_does_not_count_for_the_others(folder, client, monkeypatch, model,
+                                                        one_at_a_time):
+    up_to_rank(client, folder, topn=1)
+    assert searched(start(client, 'finish', folder, suggest_crops=True))
+    choose(client, topn=4)
+    say = app._say
+
+    def stop(s, text):
+        say(s, text)
+        s['cancel'] = '(3/4)' in text
+    monkeypatch.setattr(app, '_say', stop)
+    stopped = start(client, 'finish', folder)
+    assert stopped['status'].startswith('Stopped') and not searched(stopped)
+    assert searched(choose(client, topn=1)) and model.calls == 3
+    monkeypatch.setattr(app, '_say', say)
+    choose(client, topn=4)
+    assert searched(start(client, 'finish', folder)) and model.calls == 4
+
+
+# --------------------------------------------------------------- the time that is left
+
+class Clock:
+    """Instead of the module `time`: it only goes on when something is measured."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def time(self):
+        return self.now
+
+    def slow(self, seconds, function):
+        def later(*how):
+            self.now += seconds
+            return function(*how)
+        return later
+
+
+@pytest.fixture
+def times(monkeypatch, model, body_model, one_at_a_time):
+    """Finding faces takes 2 seconds, measuring how light they are 10, and finding bodies 30.
+    Returns what the page says about the remaining time: (the step, its photo, the time)."""
+    clock, said, say = Clock(), [], app._say
+
+    def note(s, text):
+        if s is app.state['finish'] and '/' in text.split(' · ')[0]:
+            what, place = text.split(' · ')[0].rsplit(' (', 1)
+            said.append((what.split()[2], place[:-1],
+                         text.split(' · ETA ')[1] if ' · ETA ' in text else None))
+        say(s, text)
+    monkeypatch.setattr(app, 'time', clock)
+    monkeypatch.setattr(app, '_say', note)
+    monkeypatch.setattr(models, 'load', lambda entry: (
+        clock.slow(30, body_model) if entry is bodies.CURRENT else clock.slow(2, model)))
+    monkeypatch.setattr(faces, 'upright_in_srgb', clock.slow(10, faces.upright_in_srgb))
+    return said
+
+
+@pytest.fixture
+def near(tmp_path, body_model):
+    """Four photos with faces that are large enough to compare."""
+    folder = tmp_path / 'near'
+    for i in range(4):
+        distant_photo(folder / f'{i}.png', 'blue', seed=i, size=(700, 300), start=300)
+    return folder
+
+
+def test_the_remaining_time(near, client, times):
+    up_to_rank(client, near)
+    start(client, 'finish', near, suggest_brighter=True)
+    # All photos need another look, which counts as half of the first one.
+    assert times[:4] == [('faces', '1/4', None), ('faces', '2/4', '10s'),
+                         ('faces', '3/4', '8s'), ('faces', '4/4', '6s')]
+    # Then the pace follows what is measured now.
+    assert [photo for _, photo, _ in times[4:]] == ['1/4', '2/4', '3/4', '4/4']
+    left = [int(eta[:-1]) for *_, eta in times[4:]]
+    assert left == [int(2 * 2), int(28 / 5 * 1.5), int(48 / 6 * 1), int(68 / 7 * 0.5)]
+
+
+def test_saved_faces_do_not_make_the_remaining_time_shorter(near, client, times):
+    up_to_rank(client, near)
+    start(client, 'finish', near, suggest_crops=True)               # only finds the faces
+    times.clear()
+    start(client, 'finish', near, suggest_crops=False, suggest_brighter=True)
+    assert [eta for step, _, eta in times if step == 'faces'] == [None] * 4
+    assert [eta for step, _, eta in times if step != 'faces'] == [None, '30s', '20s', '10s']
+
+
+def test_the_remaining_time_is_for_the_new_photos(near, client, times):
+    up_to_rank(client, near, topn=2)
+    start(client, 'finish', near, suggest_brighter=True)
+    choose(client, topn=4)
+    times.clear()
+    start(client, 'finish', near)
+    # Two are new. The first one took 2 seconds, and one first look and two others are left.
+    assert times[:4] == [('faces', '1/4', None), ('faces', '2/4', None), ('faces', '3/4', None),
+                         ('faces', '4/4', '4s')]
+    # The third one took 10 seconds, as much as a first look of 20: (2 + 2 + 20) / 3 * 0.5.
+    assert [eta for *_, eta in times[4:]] == ['2s', '2s', '2s', '4s']
+
+
+def test_the_remaining_time_with_both_kinds(folder, client, times):
+    """The two photos with distant people are looked at twice more, and one other once."""
+    up_to_rank(client, folder)
+    start(client, 'finish', folder, suggest_crops=True, suggest_brighter=True)
+    steps = [step for step, *_ in times]
+    assert steps.count('faces') == 4 and steps.count('crops') == 2
+    assert times[-1][1] == '2/2' and times[-1][2] is not None
+
+
+def test_no_remaining_time_until_there_is_a_pace():
+    pace = app._Pace(at_once=3)
+    for look in (1, 0, 1, 1):
+        pace.next(look)
+        assert pace.eta(100) == ''
+    pace.next(1)
+    assert pace.eta(0) == ' · ETA 0s' and pace.done == 3
 
 
 def test_crops_can_be_accepted_during_the_search(folder, client, held, one_at_a_time):
