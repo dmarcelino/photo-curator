@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Measures every photo in a folder, labels and groups the photos, and selects the best ones, while keeping enough information about the others for a different selection later.
+Measures every photo in the chosen date range of a folder, labels and groups the photos, and selects the best ones, while keeping enough information about the others for a different selection later.
 
 ## Requirements
 
 ### Requirement: Every photo is measured
-The app SHALL measure and score every readable photo in the folder, also when its label or the current settings leave it out of the selection.
+The app SHALL measure and score every readable photo in the date range, also when its label or the other settings leave it out of the selection. Without a chosen range, that is every readable photo in the folder.
 
 #### Scenario: Blurry photo
 - **WHEN** a folder with a blurry photo is culled, deduped and ranked
@@ -20,6 +20,10 @@ The app SHALL measure and score every readable photo in the folder, also when it
 #### Scenario: Unreadable photo
 - **WHEN** a photo can't be read
 - **THEN** the other photos are processed, the result names the unreadable one, and the next run tries it again
+
+#### Scenario: Photo outside the range
+- **WHEN** a folder is culled, deduped and ranked with a date range, and a photo was taken before it
+- **THEN** the photo is not measured and has no score
 
 ### Requirement: Standard selection
 The standard selection SHALL contain the TOP N photos by weighted score, without blurry photos, with only the best photo of each group of similar photos, and only of the chosen file type and RAW+JPG setting.
@@ -65,6 +69,10 @@ For every photo in the folder, the result of a command line run SHALL say whethe
 #### Scenario: Another photo represents a group
 - **WHEN** People Coverage chooses another photo of a group than the standard selection would
 - **THEN** the other photos of the group name the chosen one as the photo that represents them
+
+#### Scenario: Outside the dates
+- **WHEN** a run with a date range skips a photo that was taken at another time, and one without a date
+- **THEN** the reason of both is that they are outside the dates, and the result says which one has no date
 
 ### Requirement: Saved measurements are reused
 The app SHALL save what it measured and reuse it for as long as the photo's content and the way of measuring are the same, also with other settings, after a restart, and between the page and the command line.

@@ -7,14 +7,14 @@ Finds the faces in a photo folder and groups them into anonymous people, so that
 ## Requirements
 
 ### Requirement: Finding faces
-The app SHALL look for faces in every readable photo of the folder, whatever its tier, group, file type or score, when the user starts People.
+The app SHALL look for faces in every readable photo in the date range, whatever its tier, group, file type or score, when the user starts People. Without a chosen range, that is every readable photo of the folder.
 
 #### Scenario: Blurry photos and duplicates
 - **WHEN** the user runs Cull and Dedup and then starts People
 - **THEN** faces in blurry photos and in duplicates are found too
 
 #### Scenario: People without earlier steps
-- **WHEN** the user starts People for a folder that was never culled
+- **WHEN** the user starts People for a folder that was never culled, without choosing a range
 - **THEN** it works on all readable photos of the folder
 
 #### Scenario: Photo without faces
@@ -24,6 +24,10 @@ The app SHALL look for faces in every readable photo of the folder, whatever its
 #### Scenario: Unreadable photo
 - **WHEN** a photo can't be read
 - **THEN** the other photos are processed and the status says how many could not be read
+
+#### Scenario: Two events with different guests
+- **WHEN** a folder has photos of a lunch and of a dinner, and People runs with the range of the lunch
+- **THEN** only the people in the photos of the lunch are shown
 
 ### Requirement: Grouping faces into people
 The app SHALL group similar faces of one folder into people. The same faces and settings SHALL always give the same groups.
