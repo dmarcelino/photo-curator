@@ -1016,14 +1016,14 @@ def ranking():
 
 def run_rank(folder, ftype='all', pair='both', model=None, selected=None):
     """With the loaded model of faces.CURRENT, it also finds out what People Coverage
-    needs."""
+    needs. Whoever starts it resets `cancel` before."""
     s = state['rank']
     with _ranking_lock:
-        s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-                  'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
-                  'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(),
-                  'search': _no_search(), 'cull_changed': False, 'complete': False,
-                  'src_folder': str(folder), 'range': _range_for('rank', folder, selected)})
+        s.update({'running': True, 'progress': 0, 'status': 'Preparing…', 'scores': [],
+                  'left_out': [], 'total': 0, 'people': None, 'covered': None, 'photos': {},
+                  'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
+                  'cull_changed': False, 'complete': False, 'src_folder': str(folder),
+                  'range': _range_for('rank', folder, selected)})
         state['excluded'], state['taken_out'] = set(), set()
     clock = _Clock()
     try:
@@ -3587,6 +3587,9 @@ def api_run(step):
         refused = _take_options(data)
         if refused:
             return jsonify({'error': refused}), 400
+        # Not in run_rank(): the user can press Stop while the model is loaded, or while
+        # run_rank() waits for _ranking_lock.
+        state['rank']['cancel'] = False
         try:
             model = models.load(faces.CURRENT) if state['people_coverage'] else None
         except ModelError:

@@ -1,10 +1,12 @@
 """Rank starts, and empties the last ranking, while a request is reading it."""
 
 import threading
+import time
 
 import pytest
 from PIL import Image
 
+from curator import models
 from test_crops_page import accept, folder, god_mode
 from test_people_coverage_page import choose, names
 
@@ -62,3 +64,38 @@ def test_an_export_keeps_the_accepted_crops(ranked, folder, client, export, tmp_
     (exported,) = (tmp_path / 'out').glob('*/*_far1.jpg')
     with Image.open(folder / 'far1.png') as whole, Image.open(exported) as cropped:
         assert cropped.width < whole.width and cropped.height < whole.height
+
+
+# ------------------------------------------------------------------------- Stop at the start
+
+def stopped(client):
+    """Whether Rank ended because of Stop."""
+    deadline = time.monotonic() + 30
+    while client.get('/api/progress/rank').json['running']:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    return client.get('/api/progress/rank').json['status'].startswith('Stopped')
+
+
+def test_stop_while_rank_waits_for_a_request(ranked, folder, client, app):
+    with app._ranking_lock:                  # as if a request was reading the last ranking
+        assert client.post('/api/run/rank', json={'folder': str(folder)}).json == {'ok': True}
+        assert client.post('/api/stop/rank').json == {'ok': True}
+    assert stopped(client)
+
+
+def test_stop_while_rank_loads_the_model(ranked, folder, client, monkeypatch):
+    load = models.load
+
+    def slowly(entry):
+        assert client.post('/api/stop/rank').json == {'ok': True}
+        return load(entry)
+    monkeypatch.setattr(models, 'load', slowly)
+    assert client.post('/api/run/rank', json={'folder': str(folder)}).json == {'ok': True}
+    assert stopped(client)
+
+
+def test_rank_after_a_stopped_one(ranked, folder, client, app):
+    app.state['rank']['cancel'] = True
+    assert client.post('/api/run/rank', json={'folder': str(folder)}).json == {'ok': True}
+    assert not stopped(client)
