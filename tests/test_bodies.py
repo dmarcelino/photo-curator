@@ -9,8 +9,9 @@ from PIL import Image
 
 from curator import bodies, faces, images, models
 from curator.measure import UNREADABLE
-from curator.pipeline import Analysis, Settings, Stopped
+from curator.pipeline import Analysis, Settings
 from curator.store import open_store
+from curator.workers import Stopped
 
 # ------------------------------------------------------------------------ the network
 
@@ -103,7 +104,7 @@ FAR = a_face('someone', (0.45, 0.3, 0.05, 0.06), 60)
 
 
 def look(folder, model, watch=lambda *progress: None, found=None):
-    """Look for bodies like Rank does. Returns the suggestions and the problems."""
+    """Look for bodies like Finish does. Returns the suggestions and the problems."""
     with open_store() as store:
         analysis, suggested = Analysis(store, folder, Settings()), {}
         found = found or {name: [] if name == 'view.png' else [FAR] for name in analysis.photos}

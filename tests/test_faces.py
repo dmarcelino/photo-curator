@@ -1,5 +1,6 @@
 """Finding faces: the adapter for the real models, and what is saved for a photo."""
 
+import dataclasses
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -8,13 +9,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from fake_faces import ColourModel, a_face, drawn_face, entry, face_photo
+from fake_faces import ColourModel, a_face, drawn_face, entry, face_photo, finder_entry
 from helpers import blurred, raw_photo, save, scene
 from PIL import Image, ImageFilter
 
 from curator import faces, images, models
 from curator.measure import CHANGED, UNREADABLE
-from curator.pipeline import Analysis, Settings, Stopped, run
+from curator.pipeline import Analysis, Settings, run
+from curator.workers import Stopped
 from curator.store import default_data_folder, open_store
 
 
@@ -51,15 +53,23 @@ def test_faces_are_saved_without_loss():
     assert faces.from_saved([]) == []
 
 
+def test_a_face_without_a_description():
+    face = dataclasses.replace(a_face('someone'), vector=None)
+    values = faces._to_saved(face)
+    assert set(values) == {'box', 'landmarks', 'pixels', 'confidence'}
+    assert faces.from_saved([values]) == [face]
+
+
 # ------------------------------------------------------------------- the real models
 
 @pytest.fixture(scope='module')
 def real_contents():
-    """The files of the current models, from where the app has them, or from the
-    folder in PHOTOCURATOR_TEST_MODELS."""
+    """The files of the current models: those that are part of the app, and the others from
+    where the app has them, or from the folder in PHOTOCURATOR_TEST_MODELS."""
     folder = Path(os.environ.get('PHOTOCURATOR_TEST_MODELS') or default_data_folder() / 'models')
     try:
-        return {f.name: (folder / f.name).read_bytes() for f in faces.CURRENT.files}
+        return {f.name: ((models.INCLUDED if f.included else folder) / f.name).read_bytes()
+                for f in faces.CURRENT.files}
     except OSError:
         pytest.skip(f'the models are not installed in {folder}')
 
@@ -67,9 +77,57 @@ def real_contents():
 @pytest.fixture
 def real_model(real_contents):
     models.models_folder().mkdir(parents=True)
-    for name, content in real_contents.items():
-        (models.models_folder() / name).write_bytes(content)
+    for file in faces.CURRENT.files:
+        if not file.included:
+            (models.models_folder() / file.name).write_bytes(real_contents[file.name])
     return models.load(faces.CURRENT)
+
+
+def drawn_photos():
+    """Photos (BGR) with no face, faces of several sizes, and one that is cut off."""
+    for i in range(6):
+        photo = scene(i, (1600 - 150 * i, 1200))
+        for n in range(i % 4):
+            photo.paste(drawn_face(150 + 60 * i), (20 + 450 * n % 1000, 50 + 100 * n))
+        if i == 5:
+            photo.paste(drawn_face(400), (-120, 300))
+        yield cv2.cvtColor(np.asarray(photo), cv2.COLOR_RGB2BGR)
+
+
+def test_what_is_saved_about_faces_keeps_its_name():
+    """Or the face data and the ignored people of everybody would be lost."""
+    assert faces.CURRENT.step == 'faces:yunet-2026may+sface-2021dec'
+    assert faces.CURRENT.version == 1 and faces.CURRENT.sharpness_version == 1002
+    assert faces.FINDER.step == 'faces:found:yunet-2026may'
+
+
+def compare_with_the_finder(model):
+    finder, count = models.load(faces.FINDER), 0
+    for photo in drawn_photos():
+        found, described = finder(photo), model(photo)
+        assert all(face.vector is None for face in found)
+        assert all(face.vector.shape == (128,) for face in described)
+        assert [faces._to_saved(face) for face in found] == [
+            faces._to_saved(dataclasses.replace(face, vector=None)) for face in described]
+        count += len(found)
+    assert count >= 6 and faces.FINDER.smallest == faces.CURRENT.smallest
+
+
+def test_only_finding_faces_finds_the_same(monkeypatch):
+    """The finder is part of the app, so this needs nothing that has to be installed."""
+    class Recogniser:
+        def setInput(self, face):
+            pass
+
+        def forward(self):
+            return np.ones((1, 128), np.float32)
+    monkeypatch.setattr(cv2.dnn, 'readNetFromONNX', lambda content: Recogniser())
+    contents = {f.name: models._read_included(f) if f.included else b'' for f in faces.CURRENT.files}
+    compare_with_the_finder(faces.CURRENT.load(contents))
+
+
+def test_only_finding_faces_finds_the_same_as_the_real_models(real_model):
+    compare_with_the_finder(real_model)
 
 
 @pytest.mark.parametrize('size', [(4000, 3000), (3000, 4000), (641, 333), (50, 40), (3000, 20), (1, 1)])
@@ -143,6 +201,11 @@ def test_only_one_thread_is_in_the_model(monkeypatch):
     monkeypatch.setattr(cv2.FaceDetectorYN, 'create', Detector)
     monkeypatch.setattr(cv2.dnn, 'readNetFromONNX', lambda content: None)
     model = faces.YUNET_SFACE.load({f.name: b'model' for f in faces.YUNET_SFACE.files})
+    with ThreadPoolExecutor(8) as pool:
+        assert list(pool.map(model, [np.zeros((30, 40, 3), np.uint8)] * 24)) == [[]] * 24
+    assert most == [1] * 24
+    most.clear()
+    model = faces.YUNET.load({f.name: b'model' for f in faces.YUNET.files})
     with ThreadPoolExecutor(8) as pool:
         assert list(pool.map(model, [np.zeros((30, 40, 3), np.uint8)] * 24)) == [[]] * 24
     assert most == [1] * 24
@@ -246,6 +309,80 @@ def test_a_model_that_fails_for_one_photo(folder, one_at_a_time):
         return colours(bgr)
     found, problems = find(folder, fail_once)
     assert set(found) == {'nobody.png', 'red.png'} and problems == {'both.png': UNREADABLE}
+
+
+# --------------------------------------------------- where faces are, to look for crops
+
+def find_places(folder, model, watch=lambda *progress: None, **changes):
+    """{name: number of faces} of a search that doesn't describe them."""
+    found = {}
+    with open_store() as store:
+        analysis = Analysis(store, folder, Settings())
+        try:
+            analysis.where_faces_are(finder_entry(model, **changes),
+                                     finder_entry(model).load({}), found, watch)
+        except Stopped:
+            pass
+    assert all(face.pixels and face.box for those in found.values() for face in those)
+    return {name: len(those) for name, those in found.items()}
+
+
+@pytest.fixture
+def current(monkeypatch):
+    monkeypatch.setattr(faces, 'CURRENT', entry())
+
+
+def saved_steps():
+    with open_store() as store:
+        return dict(store._query('SELECT step, count(*) FROM measurement GROUP BY step'))
+
+
+def test_faces_that_people_found_are_used(folder, current, monkeypatch):
+    find(folder, ColourModel())
+    monkeypatch.setattr(images, 'imread_bgr', None)
+    model = ColourModel()
+    assert find_places(folder, model) == EXPECTED and model.calls == 0
+    assert saved_steps() == {'faces:colours': 3}
+
+
+def test_only_faces_of_the_current_version_are_used(folder, current):
+    find(folder, ColourModel(), version=2)
+    model = ColourModel()
+    assert find_places(folder, model) == EXPECTED and model.calls == 3
+
+
+def test_a_second_search_decodes_nothing_and_saves_no_description(folder, current, monkeypatch):
+    model = ColourModel()
+    assert find_places(folder, model) == EXPECTED and model.calls == 3
+    with open_store() as store:
+        saved = store._query('SELECT step, "values" FROM measurement')
+    assert {step for step, _ in saved} == {'faces:found:colours'} and len(saved) == 3
+    assert not any('vector' in values for _, values in saved)
+    monkeypatch.setattr(images, 'imread_bgr', None)
+    assert find_places(folder, model) == EXPECTED and model.calls == 3
+
+
+def test_a_stopped_search_continues_after_people(folder, current, one_at_a_time):
+    """One photo each from People, from the search that was stopped, and from the next."""
+    def stop_after(count):
+        def watch(done, total, photo):
+            if done == count:
+                raise Stopped
+        return watch
+    find(folder, ColourModel(), stop_after(1))
+    model = ColourModel()
+    find_places(folder, model, stop_after(2))
+    assert model.calls == 1
+    assert find_places(folder, model) == EXPECTED and model.calls == 2
+    assert saved_steps() == {'faces:colours': 1, 'faces:found:colours': 2}
+
+
+def test_people_after_a_search_for_crops_describes_the_faces(folder, current):
+    find_places(folder, ColourModel())
+    model, found = ColourModel(), {}
+    with open_store() as store:
+        Analysis(store, folder, Settings()).people(entry(), model, found, lambda *progress: None)
+    assert model.calls == 3 and all(f.vector is not None for those in found.values() for f in those)
 
 
 # --------------------------------------------------------------- how sharp a face is

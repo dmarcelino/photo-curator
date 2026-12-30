@@ -607,3 +607,17 @@ class Store:
 
 def _folder_key(folder):
     return _to_db(os.path.realpath(folder))
+
+
+def delete_measured(prefix):
+    """Delete what steps whose name starts with `prefix` measured, if there is saved data at
+    all: opening it would create it. Returns how many there were."""
+    if not (data_folder() / FILE_NAME).exists():
+        return 0
+    with open_store() as store:
+        return store.delete_measurements(prefix)
+
+
+def damaged_files():
+    """The damaged files that were kept, and can still contain anything."""
+    return sorted(data_folder().glob('*-damaged-*.db'))

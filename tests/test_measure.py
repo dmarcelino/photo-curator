@@ -12,8 +12,9 @@ import pytest
 from helpers import RAW_SAMPLE, blurred, raw_photo, save, scene
 
 from curator import images, measure
-from curator.pipeline import Settings, Stopped, run
+from curator.pipeline import Settings, run
 from curator.store import Photo, open_store
+from curator.workers import Stopped
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -230,11 +231,11 @@ def test_a_stopped_run_continues(folder, steps, one_at_a_time):
 
 _RUN = '''
 import json, os, sys
-from curator import images, pipeline
+from curator import images, pipeline, workers
 from curator.pipeline import Settings, run
 from curator.store import open_store
 if sys.argv[2]:
-    pipeline.photos_at_once = lambda: 1
+    workers.photos_at_once = lambda: 1
 read = images.imread_bgr
 def read_or_die(path, *options):
     if sys.argv[2] and path.endswith(sys.argv[2]):

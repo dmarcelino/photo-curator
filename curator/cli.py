@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import platform
-import shutil
 import signal
 import sys
 import time
@@ -20,9 +19,10 @@ from . import __version__, bodies, faces, folders, images, models
 from .decide import weighted_overall
 from .export import PROFILES, export_photos, output_problem
 from .folders import folder_problem
-from .models import ModelError
-from .pipeline import DEFAULT_WEIGHTS, Settings, Stopped, run
-from .store import FILE_NAME, StoreError, data_folder, notice, open_store
+from .models import IncludedError, ModelError
+from .pipeline import DEFAULT_WEIGHTS, Settings, run
+from .store import StoreError, damaged_files, data_folder, delete_measured, notice, open_store
+from .workers import Stopped
 
 OK, FAILED, MISUSED, INCOMPLETE, INTERRUPTED = 0, 1, 2, 3, 130
 
@@ -138,8 +138,7 @@ def _parser():
                             *faces.CURRENT.alike_range, faces.CURRENT.alike))
     p.add_argument('--suggest-crops', action='store_true',
                    help='say which of the selected photos could get a closer crop, to review '
-                        'them on the page; needs people recognition and the model for crop '
-                        'suggestions (see: models)')
+                        'them on the page')
     p.add_argument('--json', action='store_true', help='write the complete result as JSON')
     p.set_defaults(function=_run)
 
@@ -150,23 +149,25 @@ def _parser():
 
     p = commands.add_parser(
         'models', help='install or remove what optional features need',
-        description='Install or remove people recognition, and the model for crop suggestions. '
-                    'Both are optional.')
+        description='Install people recognition, which is optional, or remove it. What crop '
+                    'suggestions need is part of Photo Curator, so only their data can be '
+                    'removed.')
     actions = p.add_subparsers(dest='action', metavar='ACTION')
     actions.required = True
     p = actions.add_parser(
-        'install', help='download and check the model files',
-        description='Download the model files of people recognition or for crop suggestions, and '
-                    'check them. This is the only command that needs a network connection.')
-    p.add_argument('models', choices=['people', 'crops'], help='what to install')
+        'install', help='download and check the model file',
+        description='Download the model file of people recognition, and check it. This is the '
+                    'only command that needs a network connection.')
+    p.add_argument('models', choices=['people'], help='what to install')
     p.add_argument('--from', dest='source', metavar='FOLDER',
-                   help='use the files in this folder instead of downloading them')
+                   help='use the file in this folder instead of downloading it')
     p.set_defaults(function=_install)
     p = actions.add_parser(
-        'remove', help='delete the model files and what was measured with them',
-        description='people: delete the model files of people recognition, all saved face data '
-                    'and the face thumbnails. crops: delete the model for crop suggestions and '
-                    'where it found bodies. Everything else is kept, also the crops you accepted.')
+        'remove', help='delete installed model files and what was measured with them',
+        description='people: delete the model file of people recognition, all saved face data '
+                    'and the face thumbnails. crops: delete where faces and bodies were found '
+                    'for crop suggestions. Everything else is kept, also the crops you accepted '
+                    'and the models that are part of Photo Curator.')
     p.add_argument('models', choices=['people', 'crops'], help='what to remove')
     p.set_defaults(function=_remove)
     return parser
@@ -201,18 +202,24 @@ class _Interrupt:
 class _Progress:
     """One line that changes in a terminal; elsewhere a line per step, and one
     every ten seconds."""
+    DOWNLOAD = 'download'
 
     def __init__(self):
         self._live = sys.stderr.isatty()
         self._step, self._next, self._width = None, 0, 0
 
     def show(self, step, done, total, name):
+        self._show(step, f'{STEPS[step]} {done + 1}/{total}', f' · {printable(name)}')
+
+    def show_download(self, done, total):
+        self._show(self.DOWNLOAD, f'{done * 100 // total}% of {models.megabytes(total)}')
+
+    def _show(self, step, text, more=''):
         now = time.monotonic()
         if step == self._step and now < self._next:
             return
-        text = f'{STEPS[step]} {done + 1}/{total}'
         if self._live:
-            text = f'{text} · {printable(name)}'[:78]
+            text = (text + more)[:78]
             print('\r' + text.ljust(self._width), end='', file=sys.stderr, flush=True)
             self._width = len(text)
         else:
@@ -271,19 +278,17 @@ def _run(args):
         document['warnings'].append(text)
         say(text)
 
-    loaded, missing = [], {}
-    for entry, needed in ((faces.CURRENT, settings.people_coverage or settings.suggest_crops),
-                          (bodies.CURRENT, settings.suggest_crops)):
+    loaded, problems = [], []
+    for what, entry, needed in (
+            ('People Coverage', faces.CURRENT, settings.people_coverage),
+            ('Crop suggestions', faces.FINDER, settings.suggest_crops),
+            ('Crop suggestions', bodies.CURRENT, settings.suggest_crops)):
         try:
             loaded.append(models.load(entry) if needed else None)
         except ModelError as error:
-            missing[entry] = f'{error}. Install it with: {entry.install}'
-    if missing:
-        needed = [what for what, on in (
-            ('People Coverage', settings.people_coverage and faces.CURRENT in missing),
-            ('Crop suggestions', settings.suggest_crops)) if on]
-        return _finish(args, document, FAILED, 'failed', (
-            f"{' and '.join(needed)} can't be used: {'. And '.join(missing.values())}"))
+            problems.append(f"{what} can't be used: {_with_advice(error)}")
+    if problems:
+        return _finish(args, document, FAILED, 'failed', ' '.join(problems))
 
     interrupt, progress = _Interrupt(), _Progress()
     try:
@@ -311,6 +316,12 @@ def _run(args):
     finally:
         interrupt.restore()
     return _finish(args, document, code, outcome, message)
+
+
+def _with_advice(error):
+    """Why People Coverage or crop suggestions can't be used, and what to do about it."""
+    return (f'{error}.' if isinstance(error, IncludedError)
+            else f'{error}. Install it with: {faces.CURRENT.install}')
 
 
 def _finish(args, document, code, outcome, message):
@@ -465,17 +476,17 @@ def _checks():
         text = str(error)
         folder = str(data_folder())
         yield 'Data folder', 'failed', text if folder in text else f'{folder}: {text}'
-    for name, entry in (('People recognition', faces.CURRENT),
-                        ('Crop suggestions', bodies.CURRENT)):
-        try:
-            if not models.is_installed(entry):
-                yield name, 'ok', f'not installed. It is optional. Install it with: {entry.install}'
-            elif entry is bodies.CURRENT and not _has_people_recognition():
-                yield name, 'ok', f'installed, but not usable yet. {_needs_people()}'
-            else:
-                yield name, 'ok', 'installed'
-        except ModelError as error:
-            yield name, 'warning', f"can't be used: {error}. Install it again with: {entry.install}"
+    try:
+        yield 'People recognition', 'ok', 'installed' if models.is_installed(faces.CURRENT) else (
+            f'not installed. It is optional. Install it with: {faces.CURRENT.install}')
+    except ModelError as error:
+        yield 'People recognition', 'warning', f"can't be used: {_with_advice(error)}"
+    try:
+        for entry in (faces.FINDER, bodies.CURRENT):
+            models.is_installed(entry)
+        yield 'Crop suggestions', 'ok', 'can be used'
+    except ModelError as error:
+        yield 'Crop suggestions', 'warning', f"can't be used: {_with_advice(error)}"
 
 
 def _doctor(args):
@@ -492,51 +503,42 @@ def _doctor(args):
 # --------------------------------------------------------------------------- #
 #  models
 # --------------------------------------------------------------------------- #
-def _has_people_recognition():
-    try:
-        return models.is_installed(faces.CURRENT)
-    except ModelError:
-        return False
-
-
-def _needs_people():
-    return ('Crop suggestions also need people recognition. Install it with: '
-            + faces.CURRENT.install)
-
-
 def _install(args):
-    crops, source = args.models == 'crops', args.source
-    entry = bodies.CURRENT if crops else faces.CURRENT
-
-    def say_what_is_missing():
-        if crops and not _has_people_recognition():
-            say(_needs_people())
+    entry, source = faces.CURRENT, args.source
     if source is not None and not os.path.isdir(source):
         say(f'The folder does not exist: {source}')
         return MISUSED
+    try:
+        models.is_installed(entry)
+    except IncludedError as error:
+        say(f'{error}. Nothing was downloaded.')
+        return FAILED
+    except ModelError:
+        pass                                     # this is what installing repairs
     needed = models.missing(entry)
     if not needed:
         say(f'Already installed in {models.models_folder()}. Nothing was downloaded.')
-        say_what_is_missing()
         return OK
-    say(('Crop suggestions need this file, ' if crops else 'People recognition needs these files, ')
-        + f'{models.megabytes(sum(file.size for file in needed))} in total:')
+    say(f'People recognition needs {"this file" if len(needed) == 1 else "these files"}, '
+        f'{models.megabytes(sum(file.size for file in needed))} in total:')
     for file in needed:
         say(f'  {file.title}. Licence: {file.licence}. '
             f'{file.name} ({models.megabytes(file.size)}), from {source or file.url}')
     again = 'To try again, run the same command' + (
-        '.' if source else ', or download the files yourself and add: --from FOLDER')
+        '.' if source else ', or download what is missing yourself and add: --from FOLDER')
+    progress = _Progress()
     try:
-        models.install(entry, source, say)
-        say(f'Installed in {models.models_folder()}.'
-            + ('' if crops else ' The People view on the page can use it now.'))
-        say_what_is_missing()
+        models.install(entry, source, say, progress.show_download)
+        progress.clear()
+        say(f'Installed in {models.models_folder()}. The People view on the page can use it now.')
         return OK
     except ModelError as error:
+        progress.clear()
         say(f'{error}.')
         say(again)
         return FAILED
     except KeyboardInterrupt:
+        progress.clear()
         say('Stopped. Nothing incomplete was installed.')
         say(again)
         return INTERRUPTED
@@ -555,41 +557,30 @@ def _remove(args):
             problems.append(_text_of(error))
 
     if args.models == 'crops':
-        entry, data, memory, others = (bodies.CURRENT, 'body data', 'bodies',
-                                       'the crops you accepted')
-        attempt('the model file', lambda: models.remove(entry))
-        attempt('the body data', lambda: _delete_measurements(bodies.STEP_PREFIX))
+        nothing, data, memory, others = (
+            'crops were not looked for', 'data about where people are', 'where people are',
+            'the crops you accepted')
+        attempt('the model file of an earlier version', lambda: models.remove(bodies.CURRENT))
+        attempt('where faces were found for crops', lambda: delete_measured(faces.FOUND_PREFIX))
+        attempt('where bodies were found', lambda: delete_measured(bodies.STEP_PREFIX))
     else:
-        entry, data, memory, others = (faces.CURRENT, 'face data', 'faces',
-                                       'the tiers you set by hand')
-        attempt('the model files', lambda: models.remove(entry))
-        attempt('the face data', lambda: _delete_measurements(faces.STEP_PREFIX))
-        attempt('the face thumbnails', _delete_face_thumbnails)
+        nothing, data, memory, others = (
+            f'{faces.CURRENT.name} is not installed, and there is no face data', 'face data',
+            'faces', 'the tiers you set by hand')
+        attempt('the model files', lambda: models.remove(faces.CURRENT))
+        attempt('the face data', lambda: delete_measured(faces.STEP_PREFIX))
+        attempt('the face thumbnails', folders.delete_face_thumbnails)
     if deleted:
         say(f'Deleted: {", ".join(deleted)}. Everything else was kept, such as {others}.')
         say(f'If Photo Curator is running, quit it: it can still have {memory} in memory.')
     elif not problems:
-        say(f'There was nothing to delete: {entry.name} is not installed, and there is no {data}.')
-    for kept in sorted(data_folder().glob('*-damaged-*.db')):
+        say(f'There was nothing to delete: {nothing}.')
+    for kept in damaged_files():
         say(f'This damaged file was kept and can contain {data}. Delete it if you do not need '
             f'it: {kept}')
     for problem in problems:
         say(f'Not everything could be deleted: {problem}')
     return FAILED if problems else OK
-
-
-def _delete_measurements(prefix):
-    if not (data_folder() / FILE_NAME).exists():       # opening it would create it
-        return False
-    with open_store() as store:
-        return store.delete_measurements(prefix)
-
-
-def _delete_face_thumbnails():
-    if not folders.FACE_DIR.exists():
-        return False
-    shutil.rmtree(folders.FACE_DIR)
-    return True
 
 
 # --------------------------------------------------------------------------- #

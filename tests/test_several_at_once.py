@@ -16,9 +16,10 @@ import pytest
 from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene, snapshot
 
-from curator import cli, images, measure, pipeline
-from curator.pipeline import Analysis, Settings, Stopped, photos_at_once, run
+from curator import cli, images, measure, pipeline, workers
+from curator.pipeline import Analysis, Settings, run
 from curator.store import FILE_NAME, Store, StoreError, data_folder, open_store
+from curator.workers import Stopped, photos_at_once
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,7 +31,7 @@ def ignore(*progress):
 @pytest.fixture
 def at_once(monkeypatch):
     def arrange(count):
-        monkeypatch.setattr(pipeline, 'photos_at_once', lambda: count)
+        monkeypatch.setattr(workers, 'photos_at_once', lambda: count)
     return arrange
 
 
@@ -62,7 +63,7 @@ def test_how_many(monkeypatch, cores, expected):
     assert photos_at_once() == expected
 
 
-class Pool(pipeline.ThreadPoolExecutor):
+class Pool(workers.ThreadPoolExecutor):
     """Counts the photos that were handed to the workers."""
     taken_on = 0
 
@@ -71,9 +72,9 @@ class Pool(pipeline.ThreadPoolExecutor):
         return super().submit(*args)
 
 
-@pytest.mark.parametrize('workers, most', [(1, 1), (2, 4), (8, 16)])
-def test_no_more_photos_are_taken_on_than_allowed(small, monkeypatch, workers, most):
-    monkeypatch.setattr(pipeline, 'ThreadPoolExecutor', Pool)
+@pytest.mark.parametrize('count, most', [(1, 1), (2, 4), (8, 16)])
+def test_no_more_photos_are_taken_on_than_allowed(small, monkeypatch, count, most):
+    monkeypatch.setattr(workers, 'ThreadPoolExecutor', Pool)
     monkeypatch.setattr(Pool, 'taken_on', 0)
     lock, running, highest, ahead, used = threading.Lock(), [], [], [], []
 
@@ -89,10 +90,10 @@ def test_no_more_photos_are_taken_on_than_allowed(small, monkeypatch, workers, m
         ahead.append(Pool.taken_on - len(used))
         used.append(name)
     with open_store() as store:
-        analysis = Analysis(store, small, Settings(), workers)
+        analysis = Analysis(store, small, Settings(), count)
         analysis._for_each(analysis.photos, work, use, ignore)
     assert used == sorted(p.name for p in small.iterdir()) and Pool.taken_on == 40
-    assert max(ahead) == most and max(highest) <= workers
+    assert max(ahead) == most and max(highest) <= count
 
 
 # ---------------------------------------------------------------- in their order
@@ -177,12 +178,12 @@ def test_an_error_in_a_step(small, no_worker_left):
 
 def test_no_thread_for_a_worker(small, monkeypatch, no_worker_left):
     """Only a refusal because the app is being closed counts as Stop."""
-    class Refuses(pipeline.ThreadPoolExecutor):
+    class Refuses(workers.ThreadPoolExecutor):
         def submit(self, work, name):
             if name == '09.jpg':
                 raise RuntimeError("can't start new thread")
             return super().submit(work, name)
-    monkeypatch.setattr(pipeline, 'ThreadPoolExecutor', Refuses)
+    monkeypatch.setattr(workers, 'ThreadPoolExecutor', Refuses)
     with open_store() as store:
         with pytest.raises(RuntimeError, match='new thread'):
             Analysis(store, small, Settings(), 4).cull(ignore)
@@ -222,8 +223,8 @@ def test_another_program_keeps_the_saved_data_locked(small, monkeypatch, no_work
     assert len(saved_steps('cull')) == 40
 
 
-@pytest.mark.parametrize('workers', [1, 8])
-def test_a_failure_to_save(small, cull, app, monkeypatch, at_once, no_worker_left, workers):
+@pytest.mark.parametrize('count', [1, 8])
+def test_a_failure_to_save(small, cull, app, monkeypatch, at_once, no_worker_left, count):
     """The step ends with the message for the first photo that can't be saved."""
     save_measurement = Store.save_measurement
 
@@ -232,7 +233,7 @@ def test_a_failure_to_save(small, cull, app, monkeypatch, at_once, no_worker_lef
             raise StoreError(f'the disk is full at {photo.name}')
         save_measurement(self, photo, step, version, values)
     monkeypatch.setattr(Store, 'save_measurement', fail)
-    at_once(workers)
+    at_once(count)
     app.run_cull(str(small), 1.0, True, False)
     assert app.state['cull']['status'] == 'Error: the disk is full at 05.jpg'
     assert not app.state['cull']['running']
@@ -277,7 +278,7 @@ def everything(samples, place, monkeypatch, model, count):
     """All that a run finds out and saves, as text, so that the order counts too."""
     folder = Path(shutil.copytree(samples, place / 'photos'))
     monkeypatch.setenv('PHOTOCURATOR_DATA', str(place / 'data'))
-    monkeypatch.setattr(pipeline, 'photos_at_once', lambda: count)
+    monkeypatch.setattr(workers, 'photos_at_once', lambda: count)
     progress = []
 
     def watch(step, done, total, photo):
@@ -371,8 +372,8 @@ def test_stop_on_the_page(small, cull, app, monkeypatch, at_once):
 # Slow photos, eight at a time, and what happens when the given one is measured.
 _BUSY = '''
 import os, sys, threading, time
-from curator import cli, images, pipeline
-pipeline.photos_at_once = lambda: 8
+from curator import cli, images, pipeline, workers
+workers.photos_at_once = lambda: 8
 read, lock, calls = images.imread_bgr, threading.Lock(), []
 
 def wrapper(path, *options):

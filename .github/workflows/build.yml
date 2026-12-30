@@ -45,7 +45,7 @@ jobs:
 
       - name: Test
         if: matrix.target == 'mac' || matrix.target == 'windows'
-        run: python packaging/smoke_test.py dist/*
+        run: python packaging/smoke_test.py dist/* --install-people
 
       # Rocky 8 has glibc 2.28, the oldest the README promises to support.
       - name: Test on Rocky Linux 8
@@ -55,7 +55,7 @@ jobs:
           tar -xzf dist/*.tar.gz -C unpacked
           docker run --rm -v "$PWD:/work:ro" rockylinux/rockylinux:8 \
             /work/unpacked/PhotoCurator-Linux/python/bin/python3 \
-            /work/packaging/smoke_test.py /work/unpacked/PhotoCurator-Linux
+            /work/packaging/smoke_test.py /work/unpacked/PhotoCurator-Linux --install-people
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -13,7 +13,8 @@ from fake_faces import ColourModel, a_face, face_photo
 from helpers import blurred, save, scene
 
 from curator import cli, decide, faces, images, measure, models
-from curator.pipeline import Settings, Stopped, run
+from curator.pipeline import Settings, run
+from curator.workers import Stopped
 from curator.store import data_folder, open_store
 
 
@@ -210,7 +211,7 @@ def test_without_the_models(folder, command, monkeypatch):
 
 def test_with_damaged_models(folder, command, monkeypatch):
     models.models_folder().mkdir(parents=True)
-    path = models.models_folder() / faces.CURRENT.files[0].name
+    path = models.models_folder() / faces.CURRENT.files[1].name
     path.write_bytes(b'damaged')
     monkeypatch.setattr(measure, '_STEPS', {})
     code, _, err = command(folder, '--people-coverage')

@@ -7,14 +7,14 @@ Suggests closer crops for photos in which the people are far away, so that the u
 ## Requirements
 
 ### Requirement: Optional crop suggestions
-The app SHALL suggest crops only if the user switches this on in Rank or in `run`. It SHALL be off by default. Suggestions SHALL NOT change any tier, group, score or the selection.
+The app SHALL suggest crops only if the user switches this on in Finish or in `run`. It SHALL be off by default. Suggestions SHALL NOT change any tier, group, score or the selection.
 
 #### Scenario: Switched off
-- **WHEN** the user ranks a folder without the switch
+- **WHEN** the user ranks a folder and opens Finish without switching suggestions on
 - **THEN** no photo has a suggestion, and nothing is measured for suggestions
 
 #### Scenario: Same selection
-- **WHEN** the same folder is ranked with and without the switch, and the other settings are the same
+- **WHEN** the same folder is ranked and finished with and without suggestions, and the other settings are the same
 - **THEN** the TOP N is the same
 
 #### Scenario: Model is not installed
@@ -105,10 +105,10 @@ A vertical suggestion SHALL include the people right next to the main people, al
 - **THEN** only those right next to the main person count as next to them
 
 ### Requirement: Comparing and accepting
-The page SHALL mark the photos of the TOP N that have a suggestion, say how many there are, and show the whole photo next to its suggestions. A crop SHALL only be used after the user accepts it, and the user SHALL be able to undo it with one action.
+In Finish, the page SHALL mark the photos of the TOP N that have a suggestion, say how many there are, and show the whole photo next to its suggestions. A crop SHALL only be used after the user accepts it, and the user SHALL be able to undo it with one action.
 
 #### Scenario: Comparing
-- **WHEN** the user opens a photo that has two suggestions
+- **WHEN** the user opens a photo that has two suggestions in Finish
 - **THEN** the whole photo and both crops are shown next to each other, and none of the crops is accepted
 
 #### Scenario: Going through the suggestions
@@ -117,7 +117,7 @@ The page SHALL mark the photos of the TOP N that have a suggestion, say how many
 
 #### Scenario: Accepting
 - **WHEN** the user accepts a suggestion
-- **THEN** the TOP N shows the photo as cropped, with a label that says so
+- **THEN** Finish shows the photo as cropped, with a label that says so
 
 #### Scenario: Undo
 - **WHEN** the user undoes a crop
@@ -131,7 +131,7 @@ The page SHALL mark the photos of the TOP N that have a suggestion, say how many
 The app SHALL save each accepted crop for the photo in its folder, and use it after a restart, also if suggestions are switched off or the models were removed. It SHALL NOT change an accepted crop by itself.
 
 #### Scenario: Restart
-- **WHEN** the user accepts a crop, restarts the app and ranks the folder without the switch
+- **WHEN** the user accepts a crop, restarts the app, ranks the folder and opens Finish without switching suggestions on
 - **THEN** the photo is still shown as cropped, and the crop can be undone
 
 #### Scenario: Renamed photo
@@ -154,7 +154,7 @@ The app SHALL look for bodies only in photos with distant people, save the resul
 - **THEN** no photo is decoded for them, and the suggestions are the same
 
 #### Scenario: Stopped run
-- **WHEN** the user stops Rank while it looks for bodies, and starts it again
+- **WHEN** the user stops the search in Finish, or `run`, while it looks for bodies, and starts it again
 - **THEN** it continues with the photos that are not done yet
 
 #### Scenario: Unreadable photo

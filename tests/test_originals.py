@@ -135,14 +135,15 @@ def test_ignoring_people_changes_nothing_and_exports_no_faces(folder, output, cu
 
 
 def test_crops_change_nothing_and_do_not_say_where_people_are(folder, output, cull, dedup, rank,
-                                                              export, client, app, body_model):
+                                                              finish, export, client, app,
+                                                              body_model):
     """There is someone far away in every photo, and one of the suggestions is accepted."""
     before = snapshot(folder)
     face, body = a_face('someone', (0.4567, 0.2, 0.04, 0.06), 180), (0.4321, 0.18, 0.08, 0.5)
     cull(folder), dedup(folder)
     app.state['suggest_crops'] = True
-    rank(folder, model=lambda bgr: [face], body_model=BodyModel(boxes=[body]), for_coverage=False)
-    photos = client.get('/api/progress/rank').json['photos']
+    rank(folder), finish(lambda bgr: [face], BodyModel(boxes=[body]))
+    photos = client.get('/api/progress/finish').json['photos']
     assert len(photos) == 4 and all(p['crops'] for p in photos)
     for crop in photos[0]['crops']:
         assert client.get(crop['image']).status_code == 200

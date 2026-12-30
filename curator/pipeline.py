@@ -6,15 +6,10 @@ three steps. Both get the same result, because everything is decided here and in
 decide.py. It doesn't depend on how many photos are measured at the same time either.
 """
 
-import os
-import threading
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
-from itertools import islice
 from typing import Optional
 
-from . import bodies, crops, decide, faces
+from . import bodies, crops, decide, faces, workers
 from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
@@ -43,83 +38,29 @@ class Settings:
     suggest_crops: bool = False
 
 
-class Stopped(Exception):
-    """The user asked to stop. Everything that was measured is saved."""
-
-
-def photos_at_once():
-    """How many photos are measured at the same time. Half of the processor cores, so
-    that the computer stays usable, and few enough for its memory."""
-    return max(1, min(8, (os.cpu_count() or 1) // 2))
-
-
 class Analysis:
     """What is known about the photos of a folder, filled in by the steps.
 
     Each step calls `watch(done, total, photo)` before it uses what was measured for
-    a photo. That shows the progress, and raises Stopped to end the step."""
+    a photo. That shows the progress, and raises Stopped to end the step.
 
-    def __init__(self, store, folder, settings, at_once=None):
+    With the `photos` of an earlier Analysis, {name: Photo}, it works on those as they were
+    then, and not on what is in the folder by now."""
+
+    def __init__(self, store, folder, settings, at_once=None, photos=None):
         self.store, self.folder, self.settings = store, folder, settings
-        self.at_once = at_once or photos_at_once()
-        self.photos = {p.name: p for p in store.photos(folder, list_images(folder))}
+        self.at_once = at_once or workers.photos_at_once()
+        self.photos = dict(photos) if photos is not None else {
+            p.name: p for p in store.photos(folder, list_images(folder))}
         self.problems = {}           # {name: why it could not be measured}
         self.culled = {}             # {name: what `cull` measured}
         self.marked = set()          # names of culled photos with a tier set by hand
         self.groups = None           # filled by dedup()
 
     def _for_each(self, names, work, use, watch):
-        """Call `work(name)` for several photos at a time, each in a worker thread, and
-        `use(name, its result)` in this thread and in the order of `names`, whichever is
-        ready first. So `work` must not change anything here.
-
-        No worker is left when this ends, also if it is stopped or fails: photos in
-        progress are finished, and the others that were taken on are dropped."""
-        names, failed = list(names), threading.Event()
-
-        def unless_failed(name):
-            # The photos are started in their order, so use() never gets to one that is
-            # skipped here: the result of the one that failed comes first.
-            if failed.is_set():
-                return None
-            try:
-                return work(name)
-            except BaseException:
-                failed.set()
-                raise
-
-        # A few more than there are workers, so that a slow photo keeps none waiting. Not
-        # all, because Python only ends after everything that was handed to the workers.
-        most = 2 * self.at_once if self.at_once > 1 else 1
-        coming, taken_on = iter(names), deque()
-        pool = ThreadPoolExecutor(self.at_once)
-        try:
-            for done, name in enumerate(names):
-                watch(done, len(names), self.photos[name])
-                for other in islice(coming, most - len(taken_on)):
-                    taken_on.append(self._start(pool, unless_failed, other))
-                use(name, self._result(taken_on.popleft()))
-        finally:
-            pool.shutdown(cancel_futures=True)
-
-    @staticmethod
-    def _result(photo):
-        # On Windows, Python can't react to Ctrl-C while it waits for another thread. So
-        # wait a moment at a time, or a second Ctrl-C has no effect before the photo is done.
-        while not photo.done():
-            wait([photo], timeout=0.1)
-        return photo.result()
-
-    @staticmethod
-    def _start(pool, work, name):
-        try:
-            return pool.submit(work, name)
-        except RuntimeError as error:
-            # Only _for_each() shuts down its pool, and not before this. So if no more is
-            # accepted, Python itself is ending, because the app is being closed.
-            if 'cannot schedule new futures' not in str(error):
-                raise
-            raise Stopped from None
+        """workers.for_each(), with a `watch` that gets the photo."""
+        workers.for_each(names, work, use, lambda done, total, name: watch(
+            done, total, self.photos[name]), self.at_once)
 
     def _try(self, name, step, *how):
         """(values, None), or (None, why it could not be measured)."""
@@ -136,7 +77,8 @@ class Analysis:
         return values
 
     def _measure_each(self, names, step, use, watch, *how):
-        """Call `use(name, values or None)` for each photo, in their order."""
+        """Call `use(name, values or None)` for each photo, in their order. For `how`, see
+        measure()."""
         self._for_each(names, lambda name: self._try(name, step, *how),
                        lambda name, tried: use(name, self._values(name, tried)), watch)
 
@@ -210,11 +152,19 @@ class Analysis:
     def people(self, entry, model, found, watch):
         """Find the faces in all photos of the folder, whatever the other steps
         say about them, into the dictionary `found`: {name: its faces}."""
+        self._faces(entry, model, found, watch)
+
+    def where_faces_are(self, entry, model, found, watch):
+        """The same with a model that doesn't describe the faces. For photos in which
+        faces.CURRENT has found them already, it uses those."""
+        self._faces(entry, model, found, watch, (faces.CURRENT.step, faces.CURRENT.version))
+
+    def _faces(self, entry, model, found, watch, *or_saved):
         def use(name, values):
             if values is not None:         # it can be empty: a photo without faces
                 found[name] = faces.from_saved(values)
         self._measure_each(self.photos, entry.step, use, watch, entry.version,
-                           faces.measuring(model))
+                           faces.measuring(model), *or_saved)
 
     def face_sharpness(self, entry, found, sharpness, watch):
         """Measure how sharp the faces in `found` are, into the dictionary
@@ -234,7 +184,7 @@ class Analysis:
         """Look for bodies in the photos whose faces in `found` are of distant people, and
         add their suggestions to the dictionary `suggested`: {name: its Crops}. For the
         page and the command line, whether or not a photo is selected."""
-        smallest = faces.CURRENT.smallest
+        smallest = faces.FINDER.smallest
 
         def use(name, values):
             if values is not None:
@@ -313,10 +263,10 @@ def accepted_crops(photos, boxes):
             for name, box in boxes.items() if name in photos}
 
 
-def run(store, folder, settings, watch, model=None, body_model=None):
+def run(store, folder, settings, watch, model=None, finder=None, body_model=None):
     """All three steps, as God Mode runs them. `watch(step, done, total, photo)`
-    is called as in Analysis. People Coverage and suggestions for crops need the
-    loaded model of faces.CURRENT, and suggestions also that of bodies.CURRENT."""
+    is called as in Analysis. People Coverage needs the loaded `model` of faces.CURRENT,
+    and suggestions for crops those of faces.FINDER and bodies.CURRENT."""
     def step(name):
         return lambda *progress: watch(name, *progress)
 
@@ -334,16 +284,18 @@ def run(store, folder, settings, watch, model=None, body_model=None):
     left_out = [name for name in tiers if name not in set(best)]
     analysis.rank_others(left_out, others, step('others'))
     groups = {name: c.best for name, c in analysis.groups.group_of.items()}
-    covered, problems, found, sharpness = None, dict(analysis.problems), {}, {}
-    if settings.people_coverage or settings.suggest_crops:
-        analysis.people(faces.CURRENT, model, found, step('faces'))
+    covered, problems = None, dict(analysis.problems)
     if settings.people_coverage:
+        found, sharpness = {}, {}
+        analysis.people(faces.CURRENT, model, found, step('faces'))
         analysis.face_sharpness(faces.CURRENT, found, sharpness, step('sharpness'))
         covered, *_ = with_everyone(scores, others, settings.weights, settings.top, groups,
                                     analysis.left_out(sharp_enough), found, sharpness,
                                     settings.alike, analysis.ignored_faces(faces.CURRENT))
+    found, suggested = {}, {}
+    if settings.suggest_crops:
+        analysis.where_faces_are(faces.FINDER, finder, found, step('faces'))
     no_faces = [name for name in analysis.problems if name not in problems]
-    suggested = {}
     if settings.suggest_crops:
         analysis.crops(bodies.CURRENT, body_model, found, suggested, step('bodies'))
     return Result(

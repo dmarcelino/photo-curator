@@ -5,14 +5,15 @@ to `127.0.0.1` and opens a browser tab against it. No data leaves your machine:
 no uploads, no telemetry, no external APIs. The page makes no outbound request,
 and its security policy blocks them.
 
-There is one exception to working offline, and it only happens when you run it:
-`python3 -m curator models install people` downloads two model files for the
-optional people recognition, and `python3 -m curator models install crops` one
-for the optional crop suggestions, from OpenCV's collection on GitHub
-(`media.githubusercontent.com`). The request contains the address of the file and
-the version of Python, and nothing about you, your photos or your folders. As with
-any download, GitHub sees your IP address. With `--from FOLDER`, the commands use
-files that you already have, and make no request.
+There is one exception to working offline, and it only happens when you ask for
+it: the optional people recognition needs one more file. If you press **Install**
+in People or in Rank, or run `python3 -m curator models install people`, the app
+downloads it from OpenCV's collection on GitHub (`media.githubusercontent.com`).
+The request contains the address of the file and the version of Python, and nothing
+about you, your photos or your folders. As with any download, GitHub sees your IP
+address. If you put the file into the data folder yourself, or use the command with
+`--from FOLDER`, the app makes no request. Everything else works offline, also crop
+suggestions: the models that find faces and bodies are part of the app.
 
 This document describes the threat model and the mitigations in place.
 
@@ -48,7 +49,8 @@ server hardening (the app is single-user and loopback-only).
 | Path traversal / arbitrary read (2) | The page can only ask for crops of photos in the ranked folder, and only for those that the app suggested or you accepted. The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
 | Network exposure (3) | The server binds explicitly to `127.0.0.1`, never `0.0.0.0`. It is unreachable from the network. |
 | Dependency vulnerabilities (4) | Dependencies are pinned to exact versions in `requirements.txt`. Scan them with `pip-audit -r requirements.txt`. |
-| Changed or damaged model files (4) | The addresses point to one fixed version, and the app knows the size and the SHA-256 checksum of each file. A file that differs is not installed. The files are checked again each time they are loaded, and OpenCV only gets the content that was checked. |
+| Another site starts a download (1) | The page can only ask the local app to start, watch and stop the one download. The address and the checksum are fixed in the app, and nothing in a request can change them. Requests from other sites are rejected as above. |
+| Changed or damaged model files (4) | The address points to one fixed version, the server's certificate is always checked, and the app knows the size and the SHA-256 checksum of each file. A file that differs is not installed. All model files, also those that are part of the app, are checked again each time they are loaded, and OpenCV only gets the content that was checked. |
 | Accidental data loss (5) | The photo folder is only ever read: the app has no operation that creates, changes, moves or deletes anything in it. "Blurry" and "duplicate" are labels. The app's data, cache and settings live elsewhere, and a photo folder that contains them is refused. Exports go to a **new** folder in an output folder that must lie outside the photo folder (symbolic links and other spellings of the path are resolved first), so nothing that already exists is overwritten or removed. |
 | Private details in shared photos | The WhatsApp HD profile writes pixels and an sRGB profile only: no GPS location, EXIF, XMP, IPTC, comments or thumbnails. The Original files profile keeps all of it, and the page warns about that. |
 | Response hardening | Security headers on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Content-Security-Policy that allows the local app only. |
@@ -57,7 +59,7 @@ server hardening (the app is single-user and loopback-only).
 
 | What | Where | Content |
 |---|---|---|
-| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. If you use People or People Coverage: the model files and [face data](#face-data). If you use crop suggestions: the model file, [where bodies are](#body-data) and the crops you accepted. No copies of photos, and no GPS locations. |
+| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. If you use People or People Coverage: the installed model file and [face data](#face-data). If you use crop suggestions: [where faces and bodies are](#body-data) and the crops you accepted. No copies of photos, and no GPS locations. |
 | Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and full-size JPEGs of photos you looked at, also of suggested and accepted crops, and in the subfolder `faces` thumbnails of faces, if you use People or People Coverage |
 | Recent folders | `.photo_curator_recents.json` in your home folder | Paths of the last eight photo folders |
 
@@ -85,41 +87,51 @@ the numbers of people who were found, covered and ignored, and say which photos
 were chosen so that everyone appears. They don't say which photos show the same
 person, or someone you ignore.
 
-To delete all of it, quit the app and run this in the app's folder:
+To delete all of it, select **Delete face data…** in People, and confirm. This
+works in every package. It deletes the face data of all photo folders, also where
+faces were found for crop suggestions, which faces you ignored and the face
+thumbnails, clears them from the memory of the running app, and rewrites the saved
+data so that nothing of the faces is left in the file. The tiers you set by hand
+and all other measurements are kept.
+
+If you run the app from source, this command does the same and also deletes the
+installed model file. Quit the app first, and run it in the app's folder:
 
 ```bash
 python3 -m curator models remove people
 ```
 
-It deletes the model files, the face data, which faces you ignored and the face
-thumbnails, and rewrites the saved data so that nothing of the faces is left in
-the file. The tiers you set by hand and all other measurements are kept. It
-can't reach these copies:
+Neither can reach these copies:
 
 - Damaged data that the app kept aside: files in the data folder whose names start
-  with `photo-curator-damaged`. The command lists them. Delete them yourself if
-  you don't need them.
+  with `photo-curator-damaged`. The page and the command list them. Delete them
+  yourself if you don't need them.
 - Backups of your computer, such as Time Machine.
 
 ### Body data
 
-If you use crop suggestions, the app looks for faces, so it saves the
-[face data](#face-data) above. For photos with distant people, it also saves
-where people are in the photo, as rectangles. They can't be used to recognise
-anyone. For each crop you accepted, it saves which part of the photo it is.
+If you use crop suggestions, the app looks for faces, and saves for each one where
+it is: a rectangle, the positions of the eyes, the nose and the corners of the
+mouth, its size and how certain the app is. It doesn't save the 128 numbers that
+describe a face. If People or People Coverage has found the faces in a photo
+already, the app uses their [face data](#face-data) and saves nothing more about
+faces. For photos with distant people, it also saves where people are in the photo,
+as rectangles. For each crop you accepted, it saves which part of the photo it is.
 
 The result of a command line run and its saved record say which of the selected
 photos have a suggestion or an accepted crop, but not where in the photo.
 Exported photos have no such data.
 
-To delete the model file and the rectangles, quit the app and run this in the
-app's folder. The crops you accepted are kept.
+**Delete face data…** in People also deletes where faces were found for crops, but
+not where bodies are. To delete both, quit the app and run this in the app's folder.
+It needs the version from source. The crops you accepted and the face data of People
+are kept.
 
 ```bash
 python3 -m curator models remove crops
 ```
 
-`models remove people` keeps the rectangles. As above, the command can't reach
+`models remove people` keeps the rectangles around bodies. As above, the command can't reach
 damaged data that was kept aside, or backups.
 
 ## Verifying your download

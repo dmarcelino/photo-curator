@@ -1,13 +1,15 @@
 """Faces in a photo, and the models that find them and tell them apart.
 
-The only module that knows the models. To use other ones, add an entry and make
-it CURRENT: grouping, saved data and the page work with any entry.
+The only module that knows the models. People and People Coverage use the entry CURRENT.
+Looking for crops only has to know where faces are, so it uses FINDER, which doesn't
+describe them. To use other models, add an entry and make it one of these: grouping, saved
+data and the page work with any entry.
 """
 
 import base64
 import threading
-from dataclasses import dataclass
-from typing import Callable, Tuple
+from dataclasses import dataclass, replace
+from typing import Callable, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -23,7 +25,8 @@ class Face:
     landmarks: Tuple[float, ...]         # x, y of both eyes, the nose and both mouth corners
     pixels: int                          # the shorter side of the box in the full-size photo
     confidence: float
-    vector: np.ndarray                   # 32-bit floats, of length 1
+    # 32-bit floats, of length 1. None if the model only finds faces.
+    vector: Optional[np.ndarray] = None
 
     @property
     def cut_off(self):
@@ -48,16 +51,18 @@ class Entry:
     version: int                         # raise it if the same photo would give other faces
     files: Tuple[ModelFile, ...]
     load: Callable
-    alike: float                         # from this similarity on, two faces are one person
-    alike_range: Tuple[float, float]     # what the user can choose
-    smallest: int                        # smaller faces (in pixels) are not compared
+    smallest: int                        # smaller faces (in pixels) don't count
+    # Only for models that tell faces apart: from which similarity on two faces are one
+    # person, and what the user can choose.
+    alike: Optional[float] = None
+    alike_range: Optional[Tuple[float, float]] = None
     name: str = 'people recognition'
     install: str = 'python -m curator models install people'
 
     @property
     def step(self):
         """The name of the measurement, so that models never share their data."""
-        return STEP_PREFIX + self.id
+        return (STEP_PREFIX if self.alike else FOUND_PREFIX) + self.id
 
     @property
     def sharpness_step(self):
@@ -71,6 +76,8 @@ class Entry:
 
 
 STEP_PREFIX = 'faces:'         # `models remove people` deletes every such measurement
+# What was only measured for crops. `models remove crops` deletes it, too.
+FOUND_PREFIX = STEP_PREFIX + 'found:'
 
 
 # --------------------------------------------------------------------------- #
@@ -87,17 +94,20 @@ def measuring(model):
 
 
 def _to_saved(face):
-    vector = np.asarray(face.vector, '<f4').tobytes()
-    return {'box': [round(float(v), 6) for v in face.box],
-            'landmarks': [round(float(v), 6) for v in face.landmarks],
-            'pixels': int(face.pixels), 'confidence': round(float(face.confidence), 4),
-            'vector': base64.b64encode(vector).decode()}
+    values = {'box': [round(float(v), 6) for v in face.box],
+              'landmarks': [round(float(v), 6) for v in face.landmarks],
+              'pixels': int(face.pixels), 'confidence': round(float(face.confidence), 4)}
+    if face.vector is not None:
+        vector = np.asarray(face.vector, '<f4').tobytes()
+        values['vector'] = base64.b64encode(vector).decode()
+    return values
 
 
 def from_saved(values):
     """The Faces in what was measured for a photo."""
     return [Face(tuple(v['box']), tuple(v['landmarks']), v['pixels'], v['confidence'],
-                 np.frombuffer(base64.b64decode(v['vector']), '<f4')) for v in values]
+                 np.frombuffer(base64.b64decode(v['vector']), '<f4') if 'vector' in v else None)
+            for v in values]
 
 
 # --------------------------------------------------------------------------- #
@@ -199,34 +209,34 @@ def _alignment(landmarks):
     return np.column_stack([scale * turn, target_mean - scale * turn @ source_mean])
 
 
-class _YuNetSFace:
+# The models are loaded from memory: OpenCV can't open paths with accents on Windows, and
+# this way it only gets the content that was checked. FaceRecognizerSF can't do that. Each
+# keeps the size of the photo or the current face between calls, so it has a lock.
+class _YuNet:
     def __init__(self, contents):
-        # From memory: OpenCV can't open paths with accents on Windows, and this way
-        # it only gets the content that was checked. FaceRecognizerSF can't do that.
-        detector, recogniser = (np.frombuffer(contents[f.name], np.uint8)
-                                for f in _YUNET_SFACE_FILES)
         self._detector = cv2.FaceDetectorYN.create(
-            'onnx', detector, np.empty(0, np.uint8), (320, 320), _CONFIDENCE, _OVERLAP)
-        self._recogniser = cv2.dnn.readNetFromONNX(recogniser)
-        # Both keep the size of the photo or the current face between calls.
+            'onnx', np.frombuffer(contents[_YUNET.name], np.uint8), np.empty(0, np.uint8),
+            (320, 320), _CONFIDENCE, _OVERLAP)
         self._lock = threading.Lock()
 
     def __call__(self, bgr):
-        with self._lock:
-            return self._faces(bgr)
+        return [face for face, _ in self.with_landmarks(bgr)]
 
-    def _faces(self, bgr):
+    def with_landmarks(self, bgr):
+        """[(a face without a description, its landmarks in pixels)]"""
+        with self._lock:
+            rows = merged(self._detected(bgr))
         height, width = bgr.shape[:2]
         faces = []
-        for row in merged(self._detected(bgr)):
+        for row in rows:
             box = visible_box(row, width, height)
             if box is None:
                 continue
-            faces.append(Face(
+            landmarks = row[4:14].reshape(5, 2)
+            faces.append((Face(
                 box=(box[0] / width, box[1] / height, box[2] / width, box[3] / height),
-                landmarks=tuple((row[4:14].reshape(5, 2) / (width, height)).ravel()),
-                pixels=int(min(box[2:])), confidence=row[14],
-                vector=self._vector(bgr, row[4:14].reshape(5, 2))))
+                landmarks=tuple((landmarks / (width, height)).ravel()),
+                pixels=int(min(box[2:])), confidence=row[14]), landmarks))
         return faces
 
     def _detected(self, bgr):
@@ -247,6 +257,19 @@ class _YuNetSFace:
                 rows.extend(found[np.isfinite(found).all(axis=1)])
         return rows
 
+
+class _YuNetSFace:
+    def __init__(self, contents):
+        self._finder = _YuNet(contents)
+        self._recogniser = cv2.dnn.readNetFromONNX(np.frombuffer(contents[_SFACE.name], np.uint8))
+        self._lock = threading.Lock()
+
+    def __call__(self, bgr):
+        found = self._finder.with_landmarks(bgr)
+        with self._lock:
+            return [replace(face, vector=self._vector(bgr, landmarks))
+                    for face, landmarks in found]
+
     def _vector(self, bgr, landmarks):
         face = cv2.warpAffine(bgr, _alignment(landmarks), (_INPUT, _INPUT))
         self._recogniser.setInput(cv2.dnn.blobFromImage(face, swapRB=True))
@@ -254,23 +277,29 @@ class _YuNetSFace:
         return vector / max(float(np.linalg.norm(vector)), 1e-12)
 
 
-_YUNET_SFACE_FILES = (
-    ModelFile(name='face_detection_yunet_2026may.onnx', title='YuNet, which finds faces',
-              url=OPENCV_ZOO + 'face_detection_yunet/face_detection_yunet_2026may.onnx',
-              size=229738,
-              sha256='ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0',
-              licence='MIT'),
-    ModelFile(name='face_recognition_sface_2021dec.onnx', title='SFace, which tells them apart',
-              url=OPENCV_ZOO + 'face_recognition_sface/face_recognition_sface_2021dec.onnx',
-              size=38696353,
-              sha256='0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79',
-              licence='Apache 2.0'),
-)
+_YUNET = ModelFile(
+    name='face_detection_yunet_2026may.onnx', title='YuNet, which finds faces',
+    url=OPENCV_ZOO + 'face_detection_yunet/face_detection_yunet_2026may.onnx',
+    size=229738, sha256='ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0',
+    licence='MIT', included=True)
+_SFACE = ModelFile(
+    name='face_recognition_sface_2021dec.onnx', title='SFace, which tells people apart',
+    url=OPENCV_ZOO + 'face_recognition_sface/face_recognition_sface_2021dec.onnx',
+    size=38696353, sha256='0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79',
+    licence='Apache 2.0')
 
+# Both find the same faces, so what one of them saved about where these are is as good as
+# what the other one would.
+_SMALLEST = 40
+YUNET = Entry(
+    id='yunet-2026may', version=1, files=(_YUNET,), load=_YuNet, smallest=_SMALLEST,
+    name='the model that finds faces')
 YUNET_SFACE = Entry(
-    id='yunet-2026may+sface-2021dec', version=1, files=_YUNET_SFACE_FILES, load=_YuNetSFace,
+    id='yunet-2026may+sface-2021dec', version=1, files=(_YUNET, _SFACE), load=_YuNetSFace,
+    smallest=_SMALLEST,
     # OpenCV gives 0.363. Stricter, because two merged people are worse than one
     # person split in two.
-    alike=0.40, alike_range=(0.30, 0.60), smallest=40)
+    alike=0.40, alike_range=(0.30, 0.60))
 
+FINDER = YUNET
 CURRENT = YUNET_SFACE

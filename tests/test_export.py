@@ -2,6 +2,8 @@
 and only complete photos end up in it."""
 
 import errno
+import os
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -11,6 +13,7 @@ from helpers import raw_photo, save, scene, snapshot
 from PIL import Image
 
 from curator import export as export_module
+from curator import workers
 from curator.export import PROFILES, export_photos, output_problem
 from curator.folders import list_images
 from curator.pipeline import accepted_crops
@@ -179,6 +182,48 @@ def test_whatever_has_the_folders_name_stays(folder, output, export):
     assert (output / 'Christmas - WhatsApp HD').read_text() == 'a file, not a folder'
 
 
+@pytest.mark.parametrize('chosen', ['', '  ', None])
+def test_without_an_output_folder(folder, app, client, export, monkeypatch, chosen):
+    """Straight into a folder with today's date in the downloads."""
+    monkeypatch.setattr(app, 'dated_name', lambda: '2026-12-29_Photo_Curator_Photos')
+    downloads = app.downloads_folder()
+    (downloads / 'other.txt').write_text('stays')
+    first = export(chosen or '')
+    assert first['folder'] == str(downloads / '2026-12-29_Photo_Curator_Photos')
+    assert files(first['folder']) == ['001_raw.jpg', '002_b.jpg', '003_a.jpg']
+    assert export('')['folder'].endswith('_Photo_Curator_Photos 2')
+    assert (downloads / 'other.txt').read_text() == 'stays' and len(list(downloads.iterdir())) == 3
+
+
+def test_the_date_in_the_name():
+    assert re.fullmatch(r'\d{4}-\d\d-\d\d_Photo_Curator_Photos', export_module.dated_name())
+
+
+@pytest.mark.parametrize('where, reason', [
+    ('Christmas', 'never writes there'), ('missing', 'does not exist')])
+def test_downloads_that_cannot_be_used(folder, client, app, monkeypatch, where, reason):
+    """They are the photo folder, or there are none."""
+    monkeypatch.setattr(app, 'downloads_folder', lambda: folder.parent / where)
+    before = snapshot(folder.parent)
+    response = client.post('/api/export', json={'profile': 'whatsapp-hd', 'topn': 2})
+    assert response.status_code == 400 and reason in response.json['error']
+    assert snapshot(folder.parent) == before
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows has it in the registry')
+def test_where_the_downloads_are(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.delenv('XDG_CONFIG_HOME', raising=False)
+    monkeypatch.setattr(export_module.sys, 'platform', 'linux')
+    assert export_module.downloads_folder() == tmp_path / 'Downloads'
+    (tmp_path / '.config').mkdir()
+    (tmp_path / '.config' / 'user-dirs.dirs').write_text(
+        '# a comment\nXDG_DOWNLOAD_DIR="$HOME/Transferências"\n', encoding='utf-8')
+    assert export_module.downloads_folder() == tmp_path / 'Transferências'
+    monkeypatch.setattr(export_module.sys, 'platform', 'darwin')
+    assert export_module.downloads_folder() == tmp_path / 'Downloads'
+
+
 # ------------------------------------------------------------------------ failures
 
 def test_failed_photos_are_named_and_the_rest_is_exported(folder, output, export):
@@ -202,7 +247,7 @@ def test_a_cut_off_photo_is_not_exported(folder, output, export):
 
 @pytest.mark.parametrize('profile', ['whatsapp-hd', 'originals'])
 @pytest.mark.parametrize('fits', [0, 2])
-def test_a_full_disk(folder, output, export, monkeypatch, profile, fits):
+def test_a_full_disk(folder, output, export, monkeypatch, one_at_a_time, profile, fits):
     """The disk fills up halfway through a photo."""
     written = []
 
@@ -243,7 +288,8 @@ def test_a_photo_that_was_not_written_correctly_is_removed(folder, output, expor
 
 
 @pytest.mark.parametrize('profile', ['whatsapp-hd', 'originals'])
-def test_an_output_folder_that_disappears(folder, output, export, monkeypatch, profile):
+def test_an_output_folder_that_disappears(folder, output, export, monkeypatch,
+                                          one_at_a_time, profile):
     """For example a USB stick that is unplugged after the first photo."""
     name = '_write_copy' if profile == 'originals' else '_write_jpeg'
     write, seen = getattr(export_module, name), []
@@ -268,10 +314,94 @@ def test_notes_name_the_photo(folder, output, export):
     assert note['name'] == 'a.jpg' and 'colour profile' in note['note']
 
 
+# ----------------------------------------------------------- several photos at once
+
+@pytest.fixture
+def many(tmp_path):
+    """Sixteen photos in several formats. Two can't be read, two have something to note."""
+    folder = tmp_path / 'many'
+    names = [f'{i:02d}{ext}' for i, ext in enumerate(('.jpg', '.png', '.heic', '.tif') * 4)]
+    paths = [save(folder / name, scene(i, (400, 300))) for i, name in enumerate(names)]
+    for i in (3, 9):
+        paths[i].write_bytes(b'not a photo')
+    for i in (4, 8):
+        scene(i, (400, 300)).save(paths[i], icc_profile=b'not a profile')
+    return paths
+
+
+@pytest.mark.parametrize('profile', ['whatsapp-hd', 'originals'])
+def test_several_at_once_give_the_same(many, tmp_path, profile):
+    results, exported = [], []
+    for count in (1, 8):
+        (output := tmp_path / f'{count}').mkdir()
+        result = export_photos(many, many[0].parent, output, PROFILES[profile], at_once=count)
+        exported.append({p.name: p.read_bytes() for p in Path(result.folder).iterdir()})
+        result.folder = None
+        results.append(result)
+    assert results[0] == results[1] and exported[0] == exported[1]
+    assert not results[0].stopped and results[0].total == 16
+    if profile == 'whatsapp-hd':
+        assert [f['name'] for f in results[1].failed] == [many[3].name, many[9].name]
+        assert [n['name'] for n in results[1].notes] == [many[4].name, many[8].name]
+
+
+@pytest.mark.parametrize('profile, expected', [('whatsapp-hd', 4), ('originals', 1)])
+def test_how_many_are_exported_at_once(many, output, monkeypatch, profile, expected):
+    """As many as are measured at once. Copies one by one, because the disk limits those."""
+    monkeypatch.setattr(workers, 'photos_at_once', lambda: 4)
+    lock, together, running, highest, shown = (
+        threading.Lock(), threading.Barrier(expected), set(), [], [])
+
+    def write(source, dest, *_):
+        with lock:
+            running.add(source)
+            highest.append(len(running))
+        together.wait(30)            # until as many others are in progress
+        dest.write_bytes(b'photo')
+        with lock:
+            running.remove(source)
+        return []
+    monkeypatch.setattr(export_module, '_write_copy', write)
+    monkeypatch.setattr(export_module, '_write_jpeg', write)
+    result = export_photos(many, many[0].parent, output, PROFILES[profile],
+                           lambda *progress: shown.append(progress))
+    assert result.exported == 16 and max(highest) == expected
+    assert shown == [(i, 16, p.name) for i, p in enumerate(many)]
+
+
+def test_photos_in_progress_count_when_stopped(many, output, monkeypatch):
+    stop, together, write = threading.Event(), threading.Barrier(4), export_module._write_copy
+
+    def wrapper(source, dest):
+        together.wait(30)            # four are in progress when the user stops it
+        stop.set()
+        return write(source, dest)
+    monkeypatch.setattr(export_module, '_write_copy', wrapper)
+    result = export_photos(many, many[0].parent, output, PROFILES['originals'],
+                           should_stop=stop.is_set, at_once=4)
+    assert (result.exported, result.stopped, result.failed) == (4, True, [])
+    assert files(result.folder) == [f'{i:03d}_{p.name}' for i, p in enumerate(many[:4], 1)]
+
+
+def test_the_folder_disappears_while_several_are_in_progress(many, output, monkeypatch):
+    together, write = threading.Barrier(4, lambda: shutil.rmtree(output)), export_module._write_copy
+    seen = []
+
+    def wrapper(source, dest):
+        seen.append(source)
+        together.wait(30)
+        return write(source, dest)
+    monkeypatch.setattr(export_module, '_write_copy', wrapper)
+    result = export_photos(many, many[0].parent, output, PROFILES['originals'], at_once=4)
+    assert (result.folder, result.exported, result.stopped, len(seen)) == (None, 0, False, 4)
+    assert [f['name'] for f in result.failed] == [p.name for p in many]
+    assert {f['reason'] for f in result.failed} == {'the export folder is no longer there'}
+
+
 # ------------------------------------------------------------------ over the server
 
 @pytest.fixture
-def paused(monkeypatch):
+def paused(monkeypatch, one_at_a_time):
     """Exports wait before their second photo until `paused.set()`."""
     go, waiting, seen = threading.Event(), threading.Event(), []
     write = export_module._write_jpeg
@@ -290,7 +420,6 @@ def paused(monkeypatch):
 
 @pytest.mark.parametrize('change, reason', [
     ({'profile': 'poster'}, 'Unknown export profile'), ({'profile': None}, 'Unknown export profile'),
-    ({'output': ''}, 'Choose an output folder'), ({'output': None}, 'Choose an output folder'),
     ({'output': '{folder}'}, 'never writes there'), ({'output': '{folder}/missing'}, 'does not exist'),
     ({'topn': 0}, 'at least 1'), ({'topn': 'all'}, 'at least 1'), ({'topn': None}, 'at least 1')])
 def test_a_wrong_request_writes_nothing(folder, output, client, app, change, reason):
@@ -300,6 +429,7 @@ def test_a_wrong_request_writes_nothing(folder, output, client, app, change, rea
     before = snapshot(folder.parent)
     response = client.post('/api/export', json=request)
     assert response.status_code == 400 and reason in response.json['error']
+    assert response.json.get('missing', False) == (reason == 'does not exist')
     assert app.state['export']['status'] == 'Idle'
     assert snapshot(folder.parent) == before
 

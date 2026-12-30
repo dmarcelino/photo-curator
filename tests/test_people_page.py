@@ -5,16 +5,18 @@ import io
 import os
 import shutil
 import sqlite3
+import threading
 import time
 
 import numpy as np
 import pytest
-from fake_faces import PEOPLE, ColourModel, entry, face_photo
+from fake_faces import PEOPLE, ColourModel, entry, face_photo, finder_entry
 from helpers import blurred, save, scene
 from PIL import Image, ImageDraw
 
 from curator import faces, folders, images, models, store as saved_data
-from curator.store import open_store
+from curator.pipeline import Analysis, Settings
+from curator.store import Store, StoreError, data_folder, open_store
 
 
 @pytest.fixture
@@ -163,25 +165,45 @@ def test_all_photos_are_used_whatever_cull_and_dedup_say(folder, client, cull, d
 # ------------------------------------------------------------- without the model files
 
 def test_without_the_models(folder, client, app):
-    assert client.get('/api/people/problem').json == {
-        'problem': 'People recognition is not installed.'}
+    answer = client.get('/api/people/problem').json
+    assert answer['problem'] == 'People recognition is not installed.' and answer['can_install']
+    (file,) = answer['files']                            # only what isn't part of the app
+    assert file == {
+        'name': 'face_recognition_sface_2021dec.onnx', 'title': 'SFace, which tells people apart',
+        'size': '38.7 MB', 'licence': 'Apache 2.0', 'host': 'media.githubusercontent.com',
+        'url': faces.CURRENT.files[1].url}
+    assert answer['folder'] == str(models.models_folder())
     response = client.post('/api/run/people', json={'folder': str(folder)})
-    assert response.status_code == 400 and faces.CURRENT.install in response.json['error']
+    assert response.status_code == 400 and 'Press Install' in response.json['error']
     assert app.state['people']['status'] == 'Idle' and not models.models_folder().exists()
 
 
 def test_with_damaged_models(folder, client, app):
     models.models_folder().mkdir(parents=True)
-    path = models.models_folder() / faces.CURRENT.files[0].name
+    path = models.models_folder() / faces.CURRENT.files[1].name
     path.write_bytes(b'damaged')
-    assert str(path) in client.get('/api/people/problem').json['problem']
+    answer = client.get('/api/people/problem').json
+    assert str(path) in answer['problem'] and answer['can_install'] and len(answer['files']) == 1
     response = client.post('/api/run/people', json={'folder': str(folder)})
-    assert response.status_code == 400 and faces.CURRENT.install in response.json['error']
+    assert response.status_code == 400 and 'Press Install' in response.json['error']
     assert app.state['people']['status'] == 'Idle'
 
 
+def test_with_a_damaged_file_of_the_app(folder, client, app, tmp_path, monkeypatch):
+    """Installing can't repair it, so nothing offers that."""
+    monkeypatch.setattr(models, 'INCLUDED', tmp_path)
+    answer = client.get('/api/people/problem').json
+    assert 'Download Photo Curator again.' in answer.pop('problem')
+    assert answer == {'can_install': False}
+    for step in ('run', 'install'):
+        response = client.post(f'/api/{step}/people', json={'folder': str(folder)})
+        assert response.status_code == 400
+        assert response.json['error'].endswith('Download Photo Curator again.')
+    assert app.state['people']['status'] == app.state['install']['status'] == 'Idle'
+
+
 def test_with_the_models(client, model):
-    assert client.get('/api/people/problem').json == {'problem': None}
+    assert client.get('/api/people/problem').json == {'problem': None, 'can_install': False}
 
 
 # ------------------------------------------------------------------------ thumbnails
@@ -413,3 +435,134 @@ def test_a_photo_that_was_edited_and_measured_again(folder, client, cull, model)
     response = ignore(client, *red)
     assert response.status_code == 500 and '3.png has changed' in response.json['error']
     assert shown(client) == ([RED, BLUE, GREEN], [])
+
+
+# ------------------------------------------------------------------ deleting face data
+
+def delete(client):
+    return client.post('/api/people/delete')
+
+
+def saved(table, columns='*', where='1'):
+    with open_store() as store:
+        return store._query(f'SELECT {columns} FROM {table} WHERE {where}')
+
+
+def test_deleting_face_data(folder, client, app, cull, model):
+    cull(folder)
+    client.post('/api/toggle-status', json={'path': str(folder / '1.png'), 'tier': 'blurry'})
+    marks, measured = saved('mark'), saved('measurement')
+    assert len(marks) == 1 and measured
+    run(client, folder)
+    red, *_ = client.get('/api/people').json['people']
+    ignore(client, *red)
+    assert client.get(red[0]['thumb']).status_code == 200 and list(folders.FACE_DIR.iterdir())
+    assert saved('ignored_face') and len(saved('measurement')) > len(measured)
+
+    assert delete(client).json == {'deleted': True, 'damaged': []}
+    assert saved('ignored_face') == [] and not folders.FACE_DIR.exists()
+    assert saved('measurement') == measured and saved('mark') == marks
+    # Nor is anything left in the running app.
+    assert client.get('/api/people').json == {'people': [], 'ignored': [], 'partly': [], 'small': []}
+    assert client.get(red[0]['thumb']).status_code == 404 and not folders.FACE_DIR.exists()
+    assert ignore(client, *red).status_code == 404 and saved('ignored_face') == []
+    assert client.get('/api/progress/people').json['stats'] == {'images': 0, 'faces': 0}
+
+    before = model.calls
+    assert run(client, folder)['stats']['faces'] == 5 and model.calls > before
+    assert shown(client) == ([RED, BLUE, GREEN], [])
+
+
+def test_deleting_face_data_from_looking_for_crops(folder, client):
+    with open_store() as store:
+        analysis = Analysis(store, folder, Settings())
+        analysis.where_faces_are(finder_entry(), finder_entry().load({}), {}, lambda *a: None)
+    assert saved('measurement', where="step LIKE 'faces:found%'")
+    assert delete(client).json['deleted'] and saved('measurement') == []
+
+
+def test_deleting_face_data_after_rank(folder, client, app, cull, dedup, model):
+    cull(folder), dedup(folder)
+
+    def ranked():
+        client.post('/api/run/rank', json={'folder': str(folder), 'people_coverage': True})
+        deadline = time.monotonic() + 30
+        while (answer := client.get('/api/progress/rank').json)['running']:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        return answer
+    before = ranked()
+    assert before['coverage']['applied']
+    assert delete(client).status_code == 200
+    after = client.get('/api/progress/rank').json
+    assert not after['coverage']['applied'] and after['photos']
+    assert app.state['rank']['people'] is app.state['rank']['covered'] is None
+    assert ranked()['coverage'] == before['coverage']
+
+
+@pytest.mark.parametrize('step', ['cull', 'dedup', 'rank', 'finish', 'people', 'export'])
+def test_face_data_is_not_deleted_while_a_step_runs(folder, client, app, model, step):
+    run(client, folder)
+    before = saved('measurement')
+    app.state[step]['running'] = True
+    response = delete(client)
+    assert response.status_code == 400 and 'stop it first' in response.json['error']
+    app.state[step]['running'] = False
+    assert saved('measurement') == before and len(client.get('/api/people').json['people']) == 3
+
+
+def test_no_face_data_to_delete(client):
+    assert delete(client).json == {'deleted': False, 'damaged': []}
+    assert not data_folder().exists()
+
+
+def test_another_site_cannot_delete_face_data(folder, client, model):
+    run(client, folder)
+    before = saved('measurement')
+    for headers in ({'Origin': 'https://evil.example'}, {'Host': 'evil.example'}):
+        assert client.post('/api/people/delete', headers=headers).status_code == 403
+    assert client.get('/api/people/delete').status_code == 405
+    assert saved('measurement') == before
+
+
+def test_face_data_that_cannot_be_deleted(folder, client, model, monkeypatch):
+    run(client, folder)
+    thumb = client.get('/api/people').json['people'][0][0]['thumb']
+    client.get(thumb)
+
+    def fail(self, prefix):
+        raise StoreError("Another program is using the saved data")
+    monkeypatch.setattr(Store, 'delete_measurements', fail)
+    response = delete(client)
+    assert response.status_code == 500 and 'Another program is using' in response.json['error']
+    # The rest is gone.
+    assert not folders.FACE_DIR.exists() and client.get('/api/people').json['people'] == []
+
+
+def test_a_damaged_file_can_still_have_face_data(folder, client, model):
+    run(client, folder)
+    damaged = data_folder() / 'photo-curator-damaged-1.db'
+    damaged.write_bytes(b'damaged')
+    assert delete(client).json == {'deleted': True, 'damaged': [str(damaged)]} and damaged.exists()
+
+
+def test_a_thumbnail_that_is_being_made_does_not_come_back(folder, client, model, monkeypatch):
+    run(client, folder)
+    thumb = client.get('/api/people').json['people'][0][0]['thumb']
+    decoding, go_on, read = threading.Event(), threading.Event(), images.imread_bgr
+
+    def slowly(*args, **options):
+        decoding.set()
+        assert go_on.wait(30)
+        return read(*args, **options)
+    monkeypatch.setattr(images, 'imread_bgr', slowly)
+    threads = [threading.Thread(target=client.get, args=(thumb,)),
+               threading.Thread(target=delete, args=(client,))]
+    threads[0].start()
+    assert decoding.wait(30)
+    threads[1].start()
+    threads[1].join(0.3)
+    go_on.set()
+    for thread in threads:
+        thread.join(30)
+    assert not folders.FACE_DIR.exists() and client.get(thumb).status_code == 404

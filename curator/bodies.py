@@ -28,8 +28,7 @@ class Entry:
     version: int                         # raise it if the same photo would give other boxes
     files: Tuple[ModelFile, ...]
     load: Callable
-    name: str = 'the model for crop suggestions'
-    install: str = 'python -m curator models install crops'
+    name: str = 'the model that finds bodies'
 
     @property
     def step(self):
@@ -130,7 +129,7 @@ _NANODET = ModelFile(
     name='object_detection_nanodet_2022nov.onnx', title='NanoDet, which finds whole bodies',
     url=OPENCV_ZOO + 'object_detection_nanodet/object_detection_nanodet_2022nov.onnx',
     size=3800954, sha256='4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186',
-    licence='Apache 2.0')
+    licence='Apache 2.0', included=True)
 
 NANODET = Entry(id='nanodet-2022nov', version=1, files=(_NANODET,), load=_NanoDet)
 

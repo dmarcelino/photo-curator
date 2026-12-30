@@ -100,8 +100,12 @@ def write_readme(source, dest, version, newline='\n'):
 
 
 def copy_app(dest):
-    for source in sorted([*ROOT.glob('*.py'), *(ROOT / 'curator').glob('*.py')]):
+    included = ROOT / 'curator' / 'included'
+    for source in sorted([*ROOT.glob('*.py'), *(ROOT / 'curator').glob('*.py'),
+                          *included.glob('LICENSE-*.txt')]):
         write_text(source, dest / source.relative_to(ROOT))
+    for source in sorted(included.glob('*.onnx')):         # exactly as they are
+        shutil.copyfile(source, dest / source.relative_to(ROOT))
 
 
 def install_libs(dest, bundle):

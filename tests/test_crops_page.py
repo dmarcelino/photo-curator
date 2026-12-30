@@ -18,7 +18,7 @@ from curator.export import PROFILES, convert
 from curator.folders import list_images
 from curator.store import StoreError, open_store
 from test_convert import display_p3_profile
-from test_people_coverage_page import choose, god_mode, names, start
+from test_people_coverage_page import choose, god_mode as up_to_rank, names, start
 
 
 @pytest.fixture
@@ -29,6 +29,12 @@ def folder(tmp_path, body_model):
     distant_photo(folder / 'near.png', 'blue', seed=3, size=(700, 300), start=300)
     save(folder / 'view.png', scene(10, (400, 300)).convert('L'))
     return folder
+
+
+def god_mode(client, folder, **options):
+    """All steps like God Mode runs them. Finish only looks for crops if they are switched on."""
+    ranked = up_to_rank(client, folder, **options)
+    return start(client, 'finish', folder) if options.get('suggest_crops') else ranked
 
 
 def photo(answer, name):
@@ -54,8 +60,8 @@ def image(client, url):
 
 
 def restart():
-    app.state['rank'].update(scores=[], left_out=[], photos={}, crops={}, suggested={},
-                             searched=False)
+    app.state['rank'].update(scores=[], left_out=[], photos={}, crops={},
+                             search=app._no_search())
     store._checked.clear()
 
 
@@ -68,6 +74,7 @@ def test_suggestions(folder, client):
     one = photo(answer, 'far1.png')
     assert [c['kind'] for c in one['crops']] == ['same', 'vertical']
     assert not any(c['accepted'] for c in one['crops']) and one['thumb'].startswith('/api/thumb')
+    assert 'cropped_thumb' not in one
     assert 'box' not in str(answer) and answer['coverage'] is None
 
 
@@ -90,7 +97,7 @@ def test_switching_it_after_rank(folder, client):
     answer = choose(client, suggest_crops=True)
     assert marks(answer) == {} and not answer['crop_suggestions']['complete']
     assert 'Press Start' in answer['crop_suggestions']['message']
-    start(client, 'rank', folder)
+    start(client, 'finish', folder)
     assert marks(choose(client, suggest_crops=False)) == {}
     answer = choose(client, suggest_crops=True)
     assert len(marks(answer)) == 2 and answer['crop_suggestions']['complete']
@@ -117,7 +124,8 @@ def test_a_second_rank_decodes_nothing_for_them(folder, client, model, body_mode
     first = god_mode(client, folder, suggest_crops=True)
     calls = model.calls, body_model.calls
     restart()
-    assert marks(start(client, 'rank', folder)) == marks(first)
+    start(client, 'rank', folder)
+    assert marks(start(client, 'finish', folder)) == marks(first)
     assert (model.calls, body_model.calls) == calls
 
 
@@ -131,7 +139,7 @@ def test_a_photo_that_cannot_be_searched(folder, client, monkeypatch, model):
 
 def test_stopping(folder, client, monkeypatch, body_model, one_at_a_time):
     def stops(bgr):
-        app.state['rank']['cancel'] = True
+        app.state['finish']['cancel'] = True
         return body_model(bgr)
     load = models.load
     monkeypatch.setattr(models, 'load',
@@ -141,34 +149,41 @@ def test_stopping(folder, client, monkeypatch, body_model, one_at_a_time):
     assert len(answer['photos']) == 4 and not answer['crop_suggestions']['complete']
     monkeypatch.setattr(models, 'load', load)
     done = body_model.calls
-    assert len(marks(start(client, 'rank', folder))) == 2 and done == 1 and body_model.calls == 2
+    assert len(marks(start(client, 'finish', folder))) == 2 and done == 1 and body_model.calls == 2
 
 
-# ----------------------------------------------------------------------- the two models
+# --------------------------------------------------------------- without an installation
 
-@pytest.mark.parametrize('missing', [['faces'], ['bodies'], ['faces', 'bodies']])
-def test_a_missing_model(folder, client, monkeypatch, missing):
-    entries = {'faces': faces.CURRENT, 'bodies': bodies.CURRENT}
-    gone = [entries[m] for m in missing]
-
-    def load(entry):
-        if entry in gone:
-            raise models.ModelError('it is missing')
-        return entry.load({})
-    monkeypatch.setattr(models, 'load', load)
-    monkeypatch.setattr(models, 'is_installed', lambda entry: entry not in gone)
-    problems = client.get('/api/crops/problems').json['problems']
-    assert [p['install'] for p in problems] == [e.install for e in gone]
-    response = client.post('/api/run/rank', json={'folder': str(folder), 'suggest_crops': True})
-    assert response.status_code == 400
-    assert all(e.install in response.json['error'] for e in gone)
-    response = client.post('/api/run/rank', json={'folder': str(folder), 'suggest_crops': False})
-    assert response.json == {'ok': True}
-
-
-def test_both_models_are_there(folder, client, monkeypatch):
-    monkeypatch.setattr(models, 'is_installed', lambda entry: True)
+def test_nothing_has_to_be_installed(client):
+    assert client.get('/api/people/problem').json['problem']
     assert client.get('/api/crops/problems').json == {'problems': []}
+
+
+def test_the_same_suggestions_without_people_recognition(folder, client, capsys, monkeypatch):
+    """In Finish, in God Mode and in `run`."""
+    def in_run(*options):
+        capsys.readouterr()
+        assert cli.main(['run', str(folder), '--suggest-crops', '--json', *options]) == 0
+        photos = json.loads(capsys.readouterr().out)['photos']
+        return {p['name'] for p in photos if p['crop'] == 'suggested'}
+
+    def suggested(answer):
+        return {p['name']: [(c['kind'], c['zoom'], c['image']) for c in p['crops']]
+                for p in answer['photos'] if 'crops' in p}
+    with_people = suggested(god_mode(client, folder, suggest_crops=True, people_coverage=True))
+    assert set(with_people) == in_run('--people-coverage') == {'far1.png', 'far2.png'}
+    with open_store() as db:
+        db.delete_measurements(''), restart()
+    load = models.load
+
+    def without_people(entry):
+        if entry is faces.CURRENT:
+            raise models.ModelError('it is not installed')
+        return load(entry)
+    monkeypatch.setattr(models, 'load', without_people)
+    assert suggested(god_mode(client, folder, suggest_crops=True,
+                              people_coverage=False)) == with_people
+    assert in_run() == set(with_people)
 
 
 # ------------------------------------------------------------------- accepting and undoing
@@ -179,8 +194,10 @@ def test_accepting_and_undoing(folder, client):
     one = photo(answer, 'far1.png')
     assert marks(answer) == {'far1.png': True, 'far2.png': False}
     assert [c['accepted'] for c in one['crops']] == [True, False]
-    assert one['thumb'].startswith('/api/crop')
-    assert client.get('/api/progress/rank').json['photos'] == answer['photos']
+    assert one['cropped_thumb'].startswith('/api/crop')
+    assert one['thumb'] == photo(before, 'far1.png')['thumb']
+    for step in ('rank', 'finish'):
+        assert client.get(f'/api/progress/{step}').json['photos'] == answer['photos']
     one = photo(accept(client, folder, 'far1.png', 'vertical'), 'far1.png')
     assert [c['accepted'] for c in one['crops']] == [False, True]
     assert accept(client, folder, 'far1.png', None)['photos'] == before['photos']
@@ -194,7 +211,7 @@ def test_the_page_shows_what_is_exported(folder, client, tmp_path):
         (box,) = app.state['rank']['crops'].values()
         expected = Image.open(folder / 'far1.png').convert('RGB').crop(
             crops.pixels(box, 1200, 900))
-        for url in (shown, one['thumb']):
+        for url in (shown, one['cropped_thumb']):
             part = image(client, url)
             assert part.size == expected.size
             assert abs(sum(part.resize((1, 1)).getpixel((0, 0)))
@@ -233,7 +250,8 @@ def test_a_crop_that_is_no_longer_suggested(folder, client, monkeypatch):
     accept(client, folder, 'far1.png')
     box = app.state['rank']['crops']['far1.png']
     monkeypatch.setattr(crops, 'ZOOMS', (1.2,))
-    answer = start(client, 'rank', folder)
+    start(client, 'rank', folder)
+    answer = start(client, 'finish', folder)
     kinds = {c['kind']: c['accepted'] for c in photo(answer, 'far1.png')['crops']}
     assert kinds == {'same': False, 'vertical': False, 'accepted': True}
     assert app.state['rank']['crops']['far1.png'] == box
@@ -299,7 +317,8 @@ def test_only_crops_that_exist(folder, client):
     god_mode(client, folder, suggest_crops=True)
     for name, kind in (('near.png', 'same'), ('far1.png', 'accepted'), ('far1.png', 'x')):
         assert client.get(f'/api/crop?path={folder / name}&kind={kind}').status_code == 404
-    accept(client, folder, 'near.png', 'same', 404)
+    error = accept(client, folder, 'near.png', 'same', 404)['error']
+    assert 'look for crops again' in error
 
 
 def test_the_cache_keeps_only_what_was_asked_for(folder, client):
