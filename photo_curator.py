@@ -834,6 +834,12 @@ def run_dedup(folder, threshold, ftype='all', pair='both', selected=None):
 # --------------------------------------------------------------------------- #
 #  RANK
 # --------------------------------------------------------------------------- #
+# Held while the last ranking is read, and while Rank empties it to start again. So a request
+# never gets a part of the old ranking and a part of the empty one. No other lock is taken
+# while it is held.
+_ranking_lock = threading.Lock()
+
+
 def with_people(topn):
     """(what the selection is made from, and what with_everyone() returns) with People
     Coverage, or None if it is off or Rank hasn't looked for everyone yet. The page asks often, so
@@ -999,24 +1005,26 @@ def only_scored():
 
 def ranking():
     """What Rank and Finish show."""
-    photos = build_topn()
-    return {'folder': ranked_folder(), 'photos': photos, 'coverage': who_appears(),
-            'range': state['rank']['range'],
-            'removed': len(state['excluded'] | state['taken_out']),
-            'taken_out': len(state['taken_out']), 'cull_changed': state['rank']['cull_changed'],
-            'only_scored': only_scored(), **suggestions([p['name'] for p in photos])}
+    with _ranking_lock:
+        photos = build_topn()
+        return {'folder': ranked_folder(), 'photos': photos, 'coverage': who_appears(),
+                'range': state['rank']['range'],
+                'removed': len(state['excluded'] | state['taken_out']),
+                'taken_out': len(state['taken_out']), 'cull_changed': state['rank']['cull_changed'],
+                'only_scored': only_scored(), **suggestions([p['name'] for p in photos])}
 
 
 def run_rank(folder, ftype='all', pair='both', model=None, selected=None):
     """With the loaded model of faces.CURRENT, it also finds out what People Coverage
-    needs."""
+    needs. Whoever starts it resets `cancel` before."""
     s = state['rank']
-    s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
-              'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
-              'cull_changed': False, 'complete': False, 'src_folder': str(folder),
-              'range': _range_for('rank', folder, selected)})
-    state['excluded'], state['taken_out'] = set(), set()
+    with _ranking_lock:
+        s.update({'running': True, 'progress': 0, 'status': 'Preparing…', 'scores': [],
+                  'left_out': [], 'total': 0, 'people': None, 'covered': None, 'photos': {},
+                  'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
+                  'cull_changed': False, 'complete': False, 'src_folder': str(folder),
+                  'range': _range_for('rank', folder, selected)})
+        state['excluded'], state['taken_out'] = set(), set()
     clock = _Clock()
     try:
         with open_store() as store:
@@ -3579,6 +3587,9 @@ def api_run(step):
         refused = _take_options(data)
         if refused:
             return jsonify({'error': refused}), 400
+        # Not in run_rank(): the user can press Stop while the model is loaded, or while
+        # run_rank() waits for _ranking_lock.
+        state['rank']['cancel'] = False
         try:
             model = models.load(faces.CURRENT) if state['people_coverage'] else None
         except ModelError:
@@ -4043,7 +4054,11 @@ def api_export():
     problem = output_problem(output, folder)
     if problem:
         return jsonify({'error': problem, 'missing': not Path(output).is_dir()}), 400
-    paths = [item['path'] for item in build_topn(topn=topn)]
+    with _ranking_lock:
+        paths = [item['path'] for item in build_topn(topn=topn)]
+        ranked = state['rank']
+        crops = to_apply(ranked['photos'], ranked['crops'])
+        light = to_apply(ranked['photos'], ranked['brighter'])
     if not paths:
         return jsonify({'error': 'There are no ranked photos to export'}), 400
     s = state['export']
@@ -4052,9 +4067,6 @@ def api_export():
             return jsonify({'error': 'An export is already running'}), 409
         s.update({'running': True, 'cancel': False, 'progress': 0,
                   'status': 'Preparing…', 'result': None})
-    ranked = state['rank']
-    crops = to_apply(ranked['photos'], ranked['crops'])
-    light = to_apply(ranked['photos'], ranked['brighter'])
     threading.Thread(target=run_export, args=(paths, folder, output, profile, crops, name, light),
                      daemon=True).start()
     return jsonify({'ok': True})

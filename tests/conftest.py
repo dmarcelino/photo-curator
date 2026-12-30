@@ -67,6 +67,7 @@ def rank(app):
     """Run Rank on a folder and return the names of the photos it scores."""
     def run(folder, **options):
         app.state['folder'] = str(folder)
+        app.state['rank']['cancel'] = False          # as api_run() does
         app.run_rank(str(folder), **options)
         assert not app.state['rank']['status'].startswith('Error')
         return [s.filename for s in app.state['rank']['scores']]

@@ -75,9 +75,9 @@ def test_people_changes_nothing_and_exports_no_faces(folder, output, cull, dedup
         assert original.read_bytes() == (folder / original.name.split('_', 1)[1]).read_bytes()
 
 
-def test_people_coverage_changes_nothing_and_exports_no_faces(folder, output, cull, dedup, export,
-                                                              client, app, model, monkeypatch,
-                                                              one_at_a_time):
+def test_people_coverage_changes_nothing_and_exports_no_faces(folder, output, cull, dedup, rank,
+                                                              export, client, app, model,
+                                                              monkeypatch, one_at_a_time):
     """Every photo has a face, and two photos are the same file. The first run is
     stopped while it looks for faces."""
     before = snapshot(folder)
@@ -90,7 +90,7 @@ def test_people_coverage_changes_nothing_and_exports_no_faces(folder, output, cu
     cull(folder), dedup(folder)
     app.state['people_coverage'] = True
     for expected, applied in (('Stopped', False), ('Done', True)):
-        app.run_rank(str(folder), model=find)
+        rank(folder, model=find)
         page = client.get('/api/progress/rank').json
         assert page['status'].startswith(expected) and page['coverage']['applied'] == applied
         results = [export(output, profile) for profile in ('whatsapp-hd', 'originals')]
