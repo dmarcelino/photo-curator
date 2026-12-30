@@ -30,7 +30,7 @@ HEIC / iPHONE PHOTOS (new in v7.0):
 .heic / .heif / .hif files are curated alongside JPEG and RAW - no
 conversion step. Cull gets a "HEIC only" filter chip and HEIC frames
 carry a teal HEIC tag. Because browsers can't display HEIC, the
-full-size view is served as a transcoded JPEG; your originals are never
+large view is served as a transcoded JPEG; your originals are never
 modified.
 
 RAW SUPPORT (since v6.0):

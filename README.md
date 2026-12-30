@@ -50,7 +50,7 @@ Photo Curator now reads **HEIC/HEIF** straight from an iPhone import — no conv
 
 - **Formats** — `.heic`, `.heif` and `.hif` (iPhone and Android stills, plus Canon/Sony HEIF), decoded by [`pillow-heif`](https://pypi.org/project/pillow-heif/) (libheif). EXIF — date, lens, GPS, orientation — comes through exactly as it does for JPEG, so burst timing works unchanged.
 - **A HEIC filter chip** in Cull sits next to *All types · RAW only · JPG only*, and every HEIC card carries a teal **HEIC** tag.
-- **Browser-safe display** — only Safari renders HEIC natively, so the full-size view is served as a transcoded JPEG (cached, same as RAW previews). Your `.heic` files are never modified.
+- **Browser-safe display** — only Safari renders HEIC natively, so the large view is a JPEG copy, as for all other formats (at most 2560 pixels on the longest side, cached). Your `.heic` files are never modified.
 - **Mixed folders just work** — a card or folder holding JPEG + HEIC + RAW is culled, deduped and ranked in one pass, and every card is tagged with its real format (HEIC, CR2, PNG, TIFF…).
 
 **Full format list:** JPEG · PNG · HEIC / HEIF / HIF · TIFF · BMP · WebP · every RAW format LibRaw reads. PNG, TIFF and BMP carry no EXIF, so those frames get no capture time or location — dedup falls back to hash-only clustering for them, everything else works the same.

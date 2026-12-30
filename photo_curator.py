@@ -257,6 +257,17 @@ def _thumb_cache_path(image_path):
     return THUMB_DIR / f"{key}.jpg"
 
 
+def _write_whole(out, write):
+    """Let `write` make a file, and only then give it its name, so that no other request gets
+    half of it."""
+    part = out.with_name(f'{out.stem}_{uuid.uuid4().hex}.part')
+    try:
+        write(part)
+        os.replace(part, out)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def make_thumb_file(image_path, size=300):
     out = _thumb_cache_path(image_path)
     if out.exists():
@@ -269,7 +280,7 @@ def make_thumb_file(image_path, size=300):
         img = ImageOps.exif_transpose(img)
         img = img.convert('RGB')
         img.thumbnail((size, size), Image.Resampling.BILINEAR)
-        img.save(out, format='JPEG', quality=80)
+        _write_whole(out, lambda part: img.save(part, format='JPEG', quality=80))
         return out
     except Exception as e:
         logger.warning(f"thumb fail {image_path}: {e}")
@@ -1498,19 +1509,15 @@ def crop_file(photo, box, how=None, size=1600):
     key = hashlib.md5(f'{photo.path}:{photo.mtime}:{box}:{size}:crop-v2'
                       f'{how or ""}'.encode()).hexdigest()
     out = THUMB_DIR / f'{key}_crop.jpg'
-    part = THUMB_DIR / f'{key}_{uuid.uuid4().hex}.part'
     try:
         if not photo.is_unchanged():
             return None
         if not out.exists():
-            write_preview(photo.path, part, box, size, how)
-            os.replace(part, out)        # so that no other request gets half of it
+            _write_whole(out, lambda part: write_preview(photo.path, part, box, size, how))
         return out
     except Exception as e:           # each image library raises its own kinds
         logger.warning(f"crop preview fail {photo.path}: {e}")
         return None
-    finally:
-        part.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -1684,6 +1691,10 @@ HTML = r'''<!doctype html><html lang="en"><head>
   /* lightbox */
   .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:200;display:none;flex-direction:column;align-items:center;justify-content:center}
   .lightbox.open{display:flex}
+  .lb-whole{display:contents;color:#fff;font-size:12px}
+  .lb-whole.loading>*{display:none}
+  .lb-whole.loading::after{content:'Loading…';opacity:0;animation:lb-late 0s .25s forwards}   /* not for a moment only */
+  @keyframes lb-late{to{opacity:.75}}
   .lb-img{max-width:62vw;max-height:80vh;object-fit:contain;border-radius:6px}
   .lb-bar{position:absolute;top:0;left:0;right:320px;display:flex;justify-content:space-between;align-items:center;padding:14px 22px;color:#fff;z-index:20;background:linear-gradient(180deg,rgba(0,0,0,.6),transparent)}
   .lb-close{background:rgba(255,255,255,.2);border:none;color:#fff;font-size:22px;width:42px;height:42px;border-radius:50%;cursor:pointer;z-index:30}
@@ -1877,7 +1888,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
     </div>
   </div>
   <button class="lb-nav lb-prev" id="lbPrev">‹</button>
-  <img class="lb-img" id="lbImg" src="">
+  <div class="lb-whole" id="lbWhole"></div>
   <div class="lb-parts" id="lbParts" role="group" aria-label="What to compare" hidden><button data-part="crop">Crop</button><button data-part="light">Brightness</button></div>
   <div class="lb-compare" id="lbCompare" role="group" aria-label="The whole photo and its crops" hidden></div>
   <div class="lb-light" id="lbLight" role="group" aria-label="The photo and its brighter versions" hidden>
@@ -2943,6 +2954,7 @@ function lbMove(by){
 /* Opening it again also loads pictures again that couldn't be loaded. */
 function closeLb(){
   holdLight(false);lbStage.dataset.key=document.getElementById('lbCompare').dataset.key='';
+  showWhole('');dropAhead([]);
   document.getElementById('lightbox').classList.remove('open');}
 /* After photos were removed or restored. Shows the photo that was just removed if it is back, or
    else the same one, or the next one that is left. Others can be new in the list, also in front
@@ -3013,6 +3025,40 @@ function loadPicture(im,url,done,tries=0){
       s.className=im.className;s.dataset.kind=im.dataset.kind||'';im.replaceWith(s);done(null);}};
   im.src=url+(tries?'&again='+Date.now():'');
 }
+/* Without its address, the browser stops loading a picture that nobody will see. */
+function stopPicture(im){im.onload=im.onerror=null;im.removeAttribute('src');}
+/* The whole photo, on its own. */
+const lbWhole=document.getElementById('lbWhole');
+const wholeImage=p=>'/api/image?path='+encodeURIComponent(p.path);
+function showWhole(url,name){
+  if(lbWhole.dataset.url===url)return;
+  lbWhole.querySelectorAll('img').forEach(stopPicture);
+  lbWhole.dataset.url=url;lbWhole.classList.toggle('loading',!!url);lbWhole.replaceChildren();
+  if(!url)return;
+  const im=document.createElement('img');im.className='lb-img';im.alt=name;lbWhole.append(im);
+  loadPicture(im,url,()=>{
+    if(lbWhole.dataset.url!==url)return;
+    lbWhole.classList.remove('loading');loadAhead();});
+}
+/* The pictures of the next and the previous photo are loaded once those of this one are there.
+   The page holds on to them, so that the browser shows them without asking for them again. */
+let lbAhead=[];
+const picturesOf=p=>{
+  const parts=lbParts(p);
+  return parts.length?parts.flatMap(part=>(part==='light'?lightVersions(p):cropChoices(p)).map(c=>c.image)):[wholeImage(p)];};
+const picturesNear=()=>[0,1,lbList.length-1].flatMap(by=>picturesOf(lbList[(lbIndex+by)%lbList.length]));
+function dropAhead(wanted){
+  lbAhead.filter(im=>!wanted.includes(im.dataset.url)).forEach(stopPicture);
+  lbAhead=lbAhead.filter(im=>wanted.includes(im.dataset.url));
+}
+function loadAhead(){
+  const lb=document.getElementById('lightbox');
+  if(!lb.classList.contains('open')
+    ||![...lb.querySelectorAll('#lbWhole img,#lbCompare img,#lbStage img')].every(im=>im.complete))return;
+  new Set(picturesNear()).forEach(url=>{
+    if(lbAhead.some(im=>im.dataset.url===url))return;
+    const im=new Image();im.dataset.url=url;im.src=url;lbAhead.push(im);});
+}
 /* The brightness. Selecting a version only shows it: using it takes another button. */
 let lightShown={};                         // {path, kind} of the version in the large picture
 let lightHeld=false;                       // shows the photo as it is, until the user lets go
@@ -3038,7 +3084,7 @@ function showLight(p){
     [...lbStage.children].forEach((im,i)=>loadPicture(im,those[i].image,loaded=>{
       if(lbStage.dataset.key!==key)return;
       if(loaded)strip.children[i].querySelector('img').src=loaded.src;
-      if(!--open)lbStage.classList.remove('loading');}));
+      if(!--open){lbStage.classList.remove('loading');loadAhead();}}));
     if(focused)lbStage.focus();
   }
   renderLight();
@@ -3079,8 +3125,9 @@ document.addEventListener('keydown',e=>{
 document.getElementById('lightbox').addEventListener('click',e=>{
   if(e.detail&&!lbLight.hidden&&e.target.closest('button'))lbStage.focus();});
 function showPhoto(p){
-  const box=document.getElementById('lbCompare'),img=document.getElementById('lbImg'),whole='/api/image?path='+encodeURIComponent(p.path);
+  const box=document.getElementById('lbCompare');
   const parts=lbParts(p),bar=document.getElementById('lbParts');
+  dropAhead(picturesNear());
   let focused=[...box.querySelectorAll('button')].indexOf(document.activeElement);
   const inLight=lbLight.contains(document.activeElement);
   if(inLight)focused=0;
@@ -3091,9 +3138,10 @@ function showPhoto(p){
   const one=parts.length>0&&lbPart==='light';
   document.getElementById('lightbox').classList.toggle('comparing',parts.length>0);
   document.getElementById('lightbox').classList.toggle('one',one);
-  box.hidden=!parts.length||one;lbLight.hidden=!one;img.style.display=parts.length?'none':'';
+  box.hidden=!parts.length||one;lbLight.hidden=!one;
+  showWhole(parts.length?'':wholeImage(p),p.name);
   if(!parts.length){
-    img.src=whole;box.replaceChildren();box.dataset.key='';
+    box.replaceChildren();box.dataset.key='';
     if(focused>=0)document.getElementById('lbNext').focus();
     return;}
   if(one){
@@ -3107,7 +3155,7 @@ function showPhoto(p){
     box.replaceChildren(...choices.map(c=>{
       const f=document.createElement('figure');f.className='lb-choice';
       f.innerHTML=`<span class="closer">${c.title}</span><img alt="${c.alt}"><button>${c.label}</button><span class="used-text"></span>`;
-      loadPicture(f.querySelector('img'),c.image,im=>{if(im)f.style.flexGrow=im.naturalWidth/im.naturalHeight;});
+      loadPicture(f.querySelector('img'),c.image,im=>{if(im)f.style.flexGrow=im.naturalWidth/im.naturalHeight;loadAhead();});
       return f;}));
     if(focused>=0)box.querySelectorAll('button')[Math.min(focused,choices.length-1)].focus();
   }
@@ -3322,25 +3370,23 @@ def api_thumb():
     return resp
 
 
-def _raw_preview_file(image_path):
-    """Browser-displayable JPEG for a RAW or HEIC file (browsers can't render
-    CR2/NEF, and only Safari renders HEIC).
+# The longest side of the large view, in pixels. An original can have 20 MB or more, which takes
+# too long when the page is open on another computer, or the photos are on a slow card.
+VIEW_SIZE = 2560
+
+
+def _view_file(image_path):
+    """A JPEG of a photo for the large view, in any format that the app reads, or None.
     Cached on disk like thumbnails, keyed by path+mtime."""
     try:
         mtime = os.path.getmtime(image_path)
-    except OSError:
-        return None
-    key = hashlib.md5(f"{image_path}:{mtime}:preview-v1".encode()).hexdigest()
-    out = THUMB_DIR / f"{key}_full.jpg"
-    if out.exists():
+        key = hashlib.md5(f"{image_path}:{mtime}:view-v1:{VIEW_SIZE}".encode()).hexdigest()
+        out = THUMB_DIR / f"{key}_view.jpg"
+        if not out.exists():
+            _write_whole(out, lambda part: write_preview(image_path, part, None, VIEW_SIZE))
         return out
-    try:
-        img = open_image_pil(image_path)
-        img = ImageOps.exif_transpose(img).convert('RGB')
-        img.save(out, format='JPEG', quality=90)
-        return out
-    except Exception as e:
-        logger.warning(f"raw preview fail {image_path}: {e}")
+    except Exception as e:           # each image library raises its own kinds
+        logger.warning(f"view fail {image_path}: {e}")
         return None
 
 
@@ -3349,14 +3395,12 @@ def api_image():
     p = _safe_image_path(request.args.get('path', ''))
     if not p:
         abort(404)
-    if needs_jpeg_preview(p):
-        f = _raw_preview_file(str(p))
-        if not f:
+    f = _view_file(str(p))
+    if not f:
+        if needs_jpeg_preview(p):
             abort(404)
-        resp = send_file(str(f))
-        resp.headers['Cache-Control'] = 'public, max-age=86400'
-        return resp
-    return send_file(str(p))
+        f = p                        # a browser can often still show a part of a damaged photo
+    return send_file(str(f))         # the browser asks each time if the photo has changed
 
 
 @app.route('/api/face')
