@@ -1,9 +1,9 @@
 # Photo Curator — SHA-256 checksums
 # Verify with:  shasum -a 256 -c CHECKSUMS.txt   (macOS)
 #               sha256sum -c CHECKSUMS.txt        (Linux)
-# Generated: 2026-12-30T06:21:51Z
+# Generated: 2026-12-30T08:32:43Z
 
-e2bd7e6ca24aa7c288c2dc8953882c84b75302f9e27aeced7c6dfc2cf28c0ee2  photo_curator.py
+d99663de94de4066b617805c722251fc45ebd18114c5e65b2860ea47bf7fc674  photo_curator.py
 58c929ce1b55de86ec81aa1fcf894fa6bb592f4b76d63c2883d8bb504666b4b9  curator/__init__.py
 c88fdf22a0baf379cc8032ce9b86f216e925be435610514c0aef187d1f3dc1bb  curator/__main__.py
 bc748926b14e0f81b5e170219efe7dea17bac67450c732e76d432fffe60bf77f  curator/bodies.py

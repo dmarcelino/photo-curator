@@ -98,6 +98,8 @@ Photo Curator also curates your **RAW files** alongside JPEGs:
 
 Finish needs a ranked folder. If you run Cull or Dedup again, or choose another folder, run Rank again first. If you only change in Cull whether a photo is kept, both steps still show the TOP N, with a note that it can be out of date. They also say so if you stopped Rank before all photos were scored.
 
+To see only the photos with suggestions, use the filters above the photos: **Crop suggested** and **Dark faces**. Each one shows the photos with the label of the same name. With both on, you see the photos that have at least one of the two. A photo leaves the filtered gallery when it loses that label, for example because you accepted its crop. **The filters only change what you see:** the ranks stay the same, and the export always has the whole TOP N. While a filter is on, **Showing** in the sidebar says how many photos you see, such as 12 of 50. The filters stay on when you go to another step and come back, and are off after you start Cull, Dedup or Rank.
+
 To export:
 
 1. Choose a **Profile**.
@@ -302,7 +304,7 @@ Photo Curator only looks in the photos of the TOP N. If other photos come into t
 **Nothing is cropped until you accept it, and your originals never change.** Photo Curator can't tell whether you wanted the surroundings in the photo, so you decide:
 
 1. Photos in the TOP N with a suggestion have the label **Crop suggested**. The line above the photos says how many there are.
-2. Press **Review** to go through them. The arrows then go from one of these photos to the next. You can also open a single photo.
+2. Press **Review** to go through them. The arrows then go from one of these photos to the next. You can also open a single photo. While a [filter](#4-finish-and-export) is on, **Review** and the arrows only go through the photos that you see.
 3. The whole photo is next to its suggestions. Choose **Use this crop**, **Use vertical crop** or **Keep whole photo**. What applies now says **In use**.
 
 A photo with an accepted crop has the label **Cropped** and a cropped thumbnail in Finish. Rank always shows the whole photo, because its scores are for that. **Keep whole photo** undoes it. If a crop can't be saved, the page says why, and the photo stays as it was.
@@ -366,7 +368,7 @@ If people stand in front of a window or a bright sky, their faces are often too 
 **Nothing gets brighter until you accept it, and your originals never change:**
 
 1. Photos in the TOP N with a suggestion have the label **Dark faces**. The line above the photos says how many there are.
-2. Press **Review** to go through all photos with a suggestion. If a photo also has one for a crop, that comes first. To go back and forth between the two, use **Crop** and **Brightness** above the pictures.
+2. Press **Review** to go through all photos with a suggestion. If a photo also has one for a crop, that comes first. If only the filter **Dark faces** is on, you go through only the photos with this label, and the brightness comes first. To go back and forth between the two, use **Crop** and **Brightness** above the pictures.
 3. Select **As it is**, **A little brighter** or **Brighter** below the picture to see that version. This doesn't change anything yet. To compare, hold the picture with the mouse or a finger, or hold the space bar: until you let go, you see the photo as it is, in the same place.
 4. Press **Use “Brighter”** or **Use “A little brighter”** to accept the version that you see, or **Keep as it is**. What applies now says **In use**.
 

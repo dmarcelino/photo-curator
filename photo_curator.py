@@ -1710,7 +1710,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
       <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
       <div class="progress-text" id="progressText">…</div>
     </div>
-    <div class="filter-bar" id="filterBar" style="display:none"></div>
+    <div class="filter-bar" id="filterBar" role="group" aria-label="Which photos to show" style="display:none"></div>
     <div class="pager" id="pager" style="display:none"></div>
     <div class="notice" id="cullChanged" role="status"></div>
     <div class="appear" id="appear" role="status" style="display:none"></div>
@@ -2027,6 +2027,14 @@ function setupFilterBar(){
       renderCullStep(photos);});
     return;
   }
+  // In Finish, renderRanking() shows them together with the photos. Each one is a switch.
+  bar.innerHTML=currentStep!=='finish'?'':Object.entries(SUGGESTED).map(([kind,{label}])=>
+    `<button class="chip${finishFilter.has(kind)?' active':''}" data-kind="${kind}" aria-pressed="${finishFilter.has(kind)}">${label}</button>`).join('');
+  bar.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{
+    const kind=c.dataset.kind,on=!finishFilter.has(kind);
+    if(on)finishFilter.add(kind);else finishFilter.delete(kind);
+    c.classList.toggle('active',on);c.setAttribute('aria-pressed',on);
+    renderRank(ranked);showReview();});
   bar.style.display='none';
 }
 setupFilterBar();
@@ -2102,8 +2110,9 @@ function startStep(step){
       pair:step==='cull'?'both':pairMode,
       ...chosenOptions()})})
     .then(r=>r.json()).then(d=>{
-      if(d.error)refuseStep(step,d.error,before);
-      else setTimeout(()=>poll(step),200);});
+      if(d.error){refuseStep(step,d.error,before);return;}
+      if(['cull','dedup','rank'].includes(step))finishFilter.clear();      // the ranking is gone
+      setTimeout(()=>poll(step),200);});
 }
 function refuseStep(step,reason,before){   /* the run never started, so the ranking is as before */
   toast(reason,'bad');
@@ -2319,9 +2328,16 @@ function updatePager(){
 const COVER_LABEL=p=>[p.for_coverage?'For coverage':'',p.blurred_face?'Blurred face':''].filter(Boolean).join(' · ');
 const COVER_TITLE=p=>[p.for_coverage?'Selected so that everyone appears':'',
   p.blurred_face?'Someone has no sharper face in another photo':''].filter(Boolean).join('. ');
+/* The suggestions that are still to be decided. The labels, the numbers and the filters in
+   Finish all follow from this. */
+const SUGGESTED={crop:{label:'Crop suggested',open:p=>!!p.crops&&!p.cropped},
+  light:{label:'Dark faces',open:p=>!!p.brighter&&!p.brighter.accepted&&!p.brighter.kept}};
+/* The filters in Finish that are on. They only change what is shown, not the TOP N. */
+const finishFilter=new Set();
+const isShown=p=>currentStep!=='finish'||!finishFilter.size||[...finishFilter].some(kind=>SUGGESTED[kind].open(p));
 /* Only Finish shows improvements: the scores in Rank are for the photo as it is. */
-const CROP_LABEL=p=>currentStep!=='finish'?'':p.cropped?'Cropped':p.crops?'Crop suggested':'';
-const LIGHT_LABEL=p=>currentStep!=='finish'||!p.brighter?'':p.brighter.accepted?'Brightened':p.brighter.kept?'':'Dark faces';
+const CROP_LABEL=p=>currentStep!=='finish'?'':p.cropped?'Cropped':SUGGESTED.crop.open(p)?SUGGESTED.crop.label:'';
+const LIGHT_LABEL=p=>currentStep!=='finish'||!p.brighter?'':p.brighter.accepted?'Brightened':SUGGESTED.light.open(p)?SUGGESTED.light.label:'';
 const RANK_THUMB=p=>currentStep==='finish'&&p.accepted_thumb||p.thumb;
 const improvable=p=>!!(p.crops||p.brighter&&!p.brighter.kept);
 function rankCard(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
@@ -2332,16 +2348,24 @@ function rankCard(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
     <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span>
       <button class="remove-btn" data-path="${path}" title="Remove from the TOP photos (does not delete the file)">✕ Remove</button></div>
       ${currentStep==='rank'?`<div class="photo-score">${p.score}</div>`:''}</div></div>`;}
+const NOT_SHOWN=()=>`No photo here has the label ${[...finishFilter].map(kind=>`“${SUGGESTED[kind].label}”`).join(' or ')}. `
+  +`Switch the filter${finishFilter.size>1?'s':''} off to see all photos.`;
+let rankView=[];                           // the photos of the TOP N that are shown
 function renderRank(items){
-  photos=items;const g=document.getElementById('gallery');
+  photos=items;rankView=items.filter(isShown);const g=document.getElementById('gallery');
   if(lastStep!==currentStep){g.innerHTML='';lastRankSig='';lastStep=currentStep;}
-  document.getElementById('sShowing').textContent=items.length;
-  if(!items.length){g.innerHTML=EMPTY;lastRankSig='';return;}
-  const sig=items.map(p=>p.rank+':'+p.path+':'+p.score+':'+COVER_LABEL(p)+':'+CROP_LABEL(p)+':'+LIGHT_LABEL(p)+':'+RANK_THUMB(p)).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
+  const filtered=currentStep==='finish'&&finishFilter.size&&items.length;
+  document.getElementById('sShowing').textContent=filtered?`${rankView.length} of ${items.length}`:items.length;
+  if(!rankView.length){
+    g.innerHTML=EMPTY;lastRankSig='';
+    if(filtered||removedCount)g.querySelector('.empty div:last-child').textContent=filtered?NOT_SHOWN()
+      :'You removed all of these photos. “Restore all” brings them back.';
+    return;}
+  const sig=rankView.map(p=>p.rank+':'+p.path+':'+p.score+':'+COVER_LABEL(p)+':'+CROP_LABEL(p)+':'+LIGHT_LABEL(p)+':'+RANK_THUMB(p)).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
   const emp=g.querySelector('.empty');if(emp)emp.remove();
   const existing={};g.querySelectorAll('.photo-card').forEach(n=>existing[n.dataset.path]=n);
   const frag=document.createDocumentFragment();
-  items.forEach((p,idx)=>{let node=existing[p.path];
+  rankView.forEach((p,idx)=>{let node=existing[p.path];
     if(node){const rn=node.querySelector('.rank-num');if(rn)rn.textContent=p.rank!=null?p.rank:idx+1;
       const sc=node.querySelector('.photo-score');if(sc)sc.textContent=p.score;
       const cv=node.querySelector('.badge.cover');cv.textContent=COVER_LABEL(p);cv.title=COVER_TITLE(p);cv.hidden=!COVER_LABEL(p);
@@ -2357,15 +2381,16 @@ function renderRank(items){
 let ranked=[];                             // the ranking that is shown, if any
 function renderRanking(d){
   if(!showsRanking(currentStep))return;    // the user has opened another step since
-  ranked=d.photos;renderRank(ranked);setRemoved(d.removed,d.taken_out);
-  if(!ranked.length&&d.removed)document.querySelector('#gallery .empty div:last-child').textContent='You removed all of these photos. “Restore all” brings them back.';
+  ranked=d.photos;setRemoved(d.removed,d.taken_out);renderRank(ranked);
+  if(currentStep==='finish')document.getElementById('filterBar').style.display=ranked.length||d.removed?'flex':'none';
   const again=currentStep==='rank'?'Press Start':'Run Rank again',part=d.only_scored;
   document.getElementById('cullChanged').textContent=(part?`⚠️ Only ${part.scored} of ${part.total} photos were scored, so better ones can be missing from this TOP N. ${again} to score the others. `:'')
     +(d.cull_changed?`⚠️ You changed in Cull which photos are kept, so this TOP N can be out of date. ${again} to update it.`:'');
   renderAppear(d.coverage);renderSuggestions(d);showNotApplied();showExportControls();
 }
 function clearRanking(){
-  ranked=[];setRemoved(0);document.getElementById('cullChanged').textContent='';
+  ranked=rankView=[];setRemoved(0);document.getElementById('cullChanged').textContent='';
+  document.getElementById('sShowing').textContent=0;
   renderAppear(null);renderSuggestions({});showNotApplied();showExportControls();}
 /* How many improvements there are in the TOP N. For each kind, `d` says whether all were looked
    for, or has null if its suggestions are off. What was accepted counts then too. */
@@ -2376,15 +2401,16 @@ function renderSuggestions(d){
       :known&&known.complete?(used+kept?`No other suggestions for ${many}.`:`No suggestions for ${many} in these photos.`):'',
     used?`${count(used)} ${done}.`:''].filter(Boolean).join(' ');
   const n=test=>inFinish?ranked.filter(test).length:0;
-  const crops=text(d.crop_suggestions,n(p=>p.cropped),n(p=>p.crops&&!p.cropped),'a suggestion for a crop','crops','cropped');
-  const light=text(d.brighter_suggestions,n(p=>p.brighter&&p.brighter.accepted),n(p=>p.brighter&&!p.brighter.accepted&&!p.brighter.kept),'dark faces','brighter versions','brightened',n(p=>p.brighter&&p.brighter.kept));
+  const crops=text(d.crop_suggestions,n(p=>p.cropped),n(SUGGESTED.crop.open),'a suggestion for a crop','crops','cropped');
+  const light=text(d.brighter_suggestions,n(p=>p.brighter&&p.brighter.accepted),n(SUGGESTED.light.open),'dark faces','brighter versions','brightened',n(p=>p.brighter&&p.brighter.kept));
   const show=(id,icon,t)=>{document.getElementById(id).textContent=inFinish&&t?icon+' '+t:'';return inFinish&&!!t;};
   const any=[show('cropText','✂️',crops),show('lightText','☀️',light),show('notSearched','🔎',d.not_searched)].includes(true);
   document.getElementById('cropLine').hidden=!any;
-  document.getElementById('cropReview').hidden=!n(improvable);
+  showReview();
 }
+function showReview(){document.getElementById('cropReview').hidden=currentStep!=='finish'||!rankView.some(improvable);}
 document.getElementById('cropReview').onclick=()=>{
-  lbList=ranked.filter(improvable);if(!lbList.length)return;
+  lbList=rankView.filter(improvable);if(!lbList.length)return;
   openLb(0,true);(document.querySelector('#lbCompare button')||document.getElementById('lbStage')).focus();};
 /* Who appears in the TOP N, and the faces of those who don't. */
 let appearSig='';
@@ -2611,20 +2637,28 @@ document.getElementById('gallery').addEventListener('click',e=>{
   const tg=e.target.closest('.status-toggle,.badge-tier');
   if(tg){e.stopPropagation();cullSetTier(tg.dataset.path,NEXT_TIER[tg.dataset.tier||'sharp']);return;}
   const c=e.target.closest('.photo-card');if(!c)return;
-  lbList=(currentStep==='cull')?cullView.slice():photos.slice();
+  lbList=(currentStep==='cull'?cullView:showsRanking(currentStep)?rankView:photos).slice();
   openLb(parseInt(c.dataset.i));});
 
 /* ---- lightbox ---- */
 let lbReview=false;                        // only the photos with improvements, one after the other
 let lbSkip=new Set();                      // those whose brightness was decided before the review
 let lbPart='crop';                         // which kind is compared, if the photo has both
-const lbPhotos=()=>lbReview?photos.filter(p=>improvable(p)||lbList.some(q=>q.path===p.path)):photos.slice();
-const lbParts=p=>currentStep==='finish'&&p?[p.crops&&'crop',p.brighter&&'light'].filter(Boolean):[];
+let lbHad=new Set();                       // those it has had: they stay, whatever is decided
+let lbGone=null;                           // the photo removed here, until the user goes on
+const lbPhotos=()=>photos.filter(p=>lbHad.has(p.path)||isShown(p)&&(!lbReview||improvable(p)));
+/* The kinds of improvements of a photo. That of the filter comes first if only one is on. */
+const lbParts=p=>{
+  const parts=currentStep==='finish'&&p?[p.crops&&'crop',p.brighter&&'light'].filter(Boolean):[];
+  return finishFilter.size===1&&finishFilter.has('light')?parts.reverse():parts;};
 const lbAsked=p=>lbParts(p).filter(part=>part!=='light'||!lbReview||!lbSkip.has(p.path));
-function openLb(i,review=false){lbReview=review;lbIndex=i;lbPart='crop';lightShown={};
-  lbSkip=new Set(photos.filter(p=>p.brighter&&p.brighter.kept).map(p=>p.path));showLb();document.getElementById('lightbox').classList.add('open');}
+function openLb(i,review=false){lbReview=review;lbIndex=i;lightShown={};lbGone=null;
+  lbSkip=new Set(photos.filter(p=>p.brighter&&p.brighter.kept).map(p=>p.path));
+  lbHad=new Set(lbList.map(p=>p.path));lbPart=lbAsked(lbList[i])[0]||'crop';
+  showLb();document.getElementById('lightbox').classList.add('open');}
 /* The next or previous photo. A review asks about both kinds before it goes on. */
 function lbMove(by){
+  lbGone=null;
   const at=lbAsked(lbList[lbIndex]),other=at.includes(lbPart)&&at[at.indexOf(lbPart)+by];
   if(lbReview&&other)lbPart=other;
   else{
@@ -2637,12 +2671,15 @@ function lbMove(by){
 function closeLb(){
   holdLight(false);lbStage.dataset.key=document.getElementById('lbCompare').dataset.key='';
   document.getElementById('lightbox').classList.remove('open');}
-/* After photos were removed or restored. Another photo begins with the first part, as in lbMove(). */
+/* After photos were removed or restored. Shows the photo that was just removed if it is back, or
+   else the same one, or the next one that is left. Others can be new in the list, also in front
+   of it. Another photo begins with the first part, as in lbMove(). */
 function lbRefresh(){
-  const before=lbList[lbIndex];
-  lbList=lbPhotos();
+  const before=lbList[lbIndex],wanted=[lbGone,...lbList.slice(lbIndex).map(p=>p.path)];
+  lbList=lbPhotos();lbList.forEach(p=>lbHad.add(p.path));
   if(!lbList.length){closeLb();return;}
-  lbIndex=Math.min(lbIndex,lbList.length-1);
+  const found=wanted.map(path=>lbList.findIndex(p=>p.path===path)).find(i=>i>=0);
+  lbIndex=found===undefined?lbList.length-1:found;
   const p=lbList[lbIndex];
   if(!before||p.path!==before.path)lbPart=lbAsked(p)[0]||'crop';
   showLb();
@@ -2847,6 +2884,7 @@ document.getElementById('lbPrev').onclick=()=>lbMove(-1);
 document.getElementById('lbNext').onclick=()=>lbMove(1);
 document.querySelectorAll('#lbParts button').forEach(b=>b.onclick=()=>{lbPart=b.dataset.part;showLb();});
 function lbRemoveCurrent(){const p=lbList[lbIndex];if(!p||p.rank==null)return;   // not in the selection
+  lbGone=lbGone||p.path;
   fetch('/api/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p.path,step:currentStep})}).then(r=>r.json()).then(d=>{
     renderRanking(d);lbRefresh();});}
 document.getElementById('lbRemove').onclick=lbRemoveCurrent;
