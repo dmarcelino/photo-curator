@@ -7,7 +7,7 @@ Suggests a brighter version of photos in which the faces are too dark to see wel
 ## ADDED Requirements
 
 ### Requirement: Optional suggestions for brighter faces
-The app SHALL suggest brighter versions only if the user switches this on in Finish or in `run`. It SHALL be off by default. Suggestions SHALL NOT change any tier, group, score or the selection.
+The app SHALL suggest brighter versions only if the user switches this on in Finish or in `run`. It SHALL be off by default. Suggestions SHALL need no installation. They SHALL NOT change any tier, group, score or the selection.
 
 #### Scenario: Switched off
 - **WHEN** the user opens Finish for a ranked folder without the switch
@@ -17,9 +17,13 @@ The app SHALL suggest brighter versions only if the user switches this on in Fin
 - **WHEN** the same folder is finished with and without the switch, and the other settings are the same
 - **THEN** the TOP N is the same
 
-#### Scenario: People recognition is not installed
-- **WHEN** the user switches it on and people recognition is missing or damaged
-- **THEN** the page names the command that installs it, starts no download, and everything else works
+#### Scenario: Without people recognition
+- **WHEN** people recognition is not installed and the user switches it on
+- **THEN** the suggestions are the same as with people recognition
+
+#### Scenario: Damaged model
+- **WHEN** the user switches it on and the included model file that finds faces is missing or damaged
+- **THEN** the page says so and how to repair it, and everything else works
 
 ### Requirement: Only photos with dark faces
 The app SHALL suggest a brighter version only if the main faces have a lightness under 30 of 100, and are at least 20 darker than the rest of the photo. The main faces are those at least half as tall as the largest one. Faces that are too small to compare SHALL NOT count.
@@ -49,7 +53,7 @@ The app SHALL suggest a brighter version only if the main faces have a lightness
 - **THEN** there is no suggestion
 
 ### Requirement: Cautious brightening
-A brighter version SHALL be at most one stop brighter in any part. How much SHALL depend on how much darker the faces are than the rest of the photo, and SHALL NOT aim at the same lightness for all faces.
+A brighter version SHALL be at most one stop brighter in any part. How much SHALL depend on how much darker the faces are than the rest of the photo, and SHALL NOT aim at the same lightness for all faces. The app SHALL offer two versions: "Brighter", and "A little brighter" with half as many stops. The user SHALL NOT need to choose a number.
 
 #### Scenario: Very dark faces
 - **WHEN** the main faces are 32 darker than the rest of the photo
@@ -58,6 +62,10 @@ A brighter version SHALL be at most one stop brighter in any part. How much SHAL
 #### Scenario: Less dark faces
 - **WHEN** the main faces have a lightness of 24 and the rest of the photo 44
 - **THEN** the dark parts are less than one stop brighter
+
+#### Scenario: A little brighter
+- **WHEN** "Brighter" makes the dark parts of a photo one stop brighter
+- **THEN** "A little brighter" makes them half a stop brighter
 
 ### Requirement: Natural result
 A brighter version SHALL change the dark parts of the whole photo, and not only the faces. No part SHALL become darker, very light parts SHALL stay almost as they are, and there SHALL be no visible edges or halos around people. Hues SHALL NOT be adjusted.
@@ -71,15 +79,23 @@ A brighter version SHALL change the dark parts of the whole photo, and not only 
 - **THEN** the brighter version is equally warm
 
 ### Requirement: Comparing and accepting a brighter version
-In Finish, the page SHALL mark the photos of the TOP N that have a suggestion, say how many there are, and show the photo next to its brighter version. It SHALL only be used after the user accepts it, and the user SHALL be able to undo it with one action.
+In Finish, the page SHALL mark the photos of the TOP N that have a suggestion with "Dark faces" and say how many there are. It SHALL NOT say that the brighter version is better. It SHALL show the photo as it is and both brighter versions in the same place, as large as the window allows. A brighter version SHALL only be used after the user accepts it, and the user SHALL be able to undo it with one action.
 
 #### Scenario: Comparing
-- **WHEN** the user opens a photo with a suggestion for a brighter version
-- **THEN** both versions are next to each other in the same size, and the brighter one is not accepted
+- **WHEN** the user opens a photo with a suggestion and selects one of the versions
+- **THEN** the large picture shows this version, and nothing is accepted
+
+#### Scenario: Holding
+- **WHEN** a brighter version is shown and the user holds the picture with the mouse or a finger, or holds the space bar
+- **THEN** the same place shows the photo as it is, until the user lets go
 
 #### Scenario: Accepting
-- **WHEN** the user accepts the brighter version
-- **THEN** Finish shows the photo brighter, with a label that says so
+- **WHEN** the user accepts one of the brighter versions
+- **THEN** Finish shows the photo with it, with a label that says so
+
+#### Scenario: Another version
+- **WHEN** the user accepted "Brighter" and then accepts "A little brighter"
+- **THEN** only the second one applies
 
 #### Scenario: Undo
 - **WHEN** the user undoes it
@@ -88,6 +104,21 @@ In Finish, the page SHALL mark the photos of the TOP N that have a suggestion, s
 #### Scenario: Not saved
 - **WHEN** the choice can't be saved
 - **THEN** the page says why, and doesn't show the photo as brightened
+
+### Requirement: Keeping a photo as it is
+If the user keeps a photo as it is, the app SHALL remember that like an accepted version, and SHALL NOT mark, count or review the photo as one with a suggestion any more. The user SHALL still be able to choose a brighter version for it.
+
+#### Scenario: Not suggested again
+- **WHEN** the user keeps a photo as it is, restarts the app and looks for suggestions again
+- **THEN** the photo has no label, and is not in the number of suggestions or in the review for its brightness
+
+#### Scenario: Changed their mind
+- **WHEN** suggestions are switched on, and the user opens such a photo from the gallery and accepts a brighter version
+- **THEN** it applies, as for any other photo
+
+#### Scenario: Edited photo
+- **WHEN** the photo is edited or replaced
+- **THEN** it can have a suggestion again
 
 ### Requirement: Together with a crop
 A photo SHALL be able to have an accepted crop and an accepted brighter version. Each SHALL be accepted and undone on its own. The accepted crop SHALL NOT change how bright the brighter version is.
@@ -139,11 +170,11 @@ The app SHALL measure how light faces are only in photos with faces that are lar
 - **THEN** it has no suggestion, and the others get theirs
 
 ### Requirement: Lightness belongs to the face data
-How light faces are SHALL be treated like the other face data. Exports, results and saved records of runs SHALL NOT have it. Removing people recognition SHALL delete it, and SHALL keep the brighter versions that the user accepted.
+How light faces are SHALL be treated like the other face data. Exports, results and saved records of runs SHALL NOT have it. Removing people recognition or deleting the face data SHALL delete it, and SHALL keep the brighter versions that the user accepted, with the limits that their correction needs.
 
 #### Scenario: Removing people recognition
 - **WHEN** the user accepted a brighter version, and then removes people recognition
-- **THEN** no measured lightness of a face is left in the data, and the photo is still exported brighter
+- **THEN** no measurement of how light faces are is left in the data, and the photo is still exported brighter
 
 #### Scenario: Result of a run
 - **WHEN** a run reports a suggestion for a brighter version

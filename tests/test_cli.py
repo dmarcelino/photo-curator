@@ -146,6 +146,7 @@ def test_every_option_is_used(folder, as_json):
         'strictness': 0.6, 'adaptive': False, 'rescue': False, 'similarity': 0.95,
         'type': 'ext:jpg', 'pairs': 'raw', 'top': 2, 'profile': 'originals',
         'people_coverage': False, 'alike': 0.4, 'suggest_crops': False,
+            'suggest_brighter': False,
         'weights': {**DEFAULT_WEIGHTS, 'sharpness': 50, 'color': 0}}
     assert len(selected(document)) == 2
     assert reasons(document)['phone.heic'] == 'other type'
@@ -320,7 +321,7 @@ def test_data_that_cannot_be_used(folder, as_json, command):
 def test_records(folder, output, command, monkeypatch):
     command('run', folder, '--output', output, '--top', 2)
     command('run', folder, '--type', 'ext:nef')
-    monkeypatch.setattr('curator.cli.export_photos', lambda *_: (_ for _ in ()).throw(
+    monkeypatch.setattr('curator.cli.export_photos', lambda *_, **__: (_ for _ in ()).throw(
         OSError(13, 'Permission denied', str(output))))
     assert command('run', folder, '--output', output)[0] == 1
     finished, nothing, failed = runs()

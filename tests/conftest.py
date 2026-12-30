@@ -75,9 +75,10 @@ def rank(app):
 
 @pytest.fixture
 def finish(app):
-    """Look for crops in the photos that `rank` ranked, with fake models."""
-    def run(finder, body_model):
-        app.run_finish(dict(app.state['rank']), finder, body_model)
+    """Look for improvements in the TOP N of what `rank` ranked, with fake models."""
+    def run(finder, body_model=None, **options):
+        app.run_finish(dict(app.state['rank']), [p['name'] for p in app.build_topn()],
+                       finder, body_model, **options)
         assert not app.state['finish']['status'].startswith('Error')
         return app.state['finish']['status']
     return run

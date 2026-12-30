@@ -16,6 +16,8 @@ from curator.faces import Entry, Face
 # How `face_photo` marks who is where: the colours (BGR) of its squares.
 PEOPLE = {'red': (0, 0, 255), 'green': (0, 255, 0), 'blue': (255, 0, 0),
           'yellow': (0, 255, 255), 'pink': (255, 0, 255)}
+# The same for people whose faces are dark: a lightness of about 10 and 21 of 100.
+IN_THE_DARK = {'shadow': (25, 15, 60), 'dusk': (40, 40, 80)}
 
 
 def unit(vector):
@@ -38,9 +40,9 @@ def face_photo(path, *people, seed=1, size=(400, 300), start=20, blurred=(), **o
     draw = ImageDraw.Draw(img)
     for i, who in enumerate(people):
         left = start + 90 * i
-        colour = PEOPLE[who][::-1]
+        colour = (PEOPLE.get(who) or IN_THE_DARK[who])[::-1]
         draw.rectangle((left, 100, left + 59, 159), fill=colour)
-        for x in range(left, left + 60, 4) if who not in blurred else ():
+        for x in range(left, left + 60, 4) if who in PEOPLE and who not in blurred else ():
             draw.rectangle((x, 100, x + 1, 159), fill=tuple(abs(c - 24) for c in colour))
     return save(path, img, **options)
 
@@ -57,8 +59,10 @@ class ColourModel:
             self.calls += 1
         height, width = bgr.shape[:2]
         found = []
-        for who, colour in PEOPLE.items():
-            mask = cv2.inRange(bgr, *(np.clip(np.array(colour) + d, 0, 255) for d in (-60, 60)))
+        for who, colour in {**PEOPLE, **IN_THE_DARK}.items():
+            near = 60 if who in PEOPLE else 4
+            mask = cv2.inRange(bgr, *(np.clip(np.array(colour) + d, 0, 255)
+                                      for d in (-near, near)))
             _, _, boxes, _ = cv2.connectedComponentsWithStats(mask)
             for x, y, w, h, area in sorted(boxes[1:].tolist()):
                 if area > 0.8 * w * h and min(w, h) >= 8:
@@ -102,6 +106,16 @@ def drawn_face(size):
     draw.polygon([(100 * k, 112 * k), (88 * k, 148 * k), (112 * k, 148 * k)], fill=(190, 146, 119))
     ellipse(100, 174, 26, 9, (170, 60, 60))
     return img.filter(ImageFilter.GaussianBlur(size / 70))
+
+
+def dark_photo(path, *people, seed=1, size=(400, 300), start=20, **options):
+    """A photo with a light background, so that people IN_THE_DARK get a suggestion for a
+    brighter version."""
+    face_photo(path, *people, seed=seed, size=size, start=start)
+    img = np.asarray(Image.open(path)).copy()
+    grey = (img == img[:, :, :1]).all(axis=2)
+    img[grey] = 110 + img[grey] // 2
+    return save(path, Image.fromarray(img), **options)
 
 
 def distant_photo(path, *people, size=(1200, 900), start=500, **options):

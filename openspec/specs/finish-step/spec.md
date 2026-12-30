@@ -22,7 +22,7 @@ The page SHALL have the step Finish after Rank. Finish SHALL have the improvemen
 - **THEN** the button that exports is visible in Finish without scrolling
 
 ### Requirement: The same photos in Rank and Finish
-Rank and Finish SHALL show the same TOP N, in the same order. Changing between the steps SHALL keep it, and SHALL NOT measure or decode any photo for the selection.
+Rank and Finish SHALL show the same TOP N, in the same order, except for the photos that a filter in Finish leaves out. Changing between the steps SHALL keep it, and SHALL NOT measure or decode any photo for the selection.
 
 #### Scenario: Going back and forth
 - **WHEN** the user goes from Rank to Finish and back
@@ -37,7 +37,7 @@ Rank and Finish SHALL show the same TOP N, in the same order. Changing between t
 - **THEN** the TOP N is still there
 
 ### Requirement: Removing photos in both steps
-The user SHALL be able to remove a photo from the selection, and to restore removed photos, in Rank and in Finish. In Rank, the next photo SHALL take the place of a removed one. In Finish, nothing SHALL take its place. Both steps SHALL show the same photos, and how many were removed in Finish.
+The user SHALL be able to remove a photo from the selection, and to restore removed photos, in Rank and in Finish. In Rank, the next photo SHALL take the place of a removed one. In Finish, nothing SHALL take its place. Except for the photos that a filter in Finish leaves out, both steps SHALL show the same photos, and how many were removed in Finish.
 
 #### Scenario: Removed in Rank
 - **WHEN** the user removes one of the TOP 50 in Rank, and more photos were ranked
@@ -97,15 +97,27 @@ If Rank ended before it scored all photos that can be selected, Rank and Finish 
 - **THEN** there is no such note, because nothing is missing from the TOP N
 
 ### Requirement: Looking for improvements
-The app SHALL look for improvements only when the user starts this in Finish, or as the last part of God Mode, and only for those that are switched on. It SHALL look in all photos of the ranked folder that are suitable, whether or not they are selected. The search SHALL NOT change the TOP N.
+The app SHALL look for improvements only when the user starts this in Finish, or as the last part of God Mode, and only for those that are switched on. It SHALL look only in the photos of the TOP N, as it is when the search starts. The search SHALL NOT change the TOP N. If the TOP N has photos that were not searched for an improvement that is switched on, Finish SHALL say so.
 
 #### Scenario: Ranking with an improvement switched on
 - **WHEN** suggestions for crops are switched on, and the user starts Rank
 - **THEN** Rank doesn't look for crops, and Finish says that they have not been looked for yet
 
+#### Scenario: Large folder
+- **WHEN** the TOP N has 50 of 400 photos, and the user starts the search
+- **THEN** the app looks in these 50 photos, and doesn't open any other photo for it
+
+#### Scenario: Other selection just before the search
+- **WHEN** the app still has other weights or another N than the page, and the user starts the search or God Mode on the page
+- **THEN** the app looks in the photos that the page shows as the TOP N
+
 #### Scenario: Other selection after the search
-- **WHEN** the search is complete, and the user then changes a weight, TOP N or the removed photos
-- **THEN** photos that are new in the TOP N have their suggestions without another search
+- **WHEN** the search is complete, and the user then changes a weight, TOP N or the removed photos so that other photos are in the TOP N
+- **THEN** the suggestions found so far stay, Finish says that not all photos of the TOP N were searched, and the next search only measures those that are new
+
+#### Scenario: Fewer photos after the search
+- **WHEN** the search is complete, and the user then chooses a smaller N or removes a photo in Finish
+- **THEN** nothing has to be searched
 
 #### Scenario: Stopped search
 - **WHEN** the user stops the search
@@ -128,7 +140,7 @@ After ranking, God Mode SHALL go on to Finish, and look for improvements there i
 
 #### Scenario: Missing model
 - **WHEN** an improvement is switched on and a model file it needs is missing or damaged
-- **THEN** God Mode starts nothing, and Finish names the command that installs it
+- **THEN** God Mode starts nothing, and Finish says so and how to repair it
 
 #### Scenario: Stopped in Finish
 - **WHEN** the user stops God Mode while it looks for improvements
@@ -137,3 +149,90 @@ After ranking, God Mode SHALL go on to Finish, and look for improvements there i
 #### Scenario: Nothing to rank
 - **WHEN** Rank finds no photo that can be selected
 - **THEN** God Mode ends in Rank, which says so
+
+### Requirement: Remaining time of the search
+While it looks for improvements, the app SHALL say about how long this still takes. It SHALL estimate that from how many photos still have to be measured, including those that need another look for a kind of improvement, and from how long the last of them took. Photos with saved results SHALL NOT count for either. Before enough photos were measured to estimate it, the app SHALL give no remaining time.
+
+#### Scenario: Faces are known already
+- **WHEN** the faces in all photos of the TOP N were found before, and the app now measures how light they are
+- **THEN** the remaining time follows from how long these measurements take, and not from the photos that took no time
+
+#### Scenario: Most photos need another look
+- **WHEN** 40 of 50 photos have faces that are large enough to compare
+- **THEN** the remaining time counts all 40
+
+#### Scenario: Only some photos are new
+- **WHEN** 50 of 60 photos in the TOP N were searched before
+- **THEN** the remaining time counts only what the other 10 need
+
+### Requirement: Filters for suggestions
+Finish SHALL have the filters "Crop suggested" and "Dark faces" above the photos of the TOP N. The user SHALL be able to switch each one on and off on its own. With one filter on, Finish SHALL show only the photos that have the label with its name. With both on, it SHALL show the photos that have at least one of the two labels. With none on, it SHALL show the whole TOP N.
+
+#### Scenario: One filter
+- **WHEN** 8 photos of the TOP 50 have the label "Crop suggested", and the user switches this filter on
+- **THEN** Finish shows these 8 photos, in the order of the TOP N and with their ranks in it
+
+#### Scenario: Both filters
+- **WHEN** 8 photos have only the label "Crop suggested", 5 have only "Dark faces" and 2 have both, and the user switches both filters on
+- **THEN** Finish shows these 15 photos, each of them once
+
+#### Scenario: Switched off again
+- **WHEN** the user switches off the last filter that is on
+- **THEN** Finish shows the whole TOP N again
+
+#### Scenario: Decided
+- **WHEN** the filter "Crop suggested" is on, and the user accepts the crop of a photo that has no other suggestion
+- **THEN** the photo is no longer in the filtered gallery, and is there as cropped when the filter is off
+
+#### Scenario: No photo has the label
+- **WHEN** a filter is on and no photo of the TOP N has its label, or none has it any more
+- **THEN** Finish says so and how to see all photos again, and the filter can be switched off
+
+#### Scenario: Not ranked yet
+- **WHEN** Finish has no TOP N of the chosen folder
+- **THEN** there are no filters
+
+### Requirement: Filters only change what is shown
+The filters SHALL NOT change the TOP N, the numbers of suggestions that Finish gives for it, or what is exported. While a filter is on, Finish SHALL say how many photos of the TOP N are shown.
+
+#### Scenario: Export
+- **WHEN** a filter shows 12 photos of the TOP 50, and the user exports
+- **THEN** the button says 50 photos, and the export has all 50
+
+#### Scenario: Numbers
+- **WHEN** a filter shows 12 photos of the TOP 50
+- **THEN** Finish says that 12 of 50 are shown, and the numbers of suggestions are still those of all 50 photos
+
+#### Scenario: Rank
+- **WHEN** a filter is on in Finish, and the user opens Rank
+- **THEN** Rank shows the whole TOP N
+
+### Requirement: Filters in the large view and the review
+The large view and the review of suggestions SHALL go only through the photos that the filters show. A photo that loses its label while the large view is open SHALL stay in it until the user closes it. If only one filter is on, each photo SHALL open with the improvement of that filter.
+
+#### Scenario: Going to the next photo
+- **WHEN** a filter is on, and the user opens a photo and goes to the next one
+- **THEN** it is the next one of the photos that the filter shows
+
+#### Scenario: Review
+- **WHEN** only the filter "Dark faces" is on, and the user starts to review the suggestions
+- **THEN** the review has only photos with this label, and begins each one with its brightness, also if it has a suggestion for a crop
+
+#### Scenario: Accepting in the large view
+- **WHEN** the filter "Crop suggested" is on, and the user accepts a crop in the large view
+- **THEN** the large view still shows this photo, with the crop in use, and the user can undo it there
+
+### Requirement: How long filters stay on
+The filters SHALL stay as they are when the user opens another step, changes the selection or looks for improvements. They SHALL be off after Cull, Dedup or Rank was started.
+
+#### Scenario: Going back and forth
+- **WHEN** a filter is on, and the user goes to Rank and back to Finish
+- **THEN** the filter is still on, and Finish shows the photos of the current TOP N that have its label
+
+#### Scenario: During the search
+- **WHEN** a filter is on while the app looks for improvements
+- **THEN** photos appear in the filtered gallery when a suggestion was found for them
+
+#### Scenario: God Mode
+- **WHEN** a filter was on, and the user then runs God Mode
+- **THEN** it ends in Finish with the whole TOP N, and no filter is on

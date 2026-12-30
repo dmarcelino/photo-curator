@@ -103,22 +103,22 @@ The command `doctor` SHALL report the app and Python versions, whether RAW and H
 - **THEN** the check fails, names the folder, and the exit code is 1
 
 #### Scenario: People recognition is not installed
-- **WHEN** the model files are not installed
-- **THEN** the check passes, says that this is optional, and names the command that installs them
+- **WHEN** people recognition is not installed
+- **THEN** the check passes, says that this is optional, and names the command that installs it
 
 #### Scenario: People recognition is damaged
-- **WHEN** a model file is incomplete or was changed
+- **WHEN** its installed model file is incomplete or was changed
 - **THEN** this is shown as a warning with what to do about it, and the exit code is 0
 
 ### Requirement: Installing people recognition
-The command `models install people` SHALL say what it downloads, from where, how large it is and under which licences, and then install the model files without asking anything. It SHALL install only files that are exactly the expected ones.
+The command `models install people` SHALL say what it downloads, from where, how large it is and under which licences, and then install what people recognition needs besides the included models, without asking anything. It SHALL install only files that are exactly the expected ones.
 
 #### Scenario: First installation
 - **WHEN** the user runs the command with a network connection
-- **THEN** the files are installed in the app's data folder, and People works without another step
+- **THEN** the file is installed in the app's data folder, and People works without another step
 
 #### Scenario: Already installed
-- **WHEN** the correct files are already installed
+- **WHEN** the correct file is already installed
 - **THEN** the command says so, downloads nothing and ends with 0
 
 #### Scenario: Unexpected file
@@ -130,15 +130,19 @@ The command `models install people` SHALL say what it downloads, from where, how
 - **THEN** no incomplete file is used later, and the message says how to try again
 
 #### Scenario: Files from a folder
-- **WHEN** the user gives a folder that contains the model files
-- **THEN** they are checked and installed from there without a network connection
+- **WHEN** the user gives a folder that contains the model file
+- **THEN** it is checked and installed from there without a network connection
 
 ### Requirement: Removing people recognition
-The command `models remove people` SHALL delete the model files, all saved face data, including which faces are ignored, and the face thumbnails, and nothing else.
+The command `models remove people` SHALL delete the installed model files, all saved face data, including which faces are ignored and what was saved about faces for crops, and the face thumbnails, and nothing else.
 
 #### Scenario: Remove
 - **WHEN** the user runs the command after using People
 - **THEN** it says what was deleted, the tiers set by hand and other measurements are kept, and the exit code is 0
+
+#### Scenario: Included models
+- **WHEN** the user runs the command
+- **THEN** the models that are part of the app stay, and suggestions for crops still work
 
 #### Scenario: Nothing to remove
 - **WHEN** people recognition was never installed or used
@@ -179,42 +183,69 @@ The command `run` SHALL apply the crops that the user accepted on the page when 
 - **THEN** nothing is measured for suggestions, and accepted crops still apply
 
 #### Scenario: Model is not installed
-- **WHEN** the option is given and a model file that suggestions need is missing or damaged
-- **THEN** the command stops before it measures any photo, names the command that installs it, and the exit code is 1
-
-### Requirement: Installing the model for crops
-The command `models install crops` SHALL install the model that finds bodies under the same rules as `models install people`. If people recognition is not installed, it SHALL say that suggestions need it too, and name the command for it.
-
-#### Scenario: First installation
-- **WHEN** the user runs the command with people recognition installed
-- **THEN** it says what it downloads, from where, how large it is and under which licence, and suggestions work without another step
-
-#### Scenario: Without people recognition
-- **WHEN** people recognition is not installed
-- **THEN** the model is installed, the message names the command that is still needed, and the exit code is 0
-
-#### Scenario: Unexpected file
-- **WHEN** the downloaded file differs from the expected one
-- **THEN** it is not installed, the message names the file, and the exit code is 1
+- **WHEN** the option is given and an included model file is missing or damaged
+- **THEN** the command stops before it measures any photo, says how to repair it, and the exit code is 1
 
 ### Requirement: Removing the model for crops
-The command `models remove crops` SHALL delete the model that finds bodies and everything that was measured with it, and nothing else. Accepted crops SHALL be kept.
+The command `models remove crops` SHALL delete everything that was measured only for the suggestions in Finish, also how light faces are, and the model file for crops if an earlier version installed one, and nothing else. The included models SHALL stay. Accepted crops and brighter versions SHALL be kept.
 
 #### Scenario: Remove
-- **WHEN** the user runs the command after accepting crops
-- **THEN** it says what was deleted, the accepted crops still apply, and people recognition still works
+- **WHEN** the user runs the command after accepting crops and brighter versions
+- **THEN** it says what was deleted, what the user accepted still applies, people recognition and its face data are kept, and suggestions can be used again
 
 #### Scenario: Nothing to remove
-- **WHEN** the model was never installed or used
+- **WHEN** no suggestions were ever looked for
 - **THEN** the command says so and ends with 0
 
 ### Requirement: Checking the model for crops
-The command `doctor` SHALL report whether crop suggestions can be used, as an optional feature.
+The command `doctor` SHALL report whether crop suggestions can be used.
 
 #### Scenario: Not installed
-- **WHEN** the model that finds bodies is not installed
-- **THEN** the check passes, says that this is optional, and names the command that installs it
+- **WHEN** nothing was installed besides the app, also no people recognition
+- **THEN** the check passes
 
 #### Scenario: Damaged
-- **WHEN** its file is incomplete or was changed
+- **WHEN** an included model file is missing, incomplete or was changed
 - **THEN** this is shown as a warning with what to do about it, and the exit code is 0
+
+### Requirement: Brighter versions in run
+The command `run` SHALL apply the brighter versions that the user accepted on the page when it exports. With the option for these suggestions, it SHALL also say which selected photos have one, without those that have an accepted one or that the user keeps as they are. It SHALL NOT accept a suggestion.
+
+#### Scenario: Accepted on the page
+- **WHEN** the user accepted a brighter version on the page and then exports that folder with `run` and WhatsApp HD
+- **THEN** the exported photo is brighter, and the result says so for this photo
+
+#### Scenario: Suggestions
+- **WHEN** a run with the option selects seven photos that have a suggestion, and the user accepted none
+- **THEN** the message and the JSON document say that there are seven, the JSON document says which photos they are, and no exported photo is brightened
+
+#### Scenario: Kept as it is
+- **WHEN** the user kept a photo as it is on the page, and a run with the option selects it
+- **THEN** the result doesn't report a suggestion for it, and it is exported as it is
+
+#### Scenario: Same suggestions as the page
+- **WHEN** the same folder is processed on the page and with `run`, both with these suggestions and the same settings
+- **THEN** the same photos have a suggestion
+
+#### Scenario: Without the option
+- **WHEN** the option is not given
+- **THEN** nothing is measured for these suggestions, and accepted brighter versions still apply
+
+#### Scenario: Damaged model
+- **WHEN** the option is given and the included model file that finds faces is missing or damaged
+- **THEN** the command stops before it measures any photo, says how to repair it, and the exit code is 1
+
+### Requirement: Run searches only the selected photos
+With an option for suggestions, the command `run` SHALL select the TOP N first, and then look for suggestions only in the selected photos.
+
+#### Scenario: Fewer photos than in the folder
+- **WHEN** a run with both options for suggestions selects 50 of 400 photos
+- **THEN** only these 50 are searched for faces and for suggestions
+
+#### Scenario: Together with People Coverage
+- **WHEN** a run uses People Coverage and an option for suggestions
+- **THEN** faces are looked for in all photos for People Coverage, and suggestions only in the selected photos
+
+#### Scenario: Photo that can't be searched
+- **WHEN** a run uses both options for suggestions, and a selected photo can't be searched for either
+- **THEN** the command says so for each of them

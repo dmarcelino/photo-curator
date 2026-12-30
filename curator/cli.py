@@ -31,7 +31,8 @@ STRICTNESS, SIMILARITY, WEIGHT, TOP = (0.6, 1.6), (0.5, 0.95), (0, 50), (1, 500)
 
 STEPS = {'cull': 'Culling', 'dedup': 'Finding duplicates', 'rank': 'Ranking',
          'others': 'Scoring the photos that are left out', 'faces': 'Looking for faces',
-         'sharpness': 'Checking how sharp the faces are', 'bodies': 'Looking for whole bodies',
+         'sharpness': 'Checking how sharp the faces are',
+         'lightness': 'Checking how light the faces are', 'bodies': 'Looking for whole bodies',
          'export': 'Exporting'}
 
 CONTINUES = 'Everything that was measured is saved: run the same command again to continue.'
@@ -139,6 +140,9 @@ def _parser():
     p.add_argument('--suggest-crops', action='store_true',
                    help='say which of the selected photos could get a closer crop, to review '
                         'them on the page')
+    p.add_argument('--suggest-brighter', action='store_true',
+                   help='say for which of the selected photos there is a brighter version, '
+                        'because the faces are dark, to review them on the page')
     p.add_argument('--json', action='store_true', help='write the complete result as JSON')
     p.set_defaults(function=_run)
 
@@ -149,9 +153,9 @@ def _parser():
 
     p = commands.add_parser(
         'models', help='install or remove what optional features need',
-        description='Install people recognition, which is optional, or remove it. What crop '
-                    'suggestions need is part of Photo Curator, so only their data can be '
-                    'removed.')
+        description='Install people recognition, which is optional, or remove it. What the '
+                    'suggestions in Finish need is part of Photo Curator, so only their data can '
+                    'be removed.')
     actions = p.add_subparsers(dest='action', metavar='ACTION')
     actions.required = True
     p = actions.add_parser(
@@ -165,9 +169,10 @@ def _parser():
     p = actions.add_parser(
         'remove', help='delete installed model files and what was measured with them',
         description='people: delete the model file of people recognition, all saved face data '
-                    'and the face thumbnails. crops: delete where faces and bodies were found '
-                    'for crop suggestions. Everything else is kept, also the crops you accepted '
-                    'and the models that are part of Photo Curator.')
+                    'and the face thumbnails. crops: delete what was measured for suggestions in '
+                    'Finish: where faces and bodies are, and how light the faces are. Everything '
+                    'else is kept, also the crops and brighter versions you accepted and the '
+                    'models that are part of Photo Curator.')
     p.add_argument('models', choices=['people', 'crops'], help='what to remove')
     p.set_defaults(function=_remove)
     return parser
@@ -267,6 +272,7 @@ def _run(args):
         similarity=args.similarity, type=args.type, pairs=args.pairs,
         weights={**DEFAULT_WEIGHTS, **dict(args.weight)}, top=args.top, profile=args.profile,
         people_coverage=args.people_coverage, suggest_crops=args.suggest_crops,
+        suggest_brighter=args.suggest_brighter,
         alike=faces.CURRENT.alike if args.alike is None else args.alike)
     folder = os.path.abspath(args.photos)
     output = os.path.abspath(args.output) if args.output is not None else None
@@ -279,14 +285,16 @@ def _run(args):
         say(text)
 
     loaded, problems = [], []
-    for what, entry, needed in (
-            ('People Coverage', faces.CURRENT, settings.people_coverage),
-            ('Crop suggestions', faces.FINDER, settings.suggest_crops),
-            ('Crop suggestions', bodies.CURRENT, settings.suggest_crops)):
+    crops, brighter = 'Crop suggestions', 'Suggestions for brighter faces'
+    for entry, needed_for in (
+            (faces.CURRENT, {'People Coverage': settings.people_coverage}),
+            (faces.FINDER, {crops: settings.suggest_crops, brighter: settings.suggest_brighter}),
+            (bodies.CURRENT, {crops: settings.suggest_crops})):
+        those = [what for what, needed in needed_for.items() if needed]
         try:
-            loaded.append(models.load(entry) if needed else None)
+            loaded.append(models.load(entry) if those else None)
         except ModelError as error:
-            problems.append(f"{what} can't be used: {_with_advice(error)}")
+            problems += [f"{what} can't be used: {_with_advice(error)}" for what in those]
     if problems:
         return _finish(args, document, FAILED, 'failed', ' '.join(problems))
 
@@ -319,7 +327,7 @@ def _run(args):
 
 
 def _with_advice(error):
-    """Why People Coverage or crop suggestions can't be used, and what to do about it."""
+    """Why People Coverage or suggestions can't be used, and what to do about it."""
     return (f'{error}.' if isinstance(error, IncludedError)
             else f'{error}. Install it with: {faces.CURRENT.install}')
 
@@ -356,28 +364,35 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         return INTERRUPTED, 'interrupted', f'Stopped. {CONTINUES}' + (
             ' Nothing was exported.' if document['output'] else '')
 
-    paths, crops = {}, Counter()
+    paths, crops, brighter = {}, Counter(), Counter()
     for d in result.decisions:
         score = result.scores.get(d.name)
         if d.rank:
             paths[d.rank] = score.path
-        # Only whether there is one: where it is would say where people are.
-        accepted = d.rank and result.crops.get(score.path)
-        crop = (None if not d.rank else 'accepted' if accepted and accepted.now()
-                else 'suggested' if d.name in result.suggested else None)
+        # Only whether there is one: more would say where people are, or how light they are.
+        crop = d.rank and _state(result.crops.get(score.path), d.name in result.suggested)
+        light = d.rank and _state(result.brighter.get(score.path),
+                                  d.name in result.suggested_brighter)
         crops[crop] += 1
+        brighter[light] += 1
         document['photos'].append({
             **asdict(d), 'tier': result.tiers.get(d.name), 'marked': d.name in result.marked,
             'score': round(weighted_overall(score, settings.weights), 1) if score else None,
-            'crop': crop})
+            'crop': crop, 'brighter': light})
     counts = Counter(d.reason for d in result.decisions)
     document['counts'] = {'photos': len(result.decisions), **counts}
-    for kind in ('accepted', 'suggested'):
-        if crops[kind] or settings.suggest_crops:
-            document['counts'][f'crops {kind}'] = crops[kind]
+    for what, those, on in (('crops', crops, settings.suggest_crops),
+                            ('brighter', brighter, settings.suggest_brighter)):
+        for kind in ('accepted', 'suggested'):
+            if those[kind] or on:
+                document['counts'][f'{what} {kind}'] = those[kind]
     if result.no_faces:
         progress.clear()
         warn(f'{_photos(len(result.no_faces))} could not be searched for faces.')
+    if result.no_lightness:
+        progress.clear()
+        warn(f'{_photos(len(result.no_lightness))} could not be checked for dark faces, so there '
+             'is no suggestion for a brighter version.')
     if result.no_bodies:
         progress.clear()
         warn(f'{_photos(len(result.no_bodies))} could not be searched for whole bodies, so there '
@@ -406,17 +421,22 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
                         + (f', ignored: {ignored}.' if ignored else '.'))
     if crops['accepted']:
         message += f" With a crop that you accepted: {crops['accepted']}."
+    if brighter['accepted']:
+        message += f" With a brighter version that you accepted: {brighter['accepted']}."
     if settings.suggest_crops:
         message += f" With a suggestion for a crop: {crops['suggested']}."
-        if crops['suggested']:
-            message += ' To review them, use the page.'
+    if settings.suggest_brighter:
+        message += f" With a suggestion for a brighter version: {brighter['suggested']}."
+    if (settings.suggest_crops and crops['suggested']
+            or settings.suggest_brighter and brighter['suggested']):
+        message += ' To review them, use the page.'
     if document['output'] is None:
         return INCOMPLETE if unreadable else OK, 'finished', message
 
     export = export_photos([paths[rank] for rank in sorted(paths)], document['folder'],
                            document['output'], PROFILES[settings.profile],
                            lambda done, total, name: progress.show('export', done, total, name),
-                           lambda: interrupt.asked, result.crops)
+                           lambda: interrupt.asked, result.crops, brighter=result.brighter)
     document['export'] = asdict(export)
     message += f' Exported {export.exported} of them'
     message += f' to {export.folder}.' if export.folder else '.'
@@ -429,6 +449,11 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
     return INCOMPLETE if unreadable or export.failed else OK, 'finished', message
 
 
+def _state(accepted, suggested):
+    """What a result says about the crop or the brighter version of a selected photo."""
+    return 'accepted' if accepted and accepted.now() else 'suggested' if suggested else None
+
+
 def _photos(count):
     return f'{count} photo' if count == 1 else f'{count} photos'
 
@@ -438,7 +463,8 @@ def _list_photos(document):
     for p in selected:
         print(f"{p['rank']:>3}  {p['score']:5.1f}  {printable(p['name'])}"
               + (f"  ({p['detail']})" if p['detail'] else '')
-              + (f"  (crop {p['crop']})" if p['crop'] else ''))
+              + (f"  (crop {p['crop']})" if p['crop'] else '')
+              + (f"  (brighter version {p['brighter']})" if p['brighter'] else ''))
     export = document['export'] or {'failed': [], 'notes': []}
     for title, lines in (
             ('Could not be read', [(p['name'], p['detail']) for p in document['photos']
@@ -558,10 +584,11 @@ def _remove(args):
 
     if args.models == 'crops':
         nothing, data, memory, others = (
-            'crops were not looked for', 'data about where people are', 'where people are',
-            'the crops you accepted')
+            'no suggestions were looked for', 'data about where people are', 'where people are',
+            'the crops and brighter versions you accepted')
         attempt('the model file of an earlier version', lambda: models.remove(bodies.CURRENT))
-        attempt('where faces were found for crops', lambda: delete_measured(faces.FOUND_PREFIX))
+        attempt('what was measured about faces for suggestions',
+                lambda: delete_measured(faces.FOUND_PREFIX))
         attempt('where bodies were found', lambda: delete_measured(bodies.STEP_PREFIX))
     else:
         nothing, data, memory, others = (

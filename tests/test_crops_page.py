@@ -74,7 +74,7 @@ def test_suggestions(folder, client):
     one = photo(answer, 'far1.png')
     assert [c['kind'] for c in one['crops']] == ['same', 'vertical']
     assert not any(c['accepted'] for c in one['crops']) and one['thumb'].startswith('/api/thumb')
-    assert 'cropped_thumb' not in one
+    assert 'accepted_thumb' not in one
     assert 'box' not in str(answer) and answer['coverage'] is None
 
 
@@ -96,7 +96,7 @@ def test_switching_it_after_rank(folder, client):
     god_mode(client, folder)
     answer = choose(client, suggest_crops=True)
     assert marks(answer) == {} and not answer['crop_suggestions']['complete']
-    assert 'Press Start' in answer['crop_suggestions']['message']
+    assert 'Press Start' in answer['not_searched']
     start(client, 'finish', folder)
     assert marks(choose(client, suggest_crops=False)) == {}
     answer = choose(client, suggest_crops=True)
@@ -194,7 +194,7 @@ def test_accepting_and_undoing(folder, client):
     one = photo(answer, 'far1.png')
     assert marks(answer) == {'far1.png': True, 'far2.png': False}
     assert [c['accepted'] for c in one['crops']] == [True, False]
-    assert one['cropped_thumb'].startswith('/api/crop')
+    assert one['accepted_thumb'].startswith('/api/crop')
     assert one['thumb'] == photo(before, 'far1.png')['thumb']
     for step in ('rank', 'finish'):
         assert client.get(f'/api/progress/{step}').json['photos'] == answer['photos']
@@ -211,7 +211,7 @@ def test_the_page_shows_what_is_exported(folder, client, tmp_path):
         (box,) = app.state['rank']['crops'].values()
         expected = Image.open(folder / 'far1.png').convert('RGB').crop(
             crops.pixels(box, 1200, 900))
-        for url in (shown, one['cropped_thumb']):
+        for url in (shown, one['accepted_thumb']):
             part = image(client, url)
             assert part.size == expected.size
             assert abs(sum(part.resize((1, 1)).getpixel((0, 0)))

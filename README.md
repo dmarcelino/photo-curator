@@ -3,7 +3,7 @@
 <img width="1503" height="744" alt="Photo-Curator-header" src="https://github.com/user-attachments/assets/7c3a22ff-b035-4feb-8d13-07f26dbf1879" />
 <img width="2752" height="1536" alt="Automated_Photo_Culling_Workflow" src="https://github.com/user-attachments/assets/d6092dc5-b13e-469f-bdcb-9f03c7c7d223" />
 
-**v7.0** · A local, browser-based tool for culling and ranking large photo libraries. Point it at a folder of **JPEG, PNG, HEIC or RAW** files (Canon CR2/CR3, Nikon NEF, Sony ARW, DNG and more) — and it walks you through four steps — **drop the blurry ones, collapse burst duplicates, surface your best shots, and finish and export them** — all running entirely on your own machine. Nothing is ever uploaded anywhere.
+**v8.0** · A local, browser-based tool for culling and ranking large photo libraries. Point it at a folder of **JPEG, PNG, HEIC or RAW** files (Canon CR2/CR3, Nikon NEF, Sony ARW, DNG and more) — and it walks you through four steps — **drop the blurry ones, collapse burst duplicates, surface your best shots, and finish and export them** — all running entirely on your own machine. Nothing is ever uploaded anywhere.
 
 Built for photographers who come home from a trip with a few thousand frames and want the keepers fast.
 
@@ -33,6 +33,7 @@ Built for photographers who come home from a trip with a few thousand frames and
 - [People](#people)
 - [People Coverage](#people-coverage)
 - [Crop suggestions](#crop-suggestions)
+- [Brighter faces](#brighter-faces)
 - [Command line](#command-line)
 - [How it works](#how-it-works)
 - [Platform notes](#platform-notes)
@@ -93,9 +94,11 @@ Photo Curator also curates your **RAW files** alongside JPEGs:
 <img width="2139" height="954" alt="Rank radar" src="https://github.com/user-attachments/assets/2499032b-35da-4823-8d01-0efee29c7b58" />
 
 ## 4. Finish and export
-- **4 · Finish** — shows the same **TOP N** as Rank, and has everything that happens to these photos: [suggestions for closer crops](#crop-suggestions), if you switch them on, and the export. You can go back to Rank at any time, for example to change a weight: nothing is measured again, and Finish shows the new TOP N. **✕ Remove** takes a photo out of the selection: in Rank, the next photo takes its place, and in Finish, nothing does, so you have one photo less. Pressing **Start** in Rank brings back all removed photos.
+- **4 · Finish** — shows the same **TOP N** as Rank, and has everything that happens to these photos: [suggestions for closer crops](#crop-suggestions) and for [brighter faces](#brighter-faces), if you switch them on, and the export. You can go back to Rank at any time, for example to change a weight: no photo is scored again, and Finish shows the new TOP N. If you use suggestions, press **Start** again for the photos that are new in it. **✕ Remove** takes a photo out of the selection: in Rank, the next photo takes its place, and in Finish, nothing does, so you have one photo less. Pressing **Start** in Rank brings back all removed photos.
 
 Finish needs a ranked folder. If you run Cull or Dedup again, or choose another folder, run Rank again first. If you only change in Cull whether a photo is kept, both steps still show the TOP N, with a note that it can be out of date. They also say so if you stopped Rank before all photos were scored.
+
+To see only the photos with suggestions, use the filters above the photos: **Crop suggested** and **Dark faces**. Each one shows the photos with the label of the same name. With both on, you see the photos that have at least one of the two. A photo leaves the filtered gallery when it loses that label, for example because you accepted its crop. **The filters only change what you see:** the ranks stay the same, and the export always has the whole TOP N. While a filter is on, **Showing** in the sidebar says how many photos you see, such as 12 of 50. The filters stay on when you go to another step and come back, and are off after you start Cull, Dedup or Rank.
 
 To export:
 
@@ -105,8 +108,8 @@ To export:
 
 | Profile | What you get |
 |---------|--------------|
-| **WhatsApp HD** (default) | The [crops you accepted](#crop-suggestions) apply. JPEGs of at most 4096 pixels on the longest side, at quality 88 with full colour detail (4:4:4), converted to sRGB. Location, camera details, comments and all other metadata are removed. Smaller photos are not enlarged. |
-| **Original files** | Exact copies in their original format, RAW and HEIC included. They are never cropped, and the result says so for each photo that you cropped. ⚠️ They keep the GPS location and all other metadata. |
+| **WhatsApp HD** (default) | The [crops](#crop-suggestions) and [brighter versions](#brighter-faces) you accepted apply. JPEGs of at most 4096 pixels on the longest side, at quality 88 with full colour detail (4:4:4), converted to sRGB. Location, camera details, comments and all other metadata are removed. Smaller photos are not enlarged. |
+| **Original files** | Exact copies in their original format, RAW and HEIC included. They are never cropped or brightened, and the result says so for each photo for which you accepted that. ⚠️ They keep the GPS location and all other metadata. |
 
 Every export goes to a new folder. In Downloads, it has the date: `2026-12-29_Photo_Curator_Photos`. In a folder that you chose, it is named after your photo folder and the profile, such as `Christmas - WhatsApp HD`. The next one gets a number, such as `Christmas - WhatsApp HD 2`, so earlier exports are never touched. File names start with the rank: `001_IMG_1234.jpg`. When it is done, the panel shows where the photos are and names any that failed, with the reason. The browser remembers your profile and output folder. To use Downloads again, empty the field. If the remembered folder is gone, Photo Curator says so and empties it for you. If your browser saves its downloads somewhere else, Photo Curator doesn't know that, and uses the Downloads folder of your system.
 
@@ -123,7 +126,7 @@ Every export goes to a new folder. In Downloads, it has the date: `2026-12-29_Ph
 
 ## ⚡️God Mode
 
-- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing in **Finish** with your ranked TOP N. If you switched [crop suggestions](#crop-suggestions) on, it looks for them too. It accepts no crop and exports nothing: review the result, and then [export](#4-finish-and-export) it.
+- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing in **Finish** with your ranked TOP N. If you switched [crop suggestions](#crop-suggestions) or [brighter faces](#brighter-faces) on, it looks for them too. It accepts none of them and exports nothing: review the result, and then [export](#4-finish-and-export) it.
 
 - **Built for big libraries** — live preview (newest first) with pagination for huge sets, per-stage progress with elapsed time and **ETA**, EXIF-orientation-correct thumbnails, light/dark theme, and a lightbox with arrow-key review.
 
@@ -278,7 +281,7 @@ python3 -m curator models install people --from ~/Downloads
 
 ### Deleting face data
 
-Select **Delete face data…** in People, and confirm. This deletes the face data of all photo folders, whom you ignore and the face thumbnails. Your photos, the tiers you set by hand and the crops you accepted stay, and People can be used again.
+Select **Delete face data…** in People, and confirm. This deletes the face data of all photo folders, whom you ignore and the face thumbnails. Your photos, the tiers you set by hand and the crops and brighter versions you accepted stay, and People can be used again.
 
 If you [run from source](#%EF%B8%8F-run-from-source), a command does the same and also deletes the installed file. Quit Photo Curator first:
 
@@ -296,12 +299,12 @@ python3 -m curator models remove people
 
 In some photos the people are far away, and there is a lot of ceiling, floor or street around them. Switch **Suggest crops** on in [Finish](#4-finish-and-export) and press **Start**, and Photo Curator suggests a closer crop for such photos. It is off by default, works in God Mode too, and never changes which photos are selected.
 
-Photo Curator looks in all photos of the folder, so photos that come into the TOP N later have their suggestions already. You can stop the search and export at any time: what it has found is shown, and the next search continues with the other photos. After ranking again, press **Start** again. That takes a moment only, because the results are saved.
+Photo Curator only looks in the photos of the TOP N. If other photos come into the TOP N later, for example because you change a weight, the page says that it hasn't looked in all of them yet. Press **Start** again: only the new ones take time, because the results are saved. You can stop the search and export at any time: what it has found is shown, and the next search continues with the other photos.
 
 **Nothing is cropped until you accept it, and your originals never change.** Photo Curator can't tell whether you wanted the surroundings in the photo, so you decide:
 
 1. Photos in the TOP N with a suggestion have the label **Crop suggested**. The line above the photos says how many there are.
-2. Press **Review** to go through them. The arrows then go from one of these photos to the next. You can also open a single photo.
+2. Press **Review** to go through them. The arrows then go from one of these photos to the next. You can also open a single photo. While a [filter](#4-finish-and-export) is on, **Review** and the arrows only go through the photos that you see.
 3. The whole photo is next to its suggestions. Choose **Use this crop**, **Use vertical crop** or **Keep whole photo**. What applies now says **In use**.
 
 A photo with an accepted crop has the label **Cropped** and a cropped thumbnail in Finish. Rank always shows the whole photo, because its scores are for that. **Keep whole photo** undoes it. If a crop can't be saved, the page says why, and the photo stays as it was.
@@ -321,7 +324,7 @@ Only if all of this is true:
 
 The crop has the shape of the photo and is between 1.2 and 1.4 times closer. A horizontal photo can also get a vertical suggestion, which is at most 1.2 times closer. It includes the people right next to the main people if they fit.
 
-So expect few suggestions, and none in some folders. The first search takes the longest, because it looks for faces in all photos. If People or Rank with People Coverage did that already, it isn't done again.
+So expect few suggestions, and none in some folders. The first search takes the longest, because it looks for faces in all photos of the TOP N. If People or Rank with People Coverage did that already, it isn't done again.
 
 ### What it needs
 
@@ -334,7 +337,7 @@ Nothing to install, and no network connection. The two model files are part of P
 
 Photo Curator checks them each time it uses them. If one is missing or damaged, it says so: then download Photo Curator again. [People](#people) uses YuNet too.
 
-Looking for crops saves where faces and bodies are, but no description of a face that could be used to recognise someone. [Delete face data](#deleting-face-data) also deletes where faces are. If you [run from source](#%EF%B8%8F-run-from-source), quit Photo Curator and run the command below to delete both, but not the face data of People. Crops you accepted are kept, and still apply.
+Looking for crops saves where faces and bodies are, but no description of a face that could be used to recognise someone. [Delete face data](#deleting-face-data) also deletes where faces are. If you [run from source](#%EF%B8%8F-run-from-source), quit Photo Curator and run the command below to delete both, but not the face data of People. It also deletes what was measured for [brighter faces](#brighter-faces). What you accepted is kept, and still applies.
 
 ```bash
 python3 -m curator models remove crops
@@ -358,9 +361,59 @@ This says which of the selected photos have a suggestion. To see and accept them
 - Nor do WebP photos that have to be turned, photos that only say so in their XMP data, and RAW files whose preview has to be turned but doesn't say so.
 - For RAW files, the 2048 pixels are counted in the embedded preview, not in the sensor data.
 
+## Brighter faces
+
+If people stand in front of a window or a bright sky, their faces are often too dark to see well. Switch **Suggest brighter faces** on in [Finish](#4-finish-and-export) and press **Start**, and Photo Curator suggests brighter versions of such photos. Like [crop suggestions](#crop-suggestions), it is off by default, works in God Mode too, looks only in the photos of the TOP N, and never changes which photos are selected. You can use both at the same time.
+
+**Nothing gets brighter until you accept it, and your originals never change:**
+
+1. Photos in the TOP N with a suggestion have the label **Dark faces**. The line above the photos says how many there are.
+2. Press **Review** to go through all photos with a suggestion. If a photo also has one for a crop, that comes first. If only the filter **Dark faces** is on, you go through only the photos with this label, and the brightness comes first. To go back and forth between the two, use **Crop** and **Brightness** above the pictures.
+3. Select **As it is**, **A little brighter** or **Brighter** below the picture to see that version. This doesn't change anything yet. To compare, hold the picture with the mouse or a finger, or hold the space bar: until you let go, you see the photo as it is, in the same place.
+4. Press **Use “Brighter”** or **Use “A little brighter”** to accept the version that you see, or **Keep as it is**. What applies now says **In use**.
+
+Which version looks better is a matter of taste. Photo Curator only finds photos in which it could be worth a look.
+
+A photo with an accepted brighter version has the label **Brightened** and a brighter thumbnail in Finish. You can change to the other version at any time, and **Keep as it is** undoes it. If your choice can't be saved, the page says why, and the photo stays as it was. A crop and a brighter version of the same photo are independent: you can accept or undo either one, and a crop doesn't change how bright the photo is.
+
+If you keep a photo as it is, the label goes away, and **Review** doesn't ask about its brightness again. To change your mind, open the photo in Finish while **Suggest brighter faces** is on, and choose another version.
+
+Photo Curator remembers these choices in the same way as accepted crops: also after a restart, when you rename a photo, or if you switch suggestions off, but not for a photo that you edit or replace, or for a copy. Accepted versions apply when you export with **WhatsApp HD**. **Original files** are always exact copies.
+
+### When there is a brighter version
+
+Lightness goes from 0 for black to 100 for white. There is a suggestion only if both are true:
+
+- The faces of the main people have a lightness under 30. The main people are those whose faces are at least half as tall as the largest one.
+- Their faces are at least 20 darker than the rest of the photo.
+
+If there are several main people, their median counts, so one dark face among five light ones is not enough. A photo that is dark everywhere gets no suggestion, and neither do faces in snow that are only darker than the snow.
+
+A brighter version changes all dark parts of the photo, and not only the faces. With **Brighter**, they get at most one stop brighter, which is twice as much light, and less if the difference is smaller. **A little brighter** has half as many stops. No part gets darker, and very light parts stay almost as they are.
+
+### What it needs and saves
+
+Nothing to install, and no network connection: only the model that finds faces, which is [part of Photo Curator](#what-it-needs). Photo Curator saves where faces are and how light they are, and [Delete face data](#deleting-face-data) deletes both. Your choices are kept, and the brighter versions you accepted still apply. See [SECURITY.md](SECURITY.md#how-light-faces-are).
+
+### Suggestions with `run`
+
+```bash
+python3 -m curator run ~/Pictures/Christmas --suggest-brighter
+```
+
+This says which of the selected photos have a suggestion, without those that you keep as they are. To see and accept them, use the page. Brighter versions you accepted there apply to every export with `run`, also without this option.
+
+### Known limits of brighter faces
+
+- **Photo Curator doesn't know why a face is dark.** It only compares the face with the rest of the photo. So someone with dark skin in front of something light can get a suggestion, although nothing is wrong with the photo. That is one of the reasons why nothing happens until you accept it. It doesn't try to make all faces equally light.
+- It also doesn't know whether you wanted a silhouette.
+- Noise in dark parts can become easier to see. **A little brighter** brightens it less, too.
+- Photos without a face of at least 40 pixels get no suggestion, and neither do the photos that have to be turned for which there are [no crops](#known-limits-of-suggestions) either.
+- If a RAW file is developed for an export, because its preview is too small, the result can look different from what you accepted.
+
 ## Command line
 
-If you [run from source](#%EF%B8%8F-run-from-source), you can also do all of this without the browser, for example from a script. `run` does the same as God Mode, with the same defaults, and uses the tiers that you set by hand on the page. With [People Coverage](#people-coverage), it also uses whom you ignored there. [Crops you accepted](#crop-suggestions) apply too. Without `--output` it only lists the best photos:
+If you [run from source](#%EF%B8%8F-run-from-source), you can also do all of this without the browser, for example from a script. `run` does the same as God Mode, with the same defaults, and uses the tiers that you set by hand on the page. With [People Coverage](#people-coverage), it also uses whom you ignored there. [Crops](#crop-suggestions) and [brighter versions](#brighter-faces) you accepted apply too. Without `--output` it only lists the best photos:
 
 ```bash
 python3 -m curator run ~/Pictures/Christmas
@@ -372,7 +425,7 @@ python3 -m curator run --help
 
 Press Ctrl-C to stop. The same command then continues where it stopped. With `--json`, the standard output is one JSON document with the settings, the decision for every photo and the export; progress and messages go to the standard error output.
 
-`models install people` installs what [People](#people) and [People Coverage](#people-coverage) need, and `models remove people` deletes it and the face data. `models remove crops` deletes what was measured for [crop suggestions](#crop-suggestions). With `--people-coverage`, `run` selects photos so that everyone appears. With `--suggest-crops`, it says which photos could get a closer crop.
+`models install people` installs what [People](#people) and [People Coverage](#people-coverage) need, and `models remove people` deletes it and the face data. `models remove crops` deletes what was measured for [crop suggestions](#crop-suggestions) and [brighter faces](#brighter-faces). With `--people-coverage`, `run` selects photos so that everyone appears. With `--suggest-crops`, it says which photos could get a closer crop, and with `--suggest-brighter`, which ones could get a brighter version.
 
 To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used, crop suggestions work, and people recognition is installed:
 
@@ -402,7 +455,8 @@ python3 -m curator doctor
 | People Coverage | `var(Laplacian) / var(image)` of each face, reduced to 40 px on its shorter side, without the outermost pixels | Optional. Tells whether a face is sharp enough to count, apart from the rest of the photo. |
 | People | YuNet at 2048 and 640 px, then SFace on the full-size photo, with OpenCV | Optional, and SFace has to be [installed](#installing-it). Groups are merged by the average similarity of their faces; two faces in one photo are never the same person. |
 | Crop suggestions | YuNet as for People, then NanoDet at 416 px, with OpenCV, then fixed rules | Optional. Only looks for bodies in photos with distant people. |
-| Export | Pillow, with LittleCMS for colours | Upright, cropped if you accepted a crop, converted to sRGB, resized with Lanczos, 4:4:4. Each file is read back before it gets its final name. |
+| Brighter faces | CIELAB lightness of the faces and of the rest, on a 1600px copy; then a guided filter on a 1024px copy | Optional. Only measures photos with faces of at least 40 px. The same factor for red, green and blue. |
+| Export | Pillow, with LittleCMS for colours | Upright, cropped and brighter if you accepted that, converted to sRGB, resized with Lanczos, 4:4:4. Each file is read back before it gets its final name. |
 
 Every photo is measured once. Another run, also with other settings or after a restart, reuses the results, and so does a run that was stopped halfway. Only new and edited photos are measured again.
 
@@ -419,8 +473,9 @@ Photo Curator keeps what it measured, the tiers you set by hand and a record of 
 - It has the names of your photos and folders, and numbers about each photo, but no copies of photos. Expect about 2 KB per photo, and about 10 KB more for photos that are hard to tell apart.
 - If you use [People](#people) or [People Coverage](#people-coverage), it also has the installed model file and, for every face, its position, its sharpness and a numeric description, about 1 KB per face, and which faces you ignore. This is sensitive: see [SECURITY.md](SECURITY.md#face-data). [Delete face data](#deleting-face-data) in People deletes it and keeps the rest.
 - If you use [crop suggestions](#crop-suggestions), it also has where the faces are, where the bodies are in photos with distant people, and the crops you accepted. `models remove crops` deletes all of that except the crops, and keeps the face data of People.
-- Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand, whom you ignore and crops you accepted survive renaming a photo within its folder, but **not moving the folder**.
-- To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand, whom you ignore and the crops you accepted are gone, and every photo is measured again.
+- If you use [brighter faces](#brighter-faces), it also has where the faces are, how light they and the rest of the photo are, which brighter versions you accepted, and which of these photos you keep as they are. Both ways to delete the data above delete all of that except your choices.
+- Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand, whom you ignore, and crops and brighter versions you accepted survive renaming a photo within its folder, but **not moving the folder**.
+- To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand, whom you ignore, and the crops and brighter versions you accepted are gone, and every photo is measured again.
 - If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.
 - To use another folder, set the environment variable `PHOTOCURATOR_DATA` before you start Photo Curator. It must be on a local disk, not on a network drive, and outside your photo folder.
 

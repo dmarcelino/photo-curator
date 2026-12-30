@@ -12,8 +12,9 @@ downloads it from OpenCV's collection on GitHub (`media.githubusercontent.com`).
 The request contains the address of the file and the version of Python, and nothing
 about you, your photos or your folders. As with any download, GitHub sees your IP
 address. If you put the file into the data folder yourself, or use the command with
-`--from FOLDER`, the app makes no request. Everything else works offline, also crop
-suggestions: the models that find faces and bodies are part of the app.
+`--from FOLDER`, the app makes no request. Everything else works offline, also the
+suggestions for crops and brighter faces: the models that find faces and bodies are
+part of the app.
 
 This document describes the threat model and the mitigations in place.
 
@@ -46,7 +47,7 @@ server hardening (the app is single-user and loopback-only).
 | Threat | Mitigation |
 |--------|------------|
 | Malicious page / DNS rebinding (1) | Every request is rejected unless its `Host` header is a loopback address (`127.0.0.1`/`localhost`), and any cross-site `Origin` is rejected (HTTP 403). A rebound attacker domain fails the `Host` check. |
-| Path traversal / arbitrary read (2) | The page can only ask for crops of photos in the ranked folder, and only for those that the app suggested or you accepted. The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
+| Path traversal / arbitrary read (2) | The page can only ask for crops and brighter versions of photos in the ranked folder, and only for those that the app suggested or you accepted. The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
 | Network exposure (3) | The server binds explicitly to `127.0.0.1`, never `0.0.0.0`. It is unreachable from the network. |
 | Dependency vulnerabilities (4) | Dependencies are pinned to exact versions in `requirements.txt`. Scan them with `pip-audit -r requirements.txt`. |
 | Another site starts a download (1) | The page can only ask the local app to start, watch and stop the one download. The address and the checksum are fixed in the app, and nothing in a request can change them. Requests from other sites are rejected as above. |
@@ -59,8 +60,8 @@ server hardening (the app is single-user and loopback-only).
 
 | What | Where | Content |
 |---|---|---|
-| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. If you use People or People Coverage: the installed model file and [face data](#face-data). If you use crop suggestions: [where faces and bodies are](#body-data) and the crops you accepted. No copies of photos, and no GPS locations. |
-| Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and full-size JPEGs of photos you looked at, also of suggested and accepted crops, and in the subfolder `faces` thumbnails of faces, if you use People or People Coverage |
+| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. If you use People or People Coverage: the installed model file and [face data](#face-data). If you use crop suggestions: [where faces and bodies are](#body-data) and the crops you accepted. If you use suggestions for brighter faces: where faces are, [how light they are](#how-light-faces-are) and the brighter versions you accepted. No copies of photos, and no GPS locations. |
+| Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and full-size JPEGs of photos you looked at, also of suggested and accepted crops and brighter versions, and in the subfolder `faces` thumbnails of faces, if you use People or People Coverage |
 | Recent folders | `.photo_curator_recents.json` in your home folder | Paths of the last eight photo folders |
 
 On macOS and Linux, the data folder is created so that only your user account
@@ -89,8 +90,8 @@ person, or someone you ignore.
 
 To delete all of it, select **Delete face data…** in People, and confirm. This
 works in every package. It deletes the face data of all photo folders, also where
-faces were found for crop suggestions, which faces you ignored and the face
-thumbnails, clears them from the memory of the running app, and rewrites the saved
+faces were found for suggestions and how light they are, which faces you ignored and
+the face thumbnails, clears them from the memory of the running app, and rewrites the saved
 data so that nothing of the faces is left in the file. The tiers you set by hand
 and all other measurements are kept.
 
@@ -110,22 +111,22 @@ Neither can reach these copies:
 
 ### Body data
 
-If you use crop suggestions, the app looks for faces, and saves for each one where
-it is: a rectangle, the positions of the eyes, the nose and the corners of the
-mouth, its size and how certain the app is. It doesn't save the 128 numbers that
-describe a face. If People or People Coverage has found the faces in a photo
-already, the app uses their [face data](#face-data) and saves nothing more about
-faces. For photos with distant people, it also saves where people are in the photo,
-as rectangles. For each crop you accepted, it saves which part of the photo it is.
+If you use crop suggestions, the app looks for faces in the photos of the TOP N, and
+saves for each one where it is: a rectangle, the positions of the eyes, the nose and the
+corners of the mouth, its size and how certain the app is. It doesn't save the 128
+numbers that describe a face. If People or People Coverage has found the faces in a
+photo already, the app uses their [face data](#face-data) and saves nothing more about
+faces. For photos with distant people, it also saves where people are in the photo, as
+rectangles. For each crop you accepted, it saves which part of the photo it is.
 
 The result of a command line run and its saved record say which of the selected
 photos have a suggestion or an accepted crop, but not where in the photo.
 Exported photos have no such data.
 
-**Delete face data…** in People also deletes where faces were found for crops, but
+**Delete face data…** in People also deletes where faces were found for suggestions, but
 not where bodies are. To delete both, quit the app and run this in the app's folder.
-It needs the version from source. The crops you accepted and the face data of People
-are kept.
+It needs the version from source. It also deletes how light faces are, as measured for
+suggestions. What you accepted and the face data of People are kept.
 
 ```bash
 python3 -m curator models remove crops
@@ -133,6 +134,28 @@ python3 -m curator models remove crops
 
 `models remove people` keeps the rectangles around bodies. As above, the command can't reach
 damaged data that was kept aside, or backups.
+
+### How light faces are
+
+If you use suggestions for brighter faces, the app looks for faces in the photos of the
+TOP N and saves where they are, in the same way as for crops. For photos with faces that
+are large enough to compare, it also saves how light each face is, and how light the
+rest of the photo is, as numbers from 0 to 100. How light a face is depends on the light
+in the photo, but also on the skin, so it is treated like the other face data: **Delete
+face data…** and both commands above delete it, and nothing of it is left in the file.
+
+For each brighter version you accepted, the app saves three numbers: how much brighter
+it is, and what counts as dark and as light in this photo. What counts as dark follows
+from how light the main faces are, so it says about how light they were. The
+correction needs it, so it is kept when you delete the face data, and the photo is
+still exported brighter. To delete it too, choose **Keep as it is** for the photo in
+Finish before you delete the face data. For photos that you keep as they are, the app
+only saves that you do.
+
+The result of a command line run and its saved record say which of the selected photos
+have a suggestion or an accepted brighter version, but not how light a face is. They
+don't mention photos that you keep as they are.
+Exported photos have no such data.
 
 ## Verifying your download
 

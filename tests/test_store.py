@@ -12,6 +12,7 @@ import pytest
 from helpers import RAW_SAMPLE, save, scene, snapshot
 
 from curator import store
+from curator.brighter import Brighter
 from curator.folders import folder_problem, list_images
 from curator.store import StoreError, data_folder, default_data_folder, identity, open_store
 
@@ -88,6 +89,22 @@ def cropped(folder):
     with open_store() as db:
         listed(db, folder)
         return db.crops(folder)
+
+
+NUMBERS = Brighter(0.1 + 0.2, -4.123456789, -0.5)
+
+
+def accept_brighter(folder, name, how=NUMBERS):
+    with open_store() as db:
+        db.set_brighter(listed(db, folder)[name], how)
+
+
+def brightened(folder):
+    """The same as cropped(), for brighter versions."""
+    restart()
+    with open_store() as db:
+        listed(db, folder)
+        return db.brighter(folder)
 
 
 # ---------------------------------------------------------------------- data folder
@@ -197,9 +214,10 @@ def test_an_upgrade_keeps_everything(folder, monkeypatch):
     db.close()
 
 
-@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('version', [1, 2, 3])
 def test_an_upgrade_from_an_earlier_format(folder, monkeypatch, version):
-    """1 is from before people could be ignored, and 2 from before crops."""
+    """1 is from before people could be ignored, 2 from before crops,
+    and 3 from before brighter versions."""
     def content(db):
         return [db._query(f'SELECT * FROM {table}') for table in ('photo', 'measurement', 'mark',
                                                                   'run')]
@@ -213,15 +231,21 @@ def test_an_upgrade_from_an_earlier_format(folder, monkeypatch, version):
             assert all(before) and db._query('PRAGMA user_version') == [(version,)]
         if version > 1:
             ignore(folder, ('b.jpg', 3))
+        if version > 2:
+            crop(folder, 'b.jpg')
     restart()
     with open_store() as db:
-        assert content(db) == before and db._query('PRAGMA user_version') == [(3,)]
+        assert content(db) == before and db._query('PRAGMA user_version') == [(4,)]
         before = {'b.jpg': {3}} if version > 1 else {}
-        assert db.ignored_faces(folder, 'faces:x', 1) == before and db.crops(folder) == {}
+        assert db.ignored_faces(folder, 'faces:x', 1) == before
+        assert db.crops(folder) == ({'b.jpg': BOX} if version > 2 else {})
+        assert db.brighter(folder) == {}
     ignore(folder, ('a.jpg', 0))
     assert ignored(folder) == {'a.jpg': {0}, **before}
     crop(folder, 'a.jpg')
-    assert cropped(folder) == {'a.jpg': BOX}
+    assert cropped(folder)['a.jpg'] == BOX
+    accept_brighter(folder, 'a.jpg')
+    assert brightened(folder) == {'a.jpg': NUMBERS}
 
 
 def test_a_failed_upgrade_changes_nothing(folder, monkeypatch):
@@ -594,3 +618,79 @@ def test_deleting_measurements_keeps_crops(with_crop):
     with open_store() as db:
         db.delete_measurements('')
     assert cropped(with_crop) == {'a.jpg': BOX}
+
+
+# ----------------------------------------------------------- accepted brighter versions
+
+@pytest.fixture
+def with_brighter(folder):
+    learn(folder)
+    accept_brighter(folder, 'a.jpg')
+    return folder
+
+
+def test_accepting_and_undoing_a_brighter_version(with_brighter):
+    assert brightened(with_brighter) == {'a.jpg': NUMBERS}  # exactly the same numbers
+    crop(with_brighter, 'a.jpg')
+    other = Brighter(1.0, -5.0, -0.5)
+    accept_brighter(with_brighter, 'a.jpg', other), accept_brighter(with_brighter, 'b.jpg')
+    assert brightened(with_brighter) == {'a.jpg': other, 'b.jpg': NUMBERS}
+    accept_brighter(with_brighter, 'a.jpg', None), accept_brighter(with_brighter, 'c.jpg', None)
+    assert brightened(with_brighter) == {'b.jpg': NUMBERS}
+    assert cropped(with_brighter) == {'a.jpg': BOX}
+    accept_brighter(with_brighter, 'a.jpg'), crop(with_brighter, 'a.jpg', None)
+    assert set(brightened(with_brighter)) == {'a.jpg', 'b.jpg'} and cropped(with_brighter) == {}
+
+
+def kept(folder):
+    restart()
+    with open_store() as db:
+        listed(db, folder)
+        return db.kept_as_they_are(folder)
+
+
+def test_keeping_photos_as_they_are(with_brighter):
+    assert kept(with_brighter) == set()
+    accept_brighter(with_brighter, 'a.jpg', None), accept_brighter(with_brighter, 'b.jpg', None)
+    assert kept(with_brighter) == {'a.jpg', 'b.jpg'} and brightened(with_brighter) == {}
+    accept_brighter(with_brighter, 'a.jpg')
+    assert kept(with_brighter) == {'b.jpg'} and brightened(with_brighter) == {'a.jpg': NUMBERS}
+    (with_brighter / 'b.jpg').rename(with_brighter / 'z.jpg')
+    assert kept(with_brighter) == {'z.jpg'}
+    shutil.copy2(with_brighter / 'z.jpg', with_brighter / 'copy.jpg')
+    learn(with_brighter)
+    assert kept(with_brighter) == {'z.jpg'}
+    save(with_brighter / 'z.jpg', scene(7, (150, 100)))
+    assert kept(with_brighter) == set()
+
+
+def test_the_brighter_version_of_a_renamed_photo(with_brighter):
+    (with_brighter / 'a.jpg').rename(with_brighter / 'z.jpg')
+    assert brightened(with_brighter) == {'z.jpg': NUMBERS}
+
+
+def test_the_brighter_version_of_a_photo_that_was_edited_or_replaced(with_brighter):
+    save(with_brighter / 'a.jpg', scene(7, (150, 100)))
+    assert brightened(with_brighter) == {}
+    learn(with_brighter)
+    accept_brighter(with_brighter, 'b.jpg')
+    (with_brighter / 'c.jpg').replace(with_brighter / 'b.jpg')
+    assert brightened(with_brighter) == {}
+
+
+def test_a_copy_is_not_brightened(with_brighter, tmp_path):
+    shutil.copy2(with_brighter / 'a.jpg', with_brighter / 'copy.jpg')
+    shutil.copytree(with_brighter, tmp_path / 'other')
+    learn(with_brighter), learn(tmp_path / 'other')
+    assert brightened(with_brighter) == {'a.jpg': NUMBERS}
+    assert brightened(tmp_path / 'other') == {}
+
+
+def test_a_brighter_version_of_a_photo_that_was_changed_meanwhile(with_brighter):
+    with open_store() as db:
+        photo = listed(db, with_brighter)['b.jpg']
+        save(with_brighter / 'b.jpg', scene(7, (150, 100)))
+        with pytest.raises(StoreError, match='b.jpg has changed'):
+            db.set_brighter(photo, NUMBERS)
+        db.delete_measurements('')
+    assert brightened(with_brighter) == {'a.jpg': NUMBERS}

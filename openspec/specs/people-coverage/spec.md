@@ -25,11 +25,19 @@ The user SHALL be able to switch People Coverage on for the selection, on the pa
 - **THEN** the selection is the standard selection, and the app says that no people were found
 
 ### Requirement: Missing people recognition
-If People Coverage is on and people recognition is not installed or damaged, the app SHALL say so before it measures any photo, and SHALL NOT continue with the standard selection instead.
+If People Coverage is on and people recognition is not installed or damaged, the app SHALL say so before it measures any photo, and SHALL NOT continue with the standard selection instead. The page SHALL offer the installation there.
 
 #### Scenario: Not installed
-- **WHEN** the user switches People Coverage on and the model files are not installed
-- **THEN** the app names the command that installs them, and starts neither a run nor a download
+- **WHEN** the user switches People Coverage on in Rank and people recognition is not installed
+- **THEN** the page offers to install it, and starts neither a run nor a download by itself
+
+#### Scenario: Installed from Rank
+- **WHEN** the user installs it there and it finishes
+- **THEN** People Coverage is still switched on, and the user can start Rank or God Mode without another step
+
+#### Scenario: On the command line
+- **WHEN** `run` is used with People Coverage and people recognition is not installed
+- **THEN** it names the command that installs it, and starts neither a run nor a download
 
 ### Requirement: The same people as in the People view
 People Coverage SHALL use the people that the People view shows for the same folder and the same setting for how alike faces must be. Faces that are too small to compare or only partly visible SHALL NOT count as people.

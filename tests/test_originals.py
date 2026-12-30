@@ -166,6 +166,39 @@ def test_crops_change_nothing_and_do_not_say_where_people_are(folder, output, cu
     assert not any(number in json.dumps([page, results]) for number in ('0.4567', '0.4321'))
 
 
+def test_brighter_versions_change_nothing_and_do_not_say_how_light_faces_are(
+        folder, output, cull, dedup, rank, finish, export, client, app, model, monkeypatch):
+    """Every photo gets a suggestion, and one of them is accepted."""
+    before = snapshot(folder)
+    face = a_face('someone', (0.4567, 0.2, 0.1, 0.1), 180)
+    monkeypatch.setattr(faces, 'lightness', lambda values, those: {
+        'faces': [17.2931], 'rest': 46.8375})
+    cull(folder), dedup(folder)
+    app.state['suggest_brighter'] = True
+    rank(folder), finish(lambda bgr: [face], look_for_brighter=True)
+    photos = client.get('/api/progress/finish').json['photos']
+    assert len(photos) == 4 and all(p['brighter'] for p in photos)
+    versions = [v['image'] for v in photos[0]['brighter']['versions']]
+    for url in (photos[0]['brighter']['before'], *versions):
+        assert client.get(url).status_code == 200
+    page = client.post('/api/brighter', json={'path': photos[0]['path'], 'kind': 'full'}).json
+    assert [p['brighter']['accepted'] for p in page['photos']] == [True, False, False, False]
+    results = [export(output, profile) for profile in ('whatsapp-hd', 'originals')]
+    assert snapshot(folder) == before
+
+    exported = [p for p in output.rglob('*') if p.is_file()]
+    assert len(exported) == 8
+    for original in output.glob('*Original*/*'):
+        assert original.read_bytes() == (folder / original.name.split('_', 1)[1]).read_bytes()
+    said = json.dumps([page, results]) + app.state['finish']['status']
+    content = b''.join(p.read_bytes() for p in exported) + said.encode()
+    how = app.state['rank']['brighter'][photos[0]['name']]
+    for number in (17.2931, 46.8375, 0.4567, how.dark, how.light):
+        assert str(number)[:7].encode() not in content
+    assert not any(word in said for word in ('stops', 'lightness'))
+    assert 'face' not in json.dumps(results)
+
+
 @pytest.mark.parametrize('step, reader', [
     ('cull', 'imread_bgr'), ('dedup', 'imread_gray'), ('rank', None), ('people', 'imread_bgr')])
 def test_a_stopped_run(folder, request, app, monkeypatch, step, reader):
@@ -279,6 +312,27 @@ def test_a_command_with_crops(folder, output, monkeypatch, capsys, body_model, s
     out = capsys.readouterr().out
     assert code == (130 if stop else 0) and len(list(output.glob('*/*'))) == (0 if stop else 4)
     assert snapshot(folder) == before and '4567' not in out and '4321' not in out
+
+
+@pytest.mark.parametrize('stop', [False, True])
+def test_a_command_with_brighter_versions(folder, output, monkeypatch, capsys, model, stop):
+    interrupts, create, read = [], cli._Interrupt, faces.upright_in_srgb
+    monkeypatch.setattr(cli, '_Interrupt', lambda: interrupts.append(create()) or interrupts[0])
+
+    def measure(path, *how):
+        interrupts[0].asked = stop
+        return read(path, *how)
+    monkeypatch.setattr(faces, 'upright_in_srgb', measure)
+    monkeypatch.setattr(faces, 'lightness', lambda values, those: {
+        'faces': [17.2931], 'rest': 46.8375})
+    face = a_face('someone', (0.4567, 0.2, 0.1, 0.1), 180)
+    monkeypatch.setattr(cli.models, 'load', lambda entry: lambda bgr: [face])
+    before = snapshot(folder)
+    code = cli.main(['run', str(folder), '--output', str(output), '--suggest-brighter', '--json'])
+    out = capsys.readouterr().out
+    assert code == (130 if stop else 0) and len(list(output.glob('*/*'))) == (0 if stop else 4)
+    assert snapshot(folder) == before and ('"brighter": "suggested"' in out) != stop
+    assert not any(number in out for number in ('4567', '17.29', '46.83'))
 
 
 def test_a_failed_command(folder, output, monkeypatch):

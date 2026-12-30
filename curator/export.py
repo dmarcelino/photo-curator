@@ -24,6 +24,7 @@ import numpy as np
 from PIL import Image, ImageCms, UnidentifiedImageError
 
 from . import images, workers
+from .brighter import Correction
 from .crops import pixels as pixels_of
 from .images import is_raw, open_image_pil
 
@@ -141,6 +142,8 @@ NOTE_ONLY_PREVIEW = ('its crop has fewer pixels than the RAW data could give, be
                      'on which you accepted it has another shape')
 NOTE_NOT_CROPPED = 'its crop was not applied, because this is an exact copy'
 NOTE_CHANGED = 'its crop was not applied, because the photo was changed since'
+NOTE_NOT_BRIGHTENED = 'it was not brightened, because this is an exact copy'
+NOTE_CHANGED_BRIGHTER = 'it was not brightened, because the photo was changed since'
 
 
 _TRANSPOSE = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180,
@@ -197,10 +200,11 @@ def _to_srgb(img, icc):
         return img.convert('RGB'), NOTE_BAD_PROFILE
 
 
-def convert(path, profile, box=None):
+def convert(path, profile, box=None, brighter=None):
     """(image, notes): the photo upright, in sRGB and within the profile's
     size. The image carries nothing over from the original but its pixels.
-    With a `box`, in fractions of the upright photo, only that part of it."""
+    With a `box`, in fractions of the upright photo, only that part of it. With a
+    `brighter.Brighter`, its brighter version."""
     notes = []
     if is_raw(path):
         img, source = images.open_raw_for_export(path, profile.long_edge, box)
@@ -209,14 +213,22 @@ def convert(path, profile, box=None):
     else:
         img = open_image_pil(path)
     with img:
-        clean, note = _clean(img, box)
+        clean, note = _clean(img, box, brighter)
     if note:
         notes.append(note)
     return _reduced(clean, profile.long_edge), notes
 
 
-def _clean(img, box):
+def _clean(img, box, brighter=None):
     """(image, note): the pixels of an image, or of the part in `box`, upright and in sRGB."""
+    if brighter:
+        # What is dark depends on the whole photo, also for a part of it.
+        whole, note = _clean(img, None)
+        correction = Correction(brighter, whole)
+        area = pixels_of(box, *whole.size) if box else (0, 0, *whole.size)
+        clean = whole.crop(area) if box else whole
+        correction.apply(clean, *area[:2])
+        return clean, note
     icc = img.info.get('icc_profile')
     upright = _upright(img)
     if box:
@@ -238,18 +250,24 @@ def _reduced(img, long_edge):
                       Image.Resampling.LANCZOS)
 
 
-def write_preview(path, dest, box, long_edge):
-    """Write a small JPEG of a part of a photo, with the colours that an export has."""
+def upright_in_srgb(path, long_edge, box=None, brighter=None):
+    """A small copy of a photo, or of a part of it, that looks like in an export."""
     with open_image_pil(path) as img:
-        enough = round(long_edge / max(box[2:]))
+        enough = round(long_edge / max(box[2:] if box else (1,)))
         img.draft('RGB', (enough, enough))           # much faster for a large JPEG
-        clean, _ = _clean(img, box)
-    _reduced(clean, long_edge).save(dest, format='JPEG', quality=85, icc_profile=_SRGB_BYTES)
+        clean, _ = _clean(img, box, brighter)
+    return _reduced(clean, long_edge)
 
 
-def _write_jpeg(source, dest, profile, box=None):
+def write_preview(path, dest, box, long_edge, brighter=None):
+    """Write a small JPEG of a part of a photo, as an export would have it."""
+    upright_in_srgb(path, long_edge, box, brighter).save(
+        dest, format='JPEG', quality=85, icc_profile=_SRGB_BYTES)
+
+
+def _write_jpeg(source, dest, profile, box=None, brighter=None):
     """Convert `source` into the file `dest`, and read it back. Returns notes."""
-    img, notes = convert(source, profile, box)
+    img, notes = convert(source, profile, box, brighter)
     jpeg = io.BytesIO()       # not straight to disk: Pillow hides why a write failed
     img.save(jpeg, format='JPEG', quality=profile.quality,
              subsampling=profile.subsampling, icc_profile=_SRGB_BYTES)
@@ -294,19 +312,24 @@ def _reason(error):
     return getattr(error, 'strerror', None) or str(error) or type(error).__name__
 
 
-def _export_one(source, folder, rank, profile, crop):
+def _export_one(source, folder, rank, profile, crop, brighter):
     """Export one photo under its final name. Returns notes. If that fails, nothing is left."""
     partial = folder / f'.{rank:03d}.part'
     try:
-        box = crop.now() if crop else None       # the photo can change during an export
+        applied, not_applied = {}, []
+        for what, accepted, exact_copy, changed in (
+                ('box', crop, NOTE_NOT_CROPPED, NOTE_CHANGED),
+                ('brighter', brighter, NOTE_NOT_BRIGHTENED, NOTE_CHANGED_BRIGHTER)):
+            now = accepted.now() if accepted else None       # it can change during an export
+            if now and profile.kind != 'copy':
+                applied[what] = now
+            elif accepted:
+                not_applied.append(exact_copy if now else changed)
         if profile.kind == 'copy':
             name, notes = source.name, _write_copy(source, partial)
-        elif box:
-            name, notes = f'{source.stem}.jpg', _write_jpeg(source, partial, profile, box)
         else:
-            name, notes = f'{source.stem}.jpg', _write_jpeg(source, partial, profile)
-        if crop and (box is None or profile.kind == 'copy'):
-            notes = [*notes, NOTE_CHANGED if box is None else NOTE_NOT_CROPPED]
+            name, notes = f'{source.stem}.jpg', _write_jpeg(source, partial, profile, **applied)
+        notes = [*notes, *not_applied]
         partial.rename(folder / f'{rank:03d}_{name}')
         return notes
     except Exception:
@@ -319,11 +342,11 @@ def _export_one(source, folder, rank, profile, crop):
 
 def export_photos(paths, photo_folder, output, profile,
                   on_progress=lambda done, total, name: None, should_stop=lambda: False,
-                  crops=None, name=None, at_once=None):
+                  crops=None, name=None, at_once=None, brighter=None):
     """Export `paths`, best photo first, to a new folder in `output`, called `name` or else
     after the photo folder and the profile: `Christmas - WhatsApp HD`. `crops` has the
-    crops that the user accepted: {path: its pipeline.AcceptedCrop}. Exact copies are never
-    cropped, and the result says so.
+    crops that the user accepted, {path: its pipeline.Accepted}, and `brighter` the same for
+    brighter versions. Exact copies are never cropped or brightened, and the result says so.
 
     A photo gets its final name only once it is complete and checked, and one
     that fails doesn't stop the rest, unless the new folder itself is gone (an
@@ -337,7 +360,8 @@ def export_photos(paths, photo_folder, output, profile,
         raise ValueError(problem)
     photos = os.path.basename(os.path.abspath(photo_folder)) or 'Photos'   # '' = a whole drive
     folder = _new_folder(output, name or f'{photos} - {profile.name}')
-    paths, crops, results, gone = list(map(Path, paths)), dict(crops or {}), {}, threading.Event()
+    paths, results, gone = list(map(Path, paths)), {}, threading.Event()
+    crops, brighter = dict(crops or {}), dict(brighter or {})
 
     def export(rank):
         """In a worker thread. Each photo has its own files and its own entry in `results`,
@@ -348,7 +372,8 @@ def export_photos(paths, photo_folder, output, profile,
             source = paths[rank - 1]
             try:
                 results[rank] = None, _export_one(source, folder, rank, profile,
-                                                  crops.get(str(source)))
+                                                  crops.get(str(source)),
+                                                  brighter.get(str(source)))
             except Exception as e:        # each image library raises its own kinds
                 logger.warning(f'export failed for {source}: {e}')
                 if not folder.is_dir():

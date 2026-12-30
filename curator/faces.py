@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from . import images
+from .export import upright_in_srgb
 from .models import OPENCV_ZOO, ModelFile
 
 
@@ -74,9 +75,18 @@ class Entry:
     def sharpness_version(self):
         return self.version * 1000 + _SHARPNESS_VERSION
 
+    @property
+    def lightness_step(self):
+        """How light the faces are, compared with the rest of the photo."""
+        return self.step + ':lightness'
+
+    @property
+    def lightness_version(self):
+        return self.version * 1000 + _LIGHTNESS_VERSION
+
 
 STEP_PREFIX = 'faces:'         # `models remove people` deletes every such measurement
-# What was only measured for crops. `models remove crops` deletes it, too.
+# What was only measured for suggestions in Finish. `models remove crops` deletes it, too.
 FOUND_PREFIX = STEP_PREFIX + 'found:'
 
 
@@ -153,6 +163,47 @@ def measuring_sharpness(those):
             return None, False
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         return [round(sharpness(gray, face), 1) for face in those], True
+    return values
+
+
+# --------------------------------------------------------------------------- #
+#  How light a face is
+# --------------------------------------------------------------------------- #
+_LIGHTNESS_VERSION = 1         # raise it if the same photo would get other values
+_LONG_EDGE = 1600              # pixels; enough, because only medians are needed
+
+# The middle of a face, without hair and background, as parts of its box.
+_MIDDLE = (0.2, 0.25, 0.8, 0.85)           # left, top, right, bottom
+# What belongs to somebody rather than to the rest of the photo: more than the box.
+_SOMEBODY = (-0.2, -0.3, 1.2, 1.2)
+
+
+def lightness(values, those):
+    """How light faces are, and the rest of the photo without `those` faces, from the
+    lightness (0 to 100) of each pixel. The rest is None if there is nothing else."""
+    height, width = values.shape
+
+    def part(face, sides):
+        left, top, w, h = face.box
+        x1, x2 = ((left + sides[i] * w) * width for i in (0, 2))
+        y1, y2 = ((top + sides[i] * h) * height for i in (1, 3))
+        x, y = min(max(0, int(x1)), width - 1), min(max(0, int(y1)), height - 1)
+        return slice(y, max(y, int(y2)) + 1), slice(x, max(x, int(x2)) + 1)
+    rest = np.ones(values.shape, bool)
+    for face in those:
+        rest[part(face, _SOMEBODY)] = False
+    return {'faces': [round(float(np.median(values[part(face, _MIDDLE)])), 2) for face in those],
+            'rest': round(float(np.median(values[rest])), 2) if rest.any() else None}
+
+
+def measuring_lightness(those):
+    """The function that measure() needs for the lightness of `those` faces, which were found
+    in the photo, with the colours that an export has."""
+    def values(path):
+        if not images.is_read_upright(path):     # the faces would be somewhere else
+            return {'faces': [], 'rest': None}, True
+        rgb = np.asarray(upright_in_srgb(path, _LONG_EDGE)).astype(np.float32) / 255
+        return lightness(cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)[:, :, 0], those), True
     return values
 
 
