@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Time Cull, Dedup, Rank, People, People Coverage, the searches in Finish for the TOP 50 and
-an export on 250 generated 12-megapixel photos, a third of them blurry or similar to another.
+"""Time reading when photos were taken, Cull, Dedup, Rank, People, People Coverage, the searches
+in Finish for the TOP 50 and an export on 250 generated 12-megapixel photos, a third of them
+blurry or similar to another.
 Not a test: pytest doesn't collect it.
 
     python tests/benchmark.py <folder for the photos> [--app <folder of the app>]
@@ -14,6 +15,8 @@ in addition to looking for real ones. For crops, which Finish looks for, each ph
 prepared person who is far away, so bodies are looked for in all of them. How light that
 person's face is gets measured in all of them, too. In real folders, that is a small part.
 The export of the TOP 50 is timed without and with a brighter version of each photo.
+Dates are also read from 20 of the photos as HEIC. All files were just written or read, so the
+computer has them in memory: a memory card is slower.
 """
 
 import argparse
@@ -29,7 +32,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-COUNT, SIZE = 250, (4000, 3000)
+COUNT, SIZE, HEIC_COUNT = 250, (4000, 3000), 20
 
 
 def make_photo(job):
@@ -47,7 +50,36 @@ def make_photo(job):
     img = img.resize(SIZE, Image.Resampling.BICUBIC)
     if kind != 4:
         img = add_details(img, seed + 1000, count=300, largest=200)
-    save(folder / f'{i:03d}.jpg', img)
+    # Minutes apart, so that no two count as a burst.
+    save(folder / f'{i:03d}.jpg', img, taken=f'2024:06:01 {i // 60:02d}:{i % 60:02d}:00')
+
+
+def make_heic(job):
+    folder, i = job
+    sys.path.insert(0, str(HERE))
+    from helpers import save
+    from PIL import Image
+    with Image.open(folder / f'{i:03d}.jpg') as img:
+        save(folder / 'heic' / f'{i:03d}.heic', img, exif=img.getexif())
+
+
+def time_dates(folder):
+    """Without the page, which would remember the dates."""
+    try:
+        from curator import dates
+    except ImportError:              # an earlier version of the app
+        return
+    from curator.folders import list_images
+    from curator.store import Photo
+    for kind, photos in (('JPEG', list_images(folder)), ('HEIC', list_images(folder / 'heic'))):
+        photos = [Photo(p, p.stat().st_size, p.stat().st_mtime_ns) for p in photos]
+        for again in ('', ' again'):
+            start = time.perf_counter()
+            taken = dates.read(photos, lambda *progress: None)
+            took = time.perf_counter() - start
+            print(f'Reading the dates of {len(photos)} {kind} files{again}: {took * 1000:.1f} ms, '
+                  f'{took / len(photos) * 1000:.2f} ms each, '
+                  f'{sum(map(bool, taken.values()))} have one')
 
 
 def main():
@@ -60,9 +92,12 @@ def main():
 
     args.photos.mkdir(parents=True, exist_ok=True)
     jobs = [(args.photos, i) for i in range(COUNT) if not (args.photos / f'{i:03d}.jpg').exists()]
-    if jobs:
+    heic = [(args.photos, i) for i in range(HEIC_COUNT)
+            if not (args.photos / 'heic' / f'{i:03d}.heic').exists()]
+    if jobs or heic:
         with ProcessPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) // 2)) as pool:
             list(pool.map(make_photo, jobs))
+            list(pool.map(make_heic, heic))
 
     os.environ['PHOTOCURATOR_DATA'] = args.data or tempfile.mkdtemp()
     sys.path.insert(0, str(args.app.resolve()))
@@ -70,6 +105,7 @@ def main():
     logging.disable(logging.INFO)
     app.THUMB_DIR = Path(tempfile.mkdtemp())      # earlier versions keep signatures there
     folder, times = str(args.photos.resolve()), {}
+    time_dates(args.photos)
 
     def timed(step, function, *options):
         start = time.perf_counter()

@@ -110,11 +110,12 @@ def ranked(scores, weights):
     return sorted(scores, key=lambda s: weighted_overall(s, weights), reverse=True)
 
 
-REASONS = ('selected', 'blurry', 'similar', 'other type', 'pair', 'below top', 'made room',
-           'unreadable')
+REASONS = ('selected', 'blurry', 'similar', 'other type', 'other date', 'pair', 'below top',
+           'made room', 'unreadable')
 
 FOR_COVERAGE = 'so that everyone appears'
 WITH_BLURRED_FACE = 'so that everyone appears, although the face is blurred'
+WITHOUT_DATE = 'no date was found in the photo'
 
 
 @dataclass
@@ -122,21 +123,22 @@ class Decision:
     """Whether a photo was selected, and why."""
     name: str
     reason: str                         # one of REASONS
-    # For `unreadable`, what is wrong. For `selected`, whether it is for People
-    # Coverage. Never who is in the photo.
+    # For `unreadable`, what is wrong. For `other date`, whether none was found. For
+    # `selected`, whether it is for People Coverage. Never who is in the photo.
     detail: str = ''
     rank: Optional[int] = None          # for `selected`
     represented_by: Optional[str] = None      # for `similar`, and `made room` if there is one
 
 
-def select(names, reasons, problems, best_of, scores, settings, coverage=None):
+def select(names, reasons, problems, best_of, scores, settings, coverage=None, outside=()):
     """A Decision for each of `names`.
 
     reasons   {name: `blurry`, `other type` or `pair`}
     problems  {name: why it could not be measured}
     best_of   {name: the photo that represents its group}
     scores    the scores of the photos that can be selected
-    coverage  the selection with People Coverage, instead of the standard one"""
+    coverage  the selection with People Coverage, instead of the standard one
+    outside   {name: when it was taken, or None} of the photos outside the date range"""
     chosen = coverage.selected if coverage else [
         s.filename for s in ranked(scores, settings.weights)[:settings.top]]
     selected = {name: rank for rank, name in enumerate(chosen, 1)}
@@ -146,6 +148,8 @@ def select(names, reasons, problems, best_of, scores, settings, coverage=None):
         representing.setdefault(best_of.get(name, name), name)
 
     def decide(name):
+        if name in outside:
+            return Decision(name, 'other date', '' if outside[name] else WITHOUT_DATE)
         group = best_of.get(name, name)
         if name in selected:
             return Decision(name, 'selected', _detail(name, coverage), rank=selected[name])

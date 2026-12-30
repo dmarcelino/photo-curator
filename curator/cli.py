@@ -15,8 +15,8 @@ import time
 from collections import Counter
 from dataclasses import asdict
 
-from . import __version__, bodies, faces, folders, images, models
-from .decide import weighted_overall
+from . import __version__, bodies, dates, faces, folders, images, models
+from .decide import WITHOUT_DATE, weighted_overall
 from .export import PROFILES, export_photos, output_problem
 from .folders import folder_problem
 from .models import IncludedError, ModelError
@@ -29,7 +29,8 @@ OK, FAILED, MISUSED, INCOMPLETE, INTERRUPTED = 0, 1, 2, 3, 130
 # What the page's controls allow.
 STRICTNESS, SIMILARITY, WEIGHT, TOP = (0.6, 1.6), (0.5, 0.95), (0, 50), (1, 500)
 
-STEPS = {'cull': 'Culling', 'dedup': 'Finding duplicates', 'rank': 'Ranking',
+STEPS = {'dates': 'Reading when the photos were taken', 'cull': 'Culling',
+         'dedup': 'Finding duplicates', 'rank': 'Ranking',
          'others': 'Scoring the photos that are left out', 'faces': 'Looking for faces',
          'sharpness': 'Checking how sharp the faces are',
          'lightness': 'Checking how light the faces are', 'bodies': 'Looking for whole bodies',
@@ -93,6 +94,17 @@ def _weight(text):
     return name, _number(int, WEIGHT)(value)
 
 
+def _limit(end):
+    def parse(text):
+        try:
+            return dates.limit(text, end)
+        except ValueError:
+            raise argparse.ArgumentTypeError(
+                f'{printable(text)} is not a date such as 2026-06-01, or a date with a time '
+                'such as "2026-06-01 18:30"') from None
+    return parse
+
+
 def _parser():
     default = Settings()
     parser = argparse.ArgumentParser(
@@ -112,6 +124,12 @@ def _parser():
                    help='what to export (default: %(default)s)')
     p.add_argument('--top', type=_number(int, TOP), default=default.top, metavar='N',
                    help='how many photos to select (default: %(default)s)')
+    p.add_argument('--from', dest='start', type=_limit(end=False), metavar='DATE',
+                   help='only photos that were taken from this day on, such as 2026-06-01, or '
+                        'from this minute on, such as "2026-06-01 18:30"; leaves out photos '
+                        'without a date')
+    p.add_argument('--to', dest='end', type=_limit(end=True), metavar='DATE',
+                   help='only photos that were taken until the end of this day or minute')
     p.add_argument('--strictness', type=_number(float, STRICTNESS), default=default.strictness,
                    metavar='X', help='of the sharpness check, from {} to {} '
                                      '(default: %(default)s)'.format(*STRICTNESS))
@@ -252,6 +270,9 @@ def _missing_support(folder):
 def _refusal(args):
     if args.alike is not None and not args.people_coverage:
         return '--alike has no effect alone. Add --people-coverage, or leave it out.'
+    if args.start and args.end and args.start > args.end:
+        return (f'The start, {args.start.replace("T", " ")}, is after the end, '
+                f'{args.end.replace("T", " ")}.')
     if not os.path.isdir(args.photos):
         return f'The photo folder does not exist: {args.photos}'
     try:
@@ -273,7 +294,8 @@ def _run(args):
         weights={**DEFAULT_WEIGHTS, **dict(args.weight)}, top=args.top, profile=args.profile,
         people_coverage=args.people_coverage, suggest_crops=args.suggest_crops,
         suggest_brighter=args.suggest_brighter,
-        alike=faces.CURRENT.alike if args.alike is None else args.alike)
+        alike=faces.CURRENT.alike if args.alike is None else args.alike,
+        start=args.start, end=args.end)
     folder = os.path.abspath(args.photos)
     output = os.path.abspath(args.output) if args.output is not None else None
     document = {'version': __version__, 'folder': folder, 'output': output,
@@ -397,12 +419,20 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         progress.clear()
         warn(f'{_photos(len(result.no_bodies))} could not be searched for whole bodies, so there '
              'is no suggestion for a crop.')
+    outside = counts['other date']
     if not paths:
-        return FAILED, 'failed', ('There are no photos in this folder.' if not result.decisions
-                                  else 'None of the photos in this folder can be selected.')
+        return FAILED, 'failed', (
+            'There are no photos in this folder.' if not result.decisions
+            else 'No photo in this folder was taken in these dates, so nothing was measured.'
+            if outside == len(result.decisions)
+            else 'None of the photos in this folder can be selected.')
 
     unreadable = counts['unreadable']
     message = f'Selected {len(paths)} of {_photos(len(result.decisions))}.'
+    if settings.start or settings.end:
+        without = sum(d.detail == WITHOUT_DATE for d in result.decisions)
+        message += (f' {_photos(outside)} {"was" if outside == 1 else "were"} outside the dates'
+                    + (f', {without} of them without a date.' if without else '.'))
     if unreadable:
         message += f' {_photos(unreadable)} could not be read.'
     if result.coverage:

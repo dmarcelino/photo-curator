@@ -70,6 +70,8 @@ def save(path, img, taken=None, exif=None):
         return path
     if path.suffix.lower() in ('.jpg', '.jpeg'):
         options['quality'] = 95
+    if exif is not None and path.suffix.lower() in ('.tif', '.tiff'):
+        options['exif'] = exif.tobytes()          # else Pillow leaves out DateTimeOriginal
     img.save(path, **options)
     return path
 

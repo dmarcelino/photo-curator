@@ -75,6 +75,22 @@ Photo Curator also curates your **RAW files** alongside JPEGs:
 
 <div align="center"><img width="800" height="450" alt="PhotoCuratorv3 4-ezgif com-video-to-gif-converter" src="https://github.com/user-attachments/assets/aa7b4452-f6ba-497c-8ed6-b31748a7e068" /></div>
 
+### Choosing dates
+
+A memory card often has photos of several occasions. After you choose a folder, Cull reads when its photos were taken, and shows a slider with two handles for the start and the end. **Photos outside these dates are skipped completely**: they are not measured, compared, scored, searched for people or selected, as if they were not in the folder. What is saved about them is kept.
+
+- **Sessions:** the slider has one stop for each session. A new session starts after more than two hours without a photo. So you can select only the lunch or only the dinner of the same day, and a party past midnight stays in one piece. A bar shows how many photos each session has. If there is only one session, there is no slider.
+- **Exact times:** the two fields below show the start and the end, and you can type others, for example if two sessions are less than two hours apart. Both minutes belong to the range.
+- **Photos without a date** belong to the full range only. As soon as you leave out other photos, they are left out too. Cull says how many photos are in the range, and how many have no date.
+- **Start** applies the dates. Until then, the photos on the page stay as they are. You don't have to wait for the slider: while the dates are still being read, a step works on all photos.
+- **The other steps** use the dates of the last complete Cull of this folder, and show them. If you change the dates afterwards, they say so and name the step to run again. If you never ran Cull, Dedup and People use the dates that are selected, and Rank uses those of Dedup, or the selected ones if you never ran Dedup either.
+
+Good to know:
+
+- The time is the one that the camera recorded. If its clock was wrong, or if two cameras differ, the sessions are wrong too: check the times, and type others if needed. The date of the file never counts, because copying can change it.
+- The slider is about the folder you chose, without its subfolders. If a card has your photos in several folders, such as `100CANON` and `101CANON`, choose the dates in each of them.
+- Another folder, or a restart, begins with the full range again.
+
 ## 2. Dedup
 - **2 · Dedup** — global perceptual-hash clustering collapses burst sequences to a single frame. EXIF capture-time tightens burst detection, ORB feature-matching prevents distinct scenes from being wrongly merged, and the **sharpest** frame of each group goes on to Rank, labelled **"Best of N"** (so you can see how many near-duplicates it stood in for). Frames with no near-duplicate are labelled **"Original"**. The **RAW+JPG pairs** setting collapses same-frame format pairs before clustering. Matching is vectorized and every photo is measured only once, so big cards stay fast.
 
@@ -186,6 +202,8 @@ Then open <http://127.0.0.1:5014> (note 50 mm, F1.4 in the port) in your browser
 
 A typical pass on a full card is **Cull → Dedup → Rank → Finish** in order — each step feeds its survivors to the next, so your TOP N has no blurry photos and only the best one of similar photos. Rank scores those first. Once your TOP N is final, it also scores the photos that were left out, so that they are known if you change your mind; you can stop it then without losing the ranking.
 
+If the folder has photos of several occasions, [choose the dates](#choosing-dates) in Cull first. All steps then only work on those photos.
+
 In a hurry? Press **⚡ God Mode** to run them automatically and jump straight to your ranked TOP N in Finish. Either way, **your photo folder is never changed** — every decision is a label that you can undo.
 
 To be faster, Photo Curator measures several photos at the same time: half as many as your computer has processor cores, and at most eight. That needs more memory while it works: with photos of 40 megapixels, about 2 GB with four at a time and 3 GB with eight, on the Mac where it was measured. The **WhatsApp HD** export works the same way, and needs up to about 5 GB with eight such photos at a time. Copies of **Original files** are made one by one, because that is faster.
@@ -200,7 +218,7 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 
 ## People
 
-The **People** tab shows who is in which photos of a folder. It is separate from the four steps: it can run at any time, looks at every readable photo, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank, Finish or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
+The **People** tab shows who is in which photos of a folder. It is separate from the four steps: it can run at any time, looks at every readable photo in the [dates](#choosing-dates) of Cull, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank, Finish or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
 
 - **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window.
 - **In one photo** — people who were not recognised in another photo.
@@ -419,9 +437,13 @@ If you [run from source](#%EF%B8%8F-run-from-source), you can also do all of thi
 python3 -m curator run ~/Pictures/Christmas
 python3 -m curator run ~/Pictures/Christmas --output ~/Desktop
 python3 -m curator run ~/Pictures/Christmas --top 20 --type jpg --weight sharpness=30 --weight color=5
+python3 -m curator run ~/Pictures/Christmas --from 2026-12-24 --to 2026-12-26
+python3 -m curator run ~/Pictures/Christmas --from "2026-12-24 18:30"
 python3 -m curator run ~/Pictures/Christmas --output ~/Desktop --profile originals --json > result.json
 python3 -m curator run --help
 ```
+
+`--from` and `--to` are the [dates](#choosing-dates) of Cull: `run` then skips all photos that were taken at another time, and those without a date. Give a day, or a day with a time in quotes. You can use one without the other. Both ends belong to the range: `--to 2026-12-26` includes that whole day, and `--to "2026-12-26 18:30"` that whole minute. The result says how many photos were outside the dates, and with `--json`, their reason is `other date`. A photo that can't be opened counts as one that could not be read, because its date isn't known.
 
 Press Ctrl-C to stop. The same command then continues where it stopped. With `--json`, the standard output is one JSON document with the settings, the decision for every photo and the export; progress and messages go to the standard error output.
 
@@ -436,8 +458,8 @@ python3 -m curator doctor
 | Exit code | Meaning |
 |---|---|
 | 0 | Everything succeeded |
-| 1 | Failed, there was nothing to select, or a model file is needed and missing or damaged |
-| 2 | Wrong option, photo folder or output folder; nothing was done |
+| 1 | Failed, there was nothing to select, for example because no photo was taken in the dates, or a model file is needed and missing or damaged |
+| 2 | Wrong option, date, photo folder or output folder; nothing was done |
 | 3 | Finished, but some photos could not be read or exported |
 | 130 | Stopped with Ctrl-C |
 
