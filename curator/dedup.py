@@ -23,6 +23,7 @@ import numpy as np
 from PIL import Image
 
 from . import images
+from .dates import exif_date
 
 logger = logging.getLogger(__name__)
 
@@ -40,22 +41,15 @@ _SIGNATURE_BITS = 192
 def signature_and_date(path):
     """(192-bit perceptual signature: ahash(64) + dhash_h(64) + dhash_v(64),
     capture date as written in the EXIF data). Either is None if there is none.
-
-    The date is the REAL one (DateTimeOriginal). Deliberately not the file's
-    date or the EXIF DateTime: those say when the file was copied or last
-    edited, so photos copied or exported together would look like one burst."""
+    With another date, such as the file's, photos copied or exported together
+    would look like one burst."""
     try:
         img = images.open_image_pil(path)
     except Exception as e:           # each image library raises its own kinds
         logger.warning(f"Signature failed for {path}: {e}")
         return None, None
     with img:
-        try:
-            # 0x8769 = the Exif sub-IFD, 0x9003 = DateTimeOriginal
-            value = img.getexif().get_ifd(0x8769).get(0x9003)
-            date = str(value) if value else None
-        except Exception:
-            date = None
+        date = exif_date(img)
         try:
             img = img.convert('L')
             # average hash: 8x8

@@ -61,7 +61,7 @@ server hardening (the app is single-user and loopback-only).
 | What | Where | Content |
 |---|---|---|
 | Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. If you use People or People Coverage: the installed model file and [face data](#face-data). If you use crop suggestions: [where faces and bodies are](#body-data) and the crops you accepted. If you use suggestions for brighter faces: where faces are, [how light they are](#how-light-faces-are) and the brighter versions you accepted. No copies of photos, and no GPS locations. |
-| Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and full-size JPEGs of photos you looked at, also of suggested and accepted crops and brighter versions, and in the subfolder `faces` thumbnails of faces, if you use People or People Coverage |
+| Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and larger JPEGs of photos you looked at, also of suggested and accepted crops and brighter versions, and in the subfolder `faces` thumbnails of faces, if you use People or People Coverage |
 | Recent folders | `.photo_curator_recents.json` in your home folder | Paths of the last eight photo folders |
 
 On macOS and Linux, the data folder is created so that only your user account

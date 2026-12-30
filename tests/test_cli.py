@@ -28,12 +28,11 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(scope='module')
 def samples(tmp_path_factory):
     folder = tmp_path_factory.mktemp('samples')
-    save(folder / '1.jpg', scene(1))
-    save(folder / '1 again.png', blurred(scene(1), 0.5))
-    save(folder / '2.jpg', scene(2))
-    save(folder / '3.jpg', scene(3))
-    save(folder / 'blurry.jpg', blurred(scene(4)))
-    save(folder / 'phone.heic', scene(5))
+    # For the examples in the README. Hours apart, so that nothing looks like a burst.
+    for hour, (name, img) in enumerate((
+            ('1.jpg', scene(1)), ('1 again.png', blurred(scene(1), 0.5)), ('2.jpg', scene(2)),
+            ('3.jpg', scene(3)), ('blurry.jpg', blurred(scene(4))), ('phone.heic', scene(5))), 15):
+        save(folder / name, img, taken=f'2026:12:24 {hour}:00:00')
     raw_photo(folder / 'camera.rw2')
     return folder
 
@@ -146,7 +145,7 @@ def test_every_option_is_used(folder, as_json):
         'strictness': 0.6, 'adaptive': False, 'rescue': False, 'similarity': 0.95,
         'type': 'ext:jpg', 'pairs': 'raw', 'top': 2, 'profile': 'originals',
         'people_coverage': False, 'alike': 0.4, 'suggest_crops': False,
-            'suggest_brighter': False,
+            'suggest_brighter': False, 'start': None, 'end': None,
         'weights': {**DEFAULT_WEIGHTS, 'sharpness': 50, 'color': 0}}
     assert len(selected(document)) == 2
     assert reasons(document)['phone.heic'] == 'other type'

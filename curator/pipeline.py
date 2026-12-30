@@ -9,11 +9,11 @@ decide.py. It doesn't depend on how many photos are measured at the same time ei
 from dataclasses import dataclass, field, replace
 from typing import Optional
 
-from . import bodies, brighter, crops, decide, faces, workers
+from . import bodies, brighter, crops, dates, decide, faces, workers
 from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
-from .measure import PhotoProblem, features_of, measure, signature_of
+from .measure import GONE, PhotoProblem, features_of, measure, signature_of
 from .people import everyone, without_ignored
 from .ranking import PhotoScoreV3
 
@@ -37,6 +37,9 @@ class Settings:
     alike: float = faces.CURRENT.alike      # two faces, to be the same person
     suggest_crops: bool = False
     suggest_brighter: bool = False
+    # Only the photos that were taken from `start` to `end`, as in dates.py, or None.
+    start: Optional[str] = None
+    end: Optional[str] = None
 
 
 class Analysis:
@@ -53,6 +56,7 @@ class Analysis:
         self.at_once = at_once or workers.photos_at_once()
         self.photos = dict(photos) if photos is not None else {
             p.name: p for p in store.photos(folder, list_images(folder))}
+        self.outside = {}            # filled by narrow()
         self.problems = {}           # {name: why it could not be measured}
         self.culled = {}             # {name: what `cull` measured}
         self.marked = set()          # names of culled photos with a tier set by hand
@@ -88,6 +92,25 @@ class Analysis:
         name and version. Only measuring those takes time."""
         return {name for name in names if all(
             self.store.measurement(self.photos[name], *step) is None for step in steps)}
+
+    # ------------------------------------------------------------------- dates
+    def narrow(self, watch):
+        """Go on with only the photos in the range of the settings. The others go to
+        `outside`, {name: when it was taken, or None}. Comes before all other steps, but
+        after listing the whole folder: the store would take what is missing for deleted.
+        Photos that are out of reach go to `problems`, because their date is not known.
+        Without a range, it reads nothing."""
+        start, end = self.settings.start, self.settings.end
+        if start is None and end is None:
+            return
+        errors = {}
+        taken = dates.read(self.photos.values(), watch, self.at_once, errors)
+        for name, e in errors.items():
+            self.problems[name] = GONE if isinstance(e, FileNotFoundError) else e.strerror or str(e)
+        self.outside = {name: when for name, when in taken.items()
+                        if name not in errors and not dates.is_in(when, start, end)}
+        self.photos = {name: photo for name, photo in self.photos.items()
+                       if name not in errors and name not in self.outside}
 
     # -------------------------------------------------------------------- cull
     def cull(self, watch):
@@ -314,6 +337,8 @@ def run(store, folder, settings, watch, model=None, finder=None, body_model=None
         return lambda *progress: watch(name, *progress)
 
     analysis = Analysis(store, folder, settings)
+    in_folder = list(analysis.photos)
+    analysis.narrow(step('dates'))
     analysis.cull(step('cull'))
     tiers = {name: tier for name, (tier, _) in analysis.tiers().items()}
 
@@ -336,7 +361,8 @@ def run(store, folder, settings, watch, model=None, finder=None, body_model=None
                                     analysis.left_out(sharp_enough), found, sharpness,
                                     settings.alike, analysis.ignored_faces(faces.CURRENT))
     no_faces = [name for name in analysis.problems if name not in problems]
-    decisions = decide.select(analysis.photos, reasons, problems, groups, scores, settings, covered)
+    decisions = decide.select(in_folder, reasons, problems, groups, scores, settings, covered,
+                              analysis.outside)
 
     # Improvements are only looked for in the selected photos, best first.
     chosen = sorted((d for d in decisions if d.rank), key=lambda d: d.rank)

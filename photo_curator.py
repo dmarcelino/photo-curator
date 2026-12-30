@@ -46,19 +46,20 @@ from urllib.parse import quote
 from flask import Flask, render_template_string, request, jsonify, send_file, abort
 from PIL import Image, ImageOps
 
-from curator import bodies, coverage, decide, faces, folders, images, models
+from curator import bodies, coverage, dates, decide, faces, folders, images, models
 from curator.brighter import a_little
 from curator.decide import CATEGORIES, weighted_overall
 from curator.export import (PROFILES, dated_name, downloads_folder, export_photos,
                             output_problem, write_preview)
-from curator.folders import IMG_EXTS, RECENTS_FILE, THUMB_DIR, fmt_of, ftype_label
+from curator.folders import (IMG_EXTS, RECENTS_FILE, THUMB_DIR, fmt_of, ftype_label,
+                             list_images)
 from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview,
                             open_image_pil)
 from curator.measure import CHANGED
 from curator.models import IncludedError, ModelError
 from curator.people import everyone, without_ignored
 from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings, to_apply, with_everyone
-from curator.store import (TIERS, StoreError, damaged_files, delete_measured, notice,
+from curator.store import (TIERS, Photo, StoreError, damaged_files, delete_measured, notice,
                            open_store)
 from curator.workers import Stopped
 
@@ -180,8 +181,19 @@ def _safe_image_path(raw):
     return None
 
 
+# The range of dates of a step: the start and the end as in curator/dates.py.
+ALL_DATES = {'start': None, 'end': None}
+
+
 def _blank():
-    return {'running': False, 'progress': 0, 'status': 'Idle', 'photos': []}
+    return {'running': False, 'progress': 0, 'status': 'Idle', 'photos': [], 'range': ALL_DATES}
+
+
+def _no_dates(folder=None):
+    """What is known about when the photos in a folder were taken. Each reading gets a new one,
+    so one that is still running for another folder can't add to it."""
+    return {'folder': folder, 'running': False, 'cancel': False, 'done': 0, 'total': 0,
+            'error': None, 'times': [], 'sessions': [], 'undated': 0}
 
 
 def _no_search():
@@ -202,6 +214,7 @@ state = {
     'alike': faces.CURRENT.alike,
     'suggest_crops': False,
     'suggest_brighter': False,
+    'dates': _no_dates(),
     'cull':  {**_blank(), 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': []},
     'dedup': {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None},
     # `scores` are of the photos that can be in the TOP N, `left_out` of the others.
@@ -244,6 +257,17 @@ def _thumb_cache_path(image_path):
     return THUMB_DIR / f"{key}.jpg"
 
 
+def _write_whole(out, write):
+    """Let `write` make a file, and only then give it its name, so that no other request gets
+    half of it."""
+    part = out.with_name(f'{out.stem}_{uuid.uuid4().hex}.part')
+    try:
+        write(part)
+        os.replace(part, out)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def make_thumb_file(image_path, size=300):
     out = _thumb_cache_path(image_path)
     if out.exists():
@@ -256,7 +280,7 @@ def make_thumb_file(image_path, size=300):
         img = ImageOps.exif_transpose(img)
         img = img.convert('RGB')
         img.thumbnail((size, size), Image.Resampling.BILINEAR)
-        img.save(out, format='JPEG', quality=80)
+        _write_whole(out, lambda part: img.save(part, format='JPEG', quality=80))
         return out
     except Exception as e:
         logger.warning(f"thumb fail {image_path}: {e}")
@@ -444,6 +468,55 @@ def native_folder_dialog(prompt="Select a folder", allow_new=False):
 
 
 # --------------------------------------------------------------------------- #
+#  DATES
+# --------------------------------------------------------------------------- #
+_dates_lock = threading.Lock()
+
+
+def run_dates(s, folder):
+    """Find out when the photos in a folder were taken, into `s`, for the slider in Cull. Runs
+    next to any step, and measures and saves nothing."""
+    def watch(done, total, photo):
+        if s['cancel']:
+            raise Stopped
+        s.update(done=done, total=total)
+
+    try:
+        photos = []
+        for path in list_images(folder):
+            try:
+                info = path.stat()
+            except OSError:                  # gone since the folder was listed
+                continue
+            photos.append(Photo(path, info.st_size, info.st_mtime_ns))
+        taken = dates.read(photos, watch)
+        times = sorted(filter(None, taken.values()))
+        s.update(times=times, sessions=[asdict(x) for x in dates.sessions(times)],
+                 undated=len(taken) - len(times), done=len(taken), total=len(taken))
+    except Stopped:
+        pass
+    except Exception as e:
+        logger.warning(f"reading the dates failed: {e}")
+        s['error'] = f"The dates of the photos can't be read: {getattr(e, 'strerror', None) or e}"
+    finally:
+        s['running'] = False
+
+
+def _asked_range(data):
+    """(the range of dates in a request, None), or (None, why it can't be used)."""
+    asked = {}
+    for key in ALL_DATES:
+        value = data.get(key)
+        try:
+            asked[key] = None if value is None else dates.limit(value, end=key == 'end')
+        except (TypeError, ValueError):
+            return None, f'The {key} of the dates is not a date with a time'
+    if None not in asked.values() and asked['start'] > asked['end']:
+        return None, 'The start of the dates is after their end'
+    return asked, None
+
+
+# --------------------------------------------------------------------------- #
 #  CULL
 # --------------------------------------------------------------------------- #
 def _badge_for(tier, star):
@@ -526,19 +599,67 @@ def _unread(analysis):
     return f" · couldn't read {_files(names)}" if names else ''
 
 
-def run_cull(folder, strictness, adaptive, rescue_on):
+def _is_complete(step, folder):
+    s = state[step]
+    return bool(s.get('complete')) and s.get('src_folder') == str(folder)
+
+
+def _usable_dedup(folder):
+    """Whether Rank can build on the last Dedup."""
+    dedup = state['dedup']
+    return (_is_complete('dedup', folder) and bool(dedup['kept_paths'])
+            and not dedup.get('outdated'))
+
+
+def range_from(step, folder):
+    """The earlier step whose range of dates this step has to use for the folder, or None if it
+    uses the one that is selected on the page. With another range than Cull had, photos that
+    Cull never saw could get into the TOP N."""
+    if step != 'cull' and _is_complete('cull', folder):
+        return 'cull'
+    return 'dedup' if step == 'rank' and _usable_dedup(folder) else None
+
+
+def _range_for(step, folder, selected):
+    source = range_from(step, folder)
+    return dict(state[source]['range'] if source else selected or ALL_DATES)
+
+
+def _narrow(analysis, s):
+    """Leave out the photos outside the range. Returns whether the step can go on."""
+    def watch(done, total, photo):
+        if s.get('cancel'):
+            _say(s, f"Stopped while reading when the photos were taken, at {done}/{total}")
+            raise Stopped
+        _say(s, f"Reading when the photos were taken ({done+1}/{total})")
+
+    analysis.narrow(watch)
+    if not analysis.photos and (analysis.outside or analysis.problems):
+        what = 'No readable photo' if analysis.problems else 'No photo'
+        _say(s, f'{what} in this folder was taken in the selected dates, so nothing was measured'
+                f'{_unread(analysis)}')
+        return False
+    return True
+
+
+def run_cull(folder, strictness, adaptive, rescue_on, selected=None):
+    """`selected` is the range of dates that is selected on the page, or None for all. The same
+    goes for the other steps, which only use it if there is no range_from() an earlier step."""
     s = state['cull']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Scanning…',
               'photos': [], 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': [],
               # complete=True only when cull runs to the end; a stopped cull must
               # not feed its partial survivor list into Dedup/Rank.
-              'complete': False, 'src_folder': str(folder)})
+              'complete': False, 'src_folder': str(folder),
+              'range': _range_for('cull', folder, selected)})
     _outdate_dedup(folder)
     clock, last_shown = _Clock(), [0.0]
     try:
         with open_store() as store:
             analysis = Analysis(store, folder, Settings(strictness=strictness, adaptive=adaptive,
-                                                        rescue=rescue_on))
+                                                        rescue=rescue_on, **s['range']))
+            if not _narrow(analysis, s):
+                return
 
             def show():
                 photos, kept, count = [], [], dict.fromkeys(TIERS, 0)
@@ -617,21 +738,21 @@ def _culled_names(analysis):
     """The photos that a COMPLETED Cull of this folder kept, or None. A stopped
     one, or one of another folder, must not silently shrink the input of the
     next step. A finished one counts even if it left nothing: all blurry."""
-    cull = state['cull']
-    if not (cull.get('complete') and cull.get('src_folder') == str(analysis.folder)):
+    if not _is_complete('cull', analysis.folder):
         return None
-    kept = set(_names_in(analysis, cull['sharp_paths']))
+    kept = set(_names_in(analysis, state['cull']['sharp_paths']))
     return [name for name in analysis.photos if name in kept]
 
 
 # --------------------------------------------------------------------------- #
 #  DEDUP
 # --------------------------------------------------------------------------- #
-def run_dedup(folder, threshold, ftype='all', pair='both'):
+def run_dedup(folder, threshold, ftype='all', pair='both', selected=None):
     s = state['dedup']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
               'photos': [], 'groups': 0, 'kept_paths': [], 'grouping': None,
-              'complete': False, 'outdated': False, 'src_folder': str(folder)})
+              'complete': False, 'outdated': False, 'src_folder': str(folder),
+              'range': _range_for('dedup', folder, selected)})
     # Live-grid limits: rebuilding + shipping the full survivor list (and the
     # browser re-rendering every thumbnail) gets expensive past a few
     # thousand uniques. Cap the displayed thumbnails to the most recent
@@ -642,7 +763,11 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
     try:
         with open_store() as store:
             analysis = Analysis(store, folder,
-                                Settings(similarity=threshold, type=ftype or 'all', pairs=pair))
+                                Settings(similarity=threshold, type=ftype or 'all', pairs=pair,
+                                         **s['range']))
+            if not _narrow(analysis, s):
+                return
+            no_date = _unread(analysis)      # so this step doesn't have them at all
             names = _culled_names(analysis)
             if names is None:
                 names = list(analysis.photos)
@@ -650,8 +775,8 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
             # collapse RAW+JPG pairs of the same frame (setting in Dedup panel).
             names, _, _ = decide.without_other_types(names, analysis.settings)
             if not names:
-                _say(s, 'No images' if analysis.settings.type == 'all'
-                     else f'No {ftype_label(ftype)} images to dedup')
+                _say(s, ('No images' if analysis.settings.type == 'all'
+                         else f'No {ftype_label(ftype)} images to dedup') + no_date)
                 return
 
             def path_of(name):
@@ -696,7 +821,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
             s['progress'] = 100
             _say(s, f"Done in {clock.elapsed()} · {len(kept)} unique of {len(names)} "
                     f"({len(kept)/len(names)*100:.0f}%) · {len(names) - len(kept)} dupes"
-                    f"{_changed(analysis)}")
+                    f"{no_date}{_changed(analysis)}")
     except Stopped:
         pass
     except Exception as e:
@@ -876,24 +1001,30 @@ def ranking():
     """What Rank and Finish show."""
     photos = build_topn()
     return {'folder': ranked_folder(), 'photos': photos, 'coverage': who_appears(),
+            'range': state['rank']['range'],
             'removed': len(state['excluded'] | state['taken_out']),
             'taken_out': len(state['taken_out']), 'cull_changed': state['rank']['cull_changed'],
             'only_scored': only_scored(), **suggestions([p['name'] for p in photos])}
 
 
-def run_rank(folder, ftype='all', pair='both', model=None):
+def run_rank(folder, ftype='all', pair='both', model=None, selected=None):
     """With the loaded model of faces.CURRENT, it also finds out what People Coverage
     needs."""
     s = state['rank']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
               'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
               'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
-              'cull_changed': False, 'complete': False, 'src_folder': str(folder)})
+              'cull_changed': False, 'complete': False, 'src_folder': str(folder),
+              'range': _range_for('rank', folder, selected)})
     state['excluded'], state['taken_out'] = set(), set()
     clock = _Clock()
     try:
         with open_store() as store:
-            analysis = Analysis(store, folder, Settings(type=ftype or 'all', pairs=pair))
+            analysis = Analysis(store, folder, Settings(type=ftype or 'all', pairs=pair,
+                                                        **s['range']))
+            if not _narrow(analysis, s):
+                return
+            no_date = _unread(analysis)      # so this step doesn't have them at all
             with _accepted_lock:
                 s.update(photos=analysis.photos, crops=store.crops(folder),
                          brighter=store.brighter(folder), kept=store.kept_as_they_are(folder))
@@ -901,17 +1032,15 @@ def run_rank(folder, ftype='all', pair='both', model=None):
             # folder; otherwise rank the whole folder. Never chain off a partial run,
             # or off a Dedup from before the latest Cull decisions.
             dd = state['dedup']
-            dedup_ok = (dd.get('complete') and dd.get('kept_paths')
-                        and dd.get('src_folder') == str(folder))
             culled = _culled_names(analysis)
-            if dedup_ok and not dd.get('outdated'):
+            if _usable_dedup(folder):
                 names, chain = _names_in(analysis, dd['kept_paths']), 'dedup survivors'
                 analysis.use_groups(dd['grouping'])
             elif culled is not None:
                 names, chain = culled, 'sharp photos'
             else:
                 names, chain = list(analysis.photos), 'all photos'
-            if dedup_ok and dd.get('outdated'):
+            if _is_complete('dedup', folder) and dd['kept_paths'] and dd.get('outdated'):
                 chain += ' · Cull changed, run Dedup again to leave out duplicates'
             # Honor the Cull file-type filter (RAW / JPG / specific format), and
             # collapse RAW+JPG pairs too (covers ranking straight from Cull/folder).
@@ -992,7 +1121,7 @@ def run_rank(folder, ftype='all', pair='both', model=None):
                             analysis.photos, can_be_selected, marks, analysis.settings, names)}
                     # So that People shows the same.
                     state['people'].update(found=with_photos, ignored=ignored,
-                                           src_folder=str(folder))
+                                           src_folder=str(folder), range=s['range'])
 
             gaps = ''
             if model:
@@ -1002,10 +1131,10 @@ def run_rank(folder, ftype='all', pair='both', model=None):
             s['progress'] = 100
             if names or (model and s['left_out']):
                 _say(s, f"Done · ranked {len(s['scores'])} {chain} · elapsed {clock.elapsed()}"
-                        + gaps + _changed(analysis) + ' · Finish comes next')
+                        + no_date + gaps + _changed(analysis) + ' · Finish comes next')
             else:
-                _say(s, 'No images to rank' if analysis.settings.type == 'all'
-                     else f'No {ftype_label(ftype)} images to rank')
+                _say(s, ('No images to rank' if analysis.settings.type == 'all'
+                         else f'No {ftype_label(ftype)} images to rank') + no_date)
     except Stopped:
         pass
     except Exception as e:
@@ -1207,16 +1336,19 @@ def run_install():
         s['running'] = False
 
 
-def run_people(folder, entry, model):
-    """Find the faces in all photos of the folder. Reads nothing from the other
-    steps, and changes nothing for them."""
+def run_people(folder, entry, model, selected=None):
+    """Find the faces in all photos of the folder that are in the range of dates. Uses nothing
+    else from the other steps, and changes nothing for them."""
     s = state['people']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'found': {}, 'ignored': {}, 'src_folder': str(folder)})
+              'found': {}, 'ignored': {}, 'src_folder': str(folder),
+              'range': _range_for('people', folder, selected)})
     clock, found = _Clock(), {}
     try:
         with open_store() as store:
-            analysis = Analysis(store, folder, Settings())
+            analysis = Analysis(store, folder, Settings(**s['range']))
+            if not _narrow(analysis, s):
+                return
 
             def summary():
                 count = sum(map(len, found.values()))
@@ -1377,19 +1509,15 @@ def crop_file(photo, box, how=None, size=1600):
     key = hashlib.md5(f'{photo.path}:{photo.mtime}:{box}:{size}:crop-v2'
                       f'{how or ""}'.encode()).hexdigest()
     out = THUMB_DIR / f'{key}_crop.jpg'
-    part = THUMB_DIR / f'{key}_{uuid.uuid4().hex}.part'
     try:
         if not photo.is_unchanged():
             return None
         if not out.exists():
-            write_preview(photo.path, part, box, size, how)
-            os.replace(part, out)        # so that no other request gets half of it
+            _write_whole(out, lambda part: write_preview(photo.path, part, box, size, how))
         return out
     except Exception as e:           # each image library raises its own kinds
         logger.warning(f"crop preview fail {photo.path}: {e}")
         return None
-    finally:
-        part.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -1424,7 +1552,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .folder-row .btn{width:auto;flex:0 0 auto;white-space:nowrap;padding:11px 16px}
   .main{flex:1;overflow-y:auto;padding:14px 18px}
   .sidebar-title{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-  input[type=text],input[type=number]{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--text);-webkit-text-fill-color:var(--text)}
+  input[type=text],input[type=number],input[type=datetime-local]{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--text);-webkit-text-fill-color:var(--text)}
   input[type=text]::placeholder,input[type=number]::placeholder{color:var(--muted);-webkit-text-fill-color:var(--muted)}
   .btn{width:100%;padding:11px;border:none;border-radius:9px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer;font-size:14px}
   .btn:hover{filter:brightness(1.07)}
@@ -1442,6 +1570,30 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .wgroup label{display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:3px}
   .wgroup label b{color:var(--accent)} .wgroup input[type=range]{width:100%}
   .slider-value{font-size:11px;color:var(--muted)}
+  /* the dates in Cull: a bar for each session, and two sliders side by side in one place. At the
+     same session, their handles are next to each other, so that both can always be moved */
+  .dates{--thumb:14px;margin-bottom:14px}
+  .dates .bars{position:relative;height:30px;border-bottom:1px solid var(--border)}
+  .dates .bars i{position:absolute;bottom:0;left:calc(var(--thumb) + var(--at)*(100% - 2*var(--thumb)));transform:translateX(-50%);width:min(18px,calc((100% - 2*var(--thumb))/var(--of)*.8));min-width:2px;border-radius:3px 3px 0 0;background:var(--muted);opacity:.35}
+  .dates .bars i.in{background:var(--accent);opacity:1}
+  .dates .handles{position:relative;height:22px;margin-bottom:6px}
+  .dates .handles::before{content:'';position:absolute;left:0;right:0;top:9px;height:4px;border-radius:2px;background:var(--border)}
+  .dates .handles input{position:absolute;top:0;width:calc(100% - var(--thumb));height:22px;margin:0;padding:0;background:none;-webkit-appearance:none;appearance:none;pointer-events:none}
+  .dates .handles #dateFrom{left:0}.dates .handles #dateTo{right:0}
+  .dates .handles input::-webkit-slider-runnable-track{height:22px;background:none}
+  .dates .handles input::-moz-range-track{height:22px;background:none}
+  .dates .handles input::-webkit-slider-thumb{-webkit-appearance:none;width:var(--thumb);height:22px;border:2px solid var(--panel);border-radius:8px 3px 3px 8px;background:var(--accent);cursor:ew-resize;pointer-events:auto}
+  .dates .handles input::-moz-range-thumb{box-sizing:border-box;width:var(--thumb);height:22px;border:2px solid var(--panel);border-radius:8px 3px 3px 8px;background:var(--accent);cursor:ew-resize;pointer-events:auto}
+  .dates .handles #dateTo::-webkit-slider-thumb{border-radius:3px 8px 8px 3px}
+  .dates .handles #dateTo::-moz-range-thumb{border-radius:3px 8px 8px 3px}
+  .dates .handles input:focus{outline:none}
+  .dates .handles input:focus-visible::-webkit-slider-thumb{outline:3px solid #fbbf24;outline-offset:1px}
+  .dates .handles input:focus-visible::-moz-range-thumb{outline:3px solid #fbbf24;outline-offset:1px}
+  .dates .times{display:grid;grid-template-columns:auto 1fr;gap:5px 8px;align-items:center}
+  .dates .times label{margin:0}
+  .dates .times input{min-width:0;padding:5px 8px;font:inherit;font-size:12px}
+  .dates #dateCount{margin-top:5px}
+  #datesUsed{margin-bottom:12px;font-size:12px}#datesUsed:empty{display:none}
   .notice{margin-top:6px;padding:7px 9px;border-left:3px solid var(--warn);border-radius:4px;background:var(--panel);font-size:12px}
   .notice:empty{display:none}
   .main>.notice{margin:0 0 14px;font-size:13px}
@@ -1539,6 +1691,10 @@ HTML = r'''<!doctype html><html lang="en"><head>
   /* lightbox */
   .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:200;display:none;flex-direction:column;align-items:center;justify-content:center}
   .lightbox.open{display:flex}
+  .lb-whole{display:contents;color:#fff;font-size:12px}
+  .lb-whole.loading>*{display:none}
+  .lb-whole.loading::after{content:'Loading…';opacity:0;animation:lb-late 0s .25s forwards}   /* not for a moment only */
+  @keyframes lb-late{to{opacity:.75}}
   .lb-img{max-width:62vw;max-height:80vh;object-fit:contain;border-radius:6px}
   .lb-bar{position:absolute;top:0;left:0;right:320px;display:flex;justify-content:space-between;align-items:center;padding:14px 22px;color:#fff;z-index:20;background:linear-gradient(180deg,rgba(0,0,0,.6),transparent)}
   .lb-close{background:rgba(255,255,255,.2);border:none;color:#fff;font-size:22px;width:42px;height:42px;border-radius:50%;cursor:pointer;z-index:30}
@@ -1712,6 +1868,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
     </div>
     <div class="filter-bar" id="filterBar" role="group" aria-label="Which photos to show" style="display:none"></div>
     <div class="pager" id="pager" style="display:none"></div>
+    <div class="notice" id="datesChanged" role="status"></div>
     <div class="notice" id="cullChanged" role="status"></div>
     <div class="appear" id="appear" role="status" style="display:none"></div>
     <div class="crop-line" id="cropLine" hidden><span id="cropText" role="status"></span><span id="lightText" role="status"></span><span id="notSearched" role="status"></span>
@@ -1731,7 +1888,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
     </div>
   </div>
   <button class="lb-nav lb-prev" id="lbPrev">‹</button>
-  <img class="lb-img" id="lbImg" src="">
+  <div class="lb-whole" id="lbWhole"></div>
   <div class="lb-parts" id="lbParts" role="group" aria-label="What to compare" hidden><button data-part="crop">Crop</button><button data-part="light">Brightness</button></div>
   <div class="lb-compare" id="lbCompare" role="group" aria-label="The whole photo and its crops" hidden></div>
   <div class="lb-light" id="lbLight" role="group" aria-label="The photo and its brighter versions" hidden>
@@ -1774,9 +1931,129 @@ const tt=document.getElementById('themeToggle');
 tt.onclick=()=>{const d=document.documentElement.getAttribute('data-theme')==='dark';
   document.documentElement.setAttribute('data-theme',d?'light':'dark');tt.textContent=d?'🌙':'☀️';};
 
+/* ---- dates ---- */
+/* When the photos of the chosen folder were taken, once the app has read it, and the part of it
+   that is selected. The times are text, such as 2024-06-01T19:02:33, as the camera recorded them,
+   and never converted. An empty `dateStart` or `dateEnd` is an open end. */
+let dates=null, datesProgress=null, dateStart='', dateEnd='', dateTimer=null, dateRequest=0, rangeRequest=0;
+const minuteOf=time=>time.slice(0,16);
+const hasDates=()=>!!dates&&dates.folder===folder&&dates.sessions.length>0;
+const firstMinute=()=>minuteOf(dates.sessions[0].first), lastMinute=()=>minuteOf(dates.sessions[dates.sessions.length-1].last);
+const sayTime=time=>new Date(minuteOf(time)+'Z').toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
+/* What a step gets. An end that leaves out no photo is not sent, so the full range also has the
+   photos without a date and those that were added since. */
+function selectedRange(){
+  return hasDates()?{start:dateStart>firstMinute()?dateStart:null,end:dateEnd&&dateEnd<lastMinute()?dateEnd:null}:{start:null,end:null};
+}
+const sameRange=(a,b)=>a.start===b.start&&a.end===b.end;
+const isNarrowed=()=>!sameRange(selectedRange(),{start:null,end:null});
+function photosInRange(){
+  if(!isNarrowed())return dates.total;
+  const {start,end}=selectedRange();
+  return dates.times.filter(t=>(!start||minuteOf(t)>=start)&&(!end||minuteOf(t)<=end)).length;
+}
+/* While a part of a date is missing, the field has no value, like an empty one. That must not
+   become an open end: the last date stays selected, and nothing can start. */
+const isUnfinished=id=>!!document.getElementById(id)?.validity.badInput;
+const dateProblem=()=>!hasDates()?'':isUnfinished('startTime')||isUnfinished('endTime')?'A date or time is not complete.'
+  :(dateStart||firstMinute())>(dateEnd||lastMinute())?'The start of the dates is after their end.':'';
+/* Whether the selected dates keep `step` from starting. Says why. */
+function datesRefused(step){
+  const why=dateProblem()||(step==='cull'&&hasDates()&&!photosInRange()?'No photo is in the selected dates.':'');
+  if(why)toast(why+' Nothing was started.','bad');
+  return !!why;
+}
+/* Ask the app to read them. The path field changes with each key, so wait for a short pause. */
+function loadDates(){
+  const n=++dateRequest,asked=folder;
+  clearTimeout(dateTimer);datesProgress=null;
+  if(dates&&dates.folder!==asked){dates=null;dateStart=dateEnd='';}
+  renderDates();
+  if(!asked)return;
+  const outdated=()=>n!==dateRequest;
+  const follow=()=>fetch('/api/progress/dates').then(r=>r.json()).then(d=>{
+    if(outdated())return;
+    if(d.folder!==asked){dateTimer=setTimeout(ask,1000);return;}       // another tab has asked for its folder since
+    if(d.running){datesProgress=d;if(!hasDates())renderDates();dateTimer=setTimeout(()=>follow().catch(()=>{}),300);return;}
+    const {start,end}=selectedRange();       // the same folder again keeps what was selected
+    datesProgress=null;dates=d;dateStart=start||'';dateEnd=end||'';
+    renderDates();showUsedDates();});
+  const ask=()=>fetch('/api/dates',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:asked})})
+    .then(r=>r.json()).then(d=>{if(!outdated()&&!d.error)return follow();}).catch(()=>{});
+  dateTimer=setTimeout(ask,400);
+}
+function renderDates(){
+  const box=document.getElementById('dateBox');if(!box)return;
+  const known=dates&&dates.folder===folder;
+  if(!hasDates()){
+    const p=datesProgress;
+    const text=p?`Reading when the photos were taken…${p.total?` ${p.done} of ${p.total}.`:''} You can start already, with all photos.`
+      :known&&dates.error?dates.error+'. Cull uses all photos.':known&&dates.total?'No photo in this folder has a date, so Cull uses all of them.':'';
+    box.innerHTML=text?`<div class="dates slider-value">📅 ${esc(text)}</div>`:'';
+    return;}
+  const those=dates.sessions,last=those.length-1,most=Math.max(...those.map(s=>s.count));
+  const slider=(id,label)=>`<input type="range" id="${id}" min="0" max="${last}" step="1" aria-label="${label}">`;
+  box.innerHTML=`<div class="wgroup dates" role="group" aria-label="When the photos were taken"><label>📅 When the photos were taken</label>
+    ${last?`<div class="bars" aria-hidden="true">${those.map((s,i)=>`<i style="--at:${i/last};--of:${last+1};height:${Math.round(6+22*Math.sqrt(s.count/most))}px" title="${esc(sayTime(s.first)+' – '+sayTime(s.last)+' · '+(s.count===1?'1 photo':s.count+' photos'))}"></i>`).join('')}</div>
+    <div class="handles">${slider('dateFrom','Start of the dates')}${slider('dateTo','End of the dates')}</div>`:''}
+    <div class="times"><label for="startTime">From</label><input type="datetime-local" id="startTime" aria-describedby="dateProblem"><label for="endTime">To</label><input type="datetime-local" id="endTime" aria-describedby="dateProblem"></div>
+    <div class="notice" id="dateProblem" role="status"></div>
+    <div class="slider-value" id="dateCount" role="status"></div></div>`;
+  const from=document.getElementById('dateFrom'),to=document.getElementById('dateTo');
+  const start=document.getElementById('startTime'),end=document.getElementById('endTime');
+  if(last){
+    // Also replaces an unfinished date.
+    from.oninput=()=>{start.value=dateStart=minuteOf(those[Math.min(from.value,to.value)].first);showDates();};
+    to.oninput=()=>{end.value=dateEnd=minuteOf(those[Math.max(from.value,to.value)].last);showDates();};}
+  start.oninput=()=>{if(!isUnfinished('startTime'))dateStart=start.value.slice(0,16);showDates();};
+  end.oninput=()=>{if(!isUnfinished('endTime'))dateEnd=end.value.slice(0,16);showDates();};
+  start.onblur=end.onblur=()=>showDates();
+  showDates();
+}
+/* Everything that changes with the selected dates. */
+function showDates(){
+  if(!document.getElementById('dateCount'))return;
+  const those=dates.sessions,last=those.length-1,start=dateStart||firstMinute(),end=dateEnd||lastMinute(),wrong=dateProblem();
+  const unfinished=['startTime','endTime'].some(isUnfinished);
+  // Not the field in which the user is typing, and not an unfinished date: it would be lost.
+  [['startTime',start],['endTime',end]].forEach(([id,time])=>{const f=document.getElementById(id);
+    if(f!==document.activeElement&&!isUnfinished(id))f.value=time;f.setAttribute('aria-invalid',unfinished?isUnfinished(id):!!wrong);});
+  const n=photosInRange();
+  if(last){
+    // A time within a session belongs to it.
+    let a=those.findIndex(s=>minuteOf(s.last)>=start),b=last;
+    while(b>0&&minuteOf(those[b].first)>end)b--;
+    if(a<0)a=last;
+    document.querySelectorAll('.dates .bars i').forEach((bar,i)=>bar.classList.toggle('in',n>0&&!wrong&&i>=a&&i<=b));
+    b=Math.max(a,b);
+    [['dateFrom',a,start],['dateTo',b,end]].forEach(([id,i,time])=>{const h=document.getElementById(id);
+      h.value=i;h.setAttribute('aria-valuetext',`${sayTime(time)}, session ${i+1} of ${last+1}`);});}
+  document.getElementById('dateProblem').textContent=wrong?'⚠️ '+wrong:'';
+  const {total,undated}=dates,narrowed=isNarrowed();
+  document.getElementById('dateCount').textContent=wrong?'':(narrowed?`${n} of ${total} photos ${n===1?'is':'are'} in the range.`:total===1?'The only photo is in the range.':`All ${total} photos are in the range.`)
+    +(undated?narrowed?` ${undated} without a date ${undated===1?'is':'are'} left out.`:` ${undated} of them ${undated===1?'has':'have'} no date.`:'');
+}
+const rangeText=r=>r.start&&r.end?`${sayTime(r.start)} – ${r.start.slice(0,10)===r.end.slice(0,10)?r.end.slice(11):sayTime(r.end)}`:r.start?`from ${sayTime(r.start)}`:r.end?`until ${sayTime(r.end)}`:'all';
+function sayUsedDates(range){const line=document.getElementById('datesUsed');if(line)line.textContent=range?'📅 Dates: '+rangeText(range):'';}
+/* In the steps after Cull: the dates that this step used or will use, which the app knows, and a
+   note if those are not the selected ones any more. */
+function showUsedDates(){
+  const n=++rangeRequest,note=document.getElementById('datesChanged'),here=currentStep,asked=folder;
+  if(here==='cull'||!asked||here==='finish'&&!isRanked()){note.textContent='';sayUsedDates(null);return;}
+  fetch('/api/ranges?folder='+encodeURIComponent(asked)).then(r=>r.json()).then(d=>{
+    if(n!==rangeRequest)return;
+    const step=here==='finish'?'rank':here,about=d[step],selected=selectedRange();
+    const used=step==='rank'&&!isRanked()?null:about.used, differs=r=>!!r&&!sameRange(r,selected);
+    // Dedup doesn't show its last result again, so there it is about the next one.
+    if(!isRunning)sayUsedDates((step==='dedup'?null:used)||about.next||selected);
+    const name=x=>x[0].toUpperCase()+x.slice(1);
+    note.textContent=differs(about.next)?`⚠️ The dates were changed. ${name(here)} uses those of the last ${name(about.from)}. Run ${name(about.from)} again to use the selected ones.`
+      :differs(used)?`⚠️ The dates were changed after ${name(step)} ran. ${here==='finish'?'Run Rank again':'Press Start'} to use the selected ones.`:'';
+  }).catch(()=>{});
+}
 /* settings panels per step */
 function settingsHTML(step){
-  if(step==='cull') return `<div class="wgroup"><label>Strictness <b id="optVal">1.00</b></label>
+  if(step==='cull') return `<div id="dateBox"></div><div class="wgroup"><label>Strictness <b id="optVal">1.00</b></label>
       <input type="range" id="opt" min="0.6" max="1.6" step="0.05" value="1.0">
       <div class="slider-value">Lower = keep more · higher = stricter</div></div>
       <label class="check"><input type="checkbox" id="cAdaptive" checked> Adaptive thresholds (per folder)</label>
@@ -1794,7 +2071,7 @@ function settingsHTML(step){
   if(step==='people') return `<div class="wgroup"><label for="alike">How alike faces must be <b id="alikeVal">${alike.toFixed(2)}</b></label>
       <input type="range" id="alike" min="${PEOPLE.min}" max="${PEOPLE.max}" step="0.01" value="${alike}">
       <div class="slider-value">Lower = different people can become one · higher = one person can appear as two</div></div>
-      <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, also blurry ones and duplicates. Changes nothing in the other steps, unless People Coverage is on in Rank: then this slider and the people you ignore also change the selection.</div>
+      <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, or in the dates you selected in Cull, also at blurry ones and duplicates. Changes nothing in the other steps, unless People Coverage is on in Rank: then this slider and the people you ignore also change the selection.</div>
       <div id="faceData" style="margin-top:14px"></div>`;
   if(step==='finish') return `<label class="check"><input type="checkbox" id="suggestCrops" aria-describedby="cropsHelp"> Suggest crops</label>
     <div class="slider-value" id="cropsHelp" style="margin-top:4px">For photos in which the people are far away. You compare each suggestion with the whole photo and decide. Your originals never change.</div>
@@ -1940,7 +2217,8 @@ function applyStepStats(){
 }
 function renderSettings(){
   applyStepStats();
-  document.getElementById('settingsPanel').innerHTML=settingsHTML(currentStep);
+  document.getElementById('settingsPanel').innerHTML=(currentStep==='cull'?'':'<div class="slider-value" id="datesUsed"></div>')+settingsHTML(currentStep);
+  renderDates();
   const opt=document.getElementById('opt'),val=document.getElementById('optVal');
   if(opt&&val)opt.oninput=()=>{val.textContent=(currentStep==='dedup'||currentStep==='cull')?parseFloat(opt.value).toFixed(2):opt.value;};
   const pm=document.getElementById('pairMode');
@@ -1989,11 +2267,13 @@ function activateStep(step){
   // Other weights, the slider and the ignored people in People, and marks in Cull can have
   // changed the TOP N since it was last shown.
   if(again)selectAgain();
+  showUsedDates();
 }
-/* Another folder was chosen. The ranking belongs to one folder. */
+/* Another folder was chosen. The ranking and the dates belong to one folder. */
 function chooseFolder(f){
-  const before=isRanked();folder=f;
+  const before=isRanked();folder=f;loadDates();
   if(!isRunning&&showsRanking(currentStep)&&before!==isRanked())activateStep(currentStep);
+  else showUsedDates();
 }
 /* step tabs (blocked while a step is running) */
 document.querySelectorAll('.step').forEach(t=>t.onclick=()=>{
@@ -2108,7 +2388,7 @@ function startStep(step){
       adaptive:ad?ad.checked:true, rescue:rs?rs.checked:true,
       ftype:step==='cull'?'all':cullType,
       pair:step==='cull'?'both':pairMode,
-      ...chosenOptions()})})
+      ...selectedRange(),...chosenOptions()})})
     .then(r=>r.json()).then(d=>{
       if(d.error){refuseStep(step,d.error,before);return;}
       if(['cull','dedup','rank'].includes(step))finishFilter.clear();      // the ranking is gone
@@ -2126,6 +2406,7 @@ function refuseStep(step,reason,before){   /* the run never started, so the rank
 }
 function doStart(){
   if(!folder){toast('Pick a folder first','bad');return;}
+  if(currentStep!=='finish'&&datesRefused(currentStep))return;       // Finish has its photos already
   startStep(currentStep);
 }
 function doStop(){
@@ -2142,6 +2423,7 @@ function setGodBtn(on){ godBtn.textContent=on?'■ Stop God Mode':'⚡ God Mode 
 async function godRun(){
   if(!folder){toast('Pick a folder first','bad');return;}
   if(isRunning){toast('Stop the current step first.','bad');return;}
+  if(datesRefused('cull'))return;
   // Else the user would only find out after Cull and Dedup.
   if(await checkCoverage()){
     activateStep('rank');
@@ -2178,6 +2460,7 @@ function poll(step){
   fetch('/api/progress/'+step).then(r=>r.json()).then(d=>{
     document.getElementById('progressFill').style.width=d.progress+'%';
     document.getElementById('progressText').textContent=d.status;
+    if(d.range)sayUsedDates(d.range);
     const st=d.stats||{};
     if('images'in st)document.getElementById('sImages').textContent=st.images;
     if('sharp'in st)document.getElementById('sSharp').textContent=st.sharp;
@@ -2204,6 +2487,7 @@ function poll(step){
         if(folder!==runFolder&&!godMode)activateStep(step);    // another one was chosen meanwhile
         else if(step==='finish')selectAgain();                 // for what was changed just now
       }
+      showUsedDates();
       // God mode: let the orchestrator advance to the next step.
       if(godResolve){const r=godResolve;godResolve=null;r();}}
   });
@@ -2670,6 +2954,7 @@ function lbMove(by){
 /* Opening it again also loads pictures again that couldn't be loaded. */
 function closeLb(){
   holdLight(false);lbStage.dataset.key=document.getElementById('lbCompare').dataset.key='';
+  showWhole('');dropAhead([]);
   document.getElementById('lightbox').classList.remove('open');}
 /* After photos were removed or restored. Shows the photo that was just removed if it is back, or
    else the same one, or the next one that is left. Others can be new in the list, also in front
@@ -2740,6 +3025,40 @@ function loadPicture(im,url,done,tries=0){
       s.className=im.className;s.dataset.kind=im.dataset.kind||'';im.replaceWith(s);done(null);}};
   im.src=url+(tries?'&again='+Date.now():'');
 }
+/* Without its address, the browser stops loading a picture that nobody will see. */
+function stopPicture(im){im.onload=im.onerror=null;im.removeAttribute('src');}
+/* The whole photo, on its own. */
+const lbWhole=document.getElementById('lbWhole');
+const wholeImage=p=>'/api/image?path='+encodeURIComponent(p.path);
+function showWhole(url,name){
+  if(lbWhole.dataset.url===url)return;
+  lbWhole.querySelectorAll('img').forEach(stopPicture);
+  lbWhole.dataset.url=url;lbWhole.classList.toggle('loading',!!url);lbWhole.replaceChildren();
+  if(!url)return;
+  const im=document.createElement('img');im.className='lb-img';im.alt=name;lbWhole.append(im);
+  loadPicture(im,url,()=>{
+    if(lbWhole.dataset.url!==url)return;
+    lbWhole.classList.remove('loading');loadAhead();});
+}
+/* The pictures of the next and the previous photo are loaded once those of this one are there.
+   The page holds on to them, so that the browser shows them without asking for them again. */
+let lbAhead=[];
+const picturesOf=p=>{
+  const parts=lbParts(p);
+  return parts.length?parts.flatMap(part=>(part==='light'?lightVersions(p):cropChoices(p)).map(c=>c.image)):[wholeImage(p)];};
+const picturesNear=()=>[0,1,lbList.length-1].flatMap(by=>picturesOf(lbList[(lbIndex+by)%lbList.length]));
+function dropAhead(wanted){
+  lbAhead.filter(im=>!wanted.includes(im.dataset.url)).forEach(stopPicture);
+  lbAhead=lbAhead.filter(im=>wanted.includes(im.dataset.url));
+}
+function loadAhead(){
+  const lb=document.getElementById('lightbox');
+  if(!lb.classList.contains('open')
+    ||![...lb.querySelectorAll('#lbWhole img,#lbCompare img,#lbStage img')].every(im=>im.complete))return;
+  new Set(picturesNear()).forEach(url=>{
+    if(lbAhead.some(im=>im.dataset.url===url))return;
+    const im=new Image();im.dataset.url=url;im.src=url;lbAhead.push(im);});
+}
 /* The brightness. Selecting a version only shows it: using it takes another button. */
 let lightShown={};                         // {path, kind} of the version in the large picture
 let lightHeld=false;                       // shows the photo as it is, until the user lets go
@@ -2765,7 +3084,7 @@ function showLight(p){
     [...lbStage.children].forEach((im,i)=>loadPicture(im,those[i].image,loaded=>{
       if(lbStage.dataset.key!==key)return;
       if(loaded)strip.children[i].querySelector('img').src=loaded.src;
-      if(!--open)lbStage.classList.remove('loading');}));
+      if(!--open){lbStage.classList.remove('loading');loadAhead();}}));
     if(focused)lbStage.focus();
   }
   renderLight();
@@ -2806,8 +3125,9 @@ document.addEventListener('keydown',e=>{
 document.getElementById('lightbox').addEventListener('click',e=>{
   if(e.detail&&!lbLight.hidden&&e.target.closest('button'))lbStage.focus();});
 function showPhoto(p){
-  const box=document.getElementById('lbCompare'),img=document.getElementById('lbImg'),whole='/api/image?path='+encodeURIComponent(p.path);
+  const box=document.getElementById('lbCompare');
   const parts=lbParts(p),bar=document.getElementById('lbParts');
+  dropAhead(picturesNear());
   let focused=[...box.querySelectorAll('button')].indexOf(document.activeElement);
   const inLight=lbLight.contains(document.activeElement);
   if(inLight)focused=0;
@@ -2818,9 +3138,10 @@ function showPhoto(p){
   const one=parts.length>0&&lbPart==='light';
   document.getElementById('lightbox').classList.toggle('comparing',parts.length>0);
   document.getElementById('lightbox').classList.toggle('one',one);
-  box.hidden=!parts.length||one;lbLight.hidden=!one;img.style.display=parts.length?'none':'';
+  box.hidden=!parts.length||one;lbLight.hidden=!one;
+  showWhole(parts.length?'':wholeImage(p),p.name);
   if(!parts.length){
-    img.src=whole;box.replaceChildren();box.dataset.key='';
+    box.replaceChildren();box.dataset.key='';
     if(focused>=0)document.getElementById('lbNext').focus();
     return;}
   if(one){
@@ -2834,7 +3155,7 @@ function showPhoto(p){
     box.replaceChildren(...choices.map(c=>{
       const f=document.createElement('figure');f.className='lb-choice';
       f.innerHTML=`<span class="closer">${c.title}</span><img alt="${c.alt}"><button>${c.label}</button><span class="used-text"></span>`;
-      loadPicture(f.querySelector('img'),c.image,im=>{if(im)f.style.flexGrow=im.naturalWidth/im.naturalHeight;});
+      loadPicture(f.querySelector('img'),c.image,im=>{if(im)f.style.flexGrow=im.naturalWidth/im.naturalHeight;loadAhead();});
       return f;}));
     if(focused>=0)box.querySelectorAll('button')[Math.min(focused,choices.length-1)].focus();
   }
@@ -3049,25 +3370,23 @@ def api_thumb():
     return resp
 
 
-def _raw_preview_file(image_path):
-    """Browser-displayable JPEG for a RAW or HEIC file (browsers can't render
-    CR2/NEF, and only Safari renders HEIC).
+# The longest side of the large view, in pixels. An original can have 20 MB or more, which takes
+# too long when the page is open on another computer, or the photos are on a slow card.
+VIEW_SIZE = 2560
+
+
+def _view_file(image_path):
+    """A JPEG of a photo for the large view, in any format that the app reads, or None.
     Cached on disk like thumbnails, keyed by path+mtime."""
     try:
         mtime = os.path.getmtime(image_path)
-    except OSError:
-        return None
-    key = hashlib.md5(f"{image_path}:{mtime}:preview-v1".encode()).hexdigest()
-    out = THUMB_DIR / f"{key}_full.jpg"
-    if out.exists():
+        key = hashlib.md5(f"{image_path}:{mtime}:view-v1:{VIEW_SIZE}".encode()).hexdigest()
+        out = THUMB_DIR / f"{key}_view.jpg"
+        if not out.exists():
+            _write_whole(out, lambda part: write_preview(image_path, part, None, VIEW_SIZE))
         return out
-    try:
-        img = open_image_pil(image_path)
-        img = ImageOps.exif_transpose(img).convert('RGB')
-        img.save(out, format='JPEG', quality=90)
-        return out
-    except Exception as e:
-        logger.warning(f"raw preview fail {image_path}: {e}")
+    except Exception as e:           # each image library raises its own kinds
+        logger.warning(f"view fail {image_path}: {e}")
         return None
 
 
@@ -3076,14 +3395,12 @@ def api_image():
     p = _safe_image_path(request.args.get('path', ''))
     if not p:
         abort(404)
-    if needs_jpeg_preview(p):
-        f = _raw_preview_file(str(p))
-        if not f:
+    f = _view_file(str(p))
+    if not f:
+        if needs_jpeg_preview(p):
             abort(404)
-        resp = send_file(str(f))
-        resp.headers['Cache-Control'] = 'public, max-age=86400'
-        return resp
-    return send_file(str(p))
+        f = p                        # a browser can often still show a part of a damaged photo
+    return send_file(str(f))         # the browser asks each time if the photo has changed
 
 
 @app.route('/api/face')
@@ -3194,6 +3511,40 @@ def api_exif():
     return jsonify(extract_exif(str(p)))
 
 
+@app.route('/api/dates', methods=['POST'])
+def api_dates():
+    """Start reading when the photos in a folder were taken. Stops doing it for another one."""
+    folder = (request.get_json() or {}).get('folder')
+    if not isinstance(folder, str) or not folder:
+        return jsonify({'error': 'Say which folder'}), 400
+    problem = folder_problem(folder)
+    if problem:
+        return jsonify({'error': problem}), 400
+    with _dates_lock:
+        state['dates']['cancel'] = True
+        state['dates'] = s = {**_no_dates(folder), 'running': True}
+    threading.Thread(target=run_dates, args=(s, folder), daemon=True).start()
+    return jsonify({'ok': True})
+
+
+@app.route('/api/ranges')
+def api_ranges():
+    """For the page: for each step after Cull, the range of dates that its results for this
+    folder are from, if it has any, and the range that it would use now, with the step that this
+    one is from. None is the selected one, which only the page knows."""
+    folder = request.args.get('folder', '')
+    has_results = {'dedup': _is_complete('dedup', folder),
+                   'rank': bool(folder) and ranked_folder() == folder,
+                   'people': bool(state['people']['found'])
+                   and state['people'].get('src_folder') == folder}
+
+    def about(step):
+        source = range_from(step, folder)
+        return {'used': state[step]['range'] if has_results[step] else None,
+                'next': state[source]['range'] if source else None, 'from': source}
+    return jsonify({step: about(step) for step in has_results})
+
+
 @app.route('/api/run/<step>', methods=['POST'])
 def api_run(step):
     data = request.get_json() or {}
@@ -3207,6 +3558,9 @@ def api_run(step):
         return jsonify({'error': str(e)}), 500
     if step == 'finish':
         return _start_finish(folder, data)
+    selected, problem = _asked_range(data)
+    if problem and not range_from(step, folder):
+        return jsonify({'error': problem}), 400
     state['folder'] = folder
     if folder and Path(folder).is_dir():
         save_recent(folder)
@@ -3214,12 +3568,12 @@ def api_run(step):
         strictness = float(data.get('opt') or 1.0)
         adaptive = bool(data.get('adaptive', True))
         rescue_on = bool(data.get('rescue', True))
-        threading.Thread(target=run_cull, args=(folder, strictness, adaptive, rescue_on),
+        threading.Thread(target=run_cull, args=(folder, strictness, adaptive, rescue_on, selected),
                          daemon=True).start()
     elif step == 'dedup':
         threading.Thread(target=run_dedup,
                          args=(folder, float(data.get('opt') or 0.8),
-                               data.get('ftype', 'all'), data.get('pair', 'both')),
+                               data.get('ftype', 'all'), data.get('pair', 'both'), selected),
                          daemon=True).start()
     elif step == 'rank':
         refused = _take_options(data)
@@ -3233,7 +3587,7 @@ def api_run(step):
             state['rank']['running'] = True       # already now, so that no search starts
         threading.Thread(target=run_rank,
                          args=(folder, data.get('ftype', 'all'),
-                               data.get('pair', 'both'), model),
+                               data.get('pair', 'both'), model, selected),
                          daemon=True).start()
     elif step == 'people':
         try:
@@ -3242,7 +3596,7 @@ def api_run(step):
             return jsonify({'error': _people_refusal()}), 400
         with _run_lock:
             state['people']['running'] = True     # already now, so that nothing is deleted
-        threading.Thread(target=run_people, args=(folder, faces.CURRENT, model),
+        threading.Thread(target=run_people, args=(folder, faces.CURRENT, model, selected),
                          daemon=True).start()
     else:
         return jsonify({'error': 'bad step'}), 404
@@ -3311,16 +3665,20 @@ def api_stop(step):
 
 @app.route('/api/progress/<step>')
 def api_progress(step):
+    if step == 'dates':
+        s = state['dates']
+        return jsonify({k: v for k, v in s.items() if k != 'cancel'})
     if step == 'cull':
         s = state['cull']
         return jsonify({'running': s['running'], 'progress': s['progress'], 'status': s['status'],
-                        'photos': s['photos'],
+                        'photos': s['photos'], 'range': s['range'],
                         'stats': {'images': len(s['photos']), 'sharp': s['sharp'],
                                   'soft': s['soft'], 'blurry': s['blurry']}})
     if step == 'dedup':
         s = state['dedup']
         return jsonify({'running': s['running'], 'progress': s['progress'], 'status': s['status'],
-                        'photos': s['photos'], 'stats': {'groups': s['groups']}})
+                        'photos': s['photos'], 'range': s['range'],
+                        'stats': {'groups': s['groups']}})
     if step == 'rank':
         s = state['rank']
         return jsonify({'running': s['running'], 'progress': s['progress'], 'status': s['status'],
@@ -3332,6 +3690,7 @@ def api_progress(step):
     if step == 'people':
         s = state['people']
         return jsonify({'running': s['running'], 'progress': s['progress'], 'status': s['status'],
+                        'range': s['range'],
                         'stats': {'images': len(s['found']),
                                   'faces': sum(len(those) for _, those in s['found'].values())}})
     if step == 'export':

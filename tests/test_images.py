@@ -87,13 +87,55 @@ def test_empty_and_missing_files_do_not_raise(tmp_path):
 
 # ------------------------------------------------------------------ the browser
 
-def test_the_browser_gets_the_original_jpeg(tmp_path, client, app):
+def test_the_browser_gets_a_small_copy_of_a_large_photo(tmp_path, client, app):
+    """An original can take so long to load that the connection breaks off."""
+    path = tmp_path / 'a.jpg'
+    scene(1).resize((6000, 4000)).save(path, quality=100)
+    original = path.read_bytes()
+    data = served(client, app, path).data
+    assert Image.open(io.BytesIO(data)).size == (2560, 1707)
+    assert len(data) < len(original) / 4
+    assert path.read_bytes() == original
+
+
+def test_the_browser_gets_a_changed_photo_again(tmp_path, client, app):
+    path = save(tmp_path / 'a.jpg', Image.new('RGB', (400, 300), 'black'))
+    first = served(client, app, path)
+    query, tag = {'path': str(path)}, {'If-None-Match': first.headers['ETag']}
+    assert client.get('/api/image', query_string=query, headers=tag).status_code == 304
+    save(path, Image.new('RGB', (400, 300), ORANGE))
+    os.utime(path, (1, 1))
+    again = client.get('/api/image', query_string=query, headers=tag)
+    assert again.status_code == 200
+    assert is_orange(Image.open(io.BytesIO(again.data)).getpixel((200, 150)))
+
+
+def test_the_browser_gets_a_damaged_jpeg_as_it_is(tmp_path, client, app):
+    """It can still show the part that is there."""
     path = save(tmp_path / 'a.jpg', scene(1))
+    path.write_bytes(path.read_bytes()[:-2000])
     assert served(client, app, path).data == path.read_bytes()
 
 
-@pytest.mark.parametrize('ext', ('heic', 'rw2'))
-def test_the_browser_gets_heic_and_raw_as_jpeg(tmp_path, client, app, ext):
+@pytest.mark.parametrize('route', ('/api/image', '/api/thumb'))
+def test_no_half_written_picture_is_left_behind(tmp_path, client, app, monkeypatch, route):
+    path = save(tmp_path / 'a.jpg', scene(1))
+
+    def disk_full(img, file, **options):
+        with open(file, 'wb') as f:
+            f.write(b'half')
+        raise OSError('No space left on device')
+    before = set(app.THUMB_DIR.iterdir())
+    with monkeypatch.context() as m:
+        m.setattr(Image.Image, 'save', disk_full)
+        app.state['folder'] = str(path.parent)
+        client.get(route, query_string={'path': str(path)})
+    assert set(app.THUMB_DIR.iterdir()) == before
+    assert Image.open(io.BytesIO(served(client, app, path, route).data)).format == 'JPEG'
+
+
+@pytest.mark.parametrize('ext', ('heic', 'rw2', 'tif', 'png'))
+def test_the_browser_gets_other_formats_as_jpeg(tmp_path, client, app, ext):
     path = tmp_path / f'a.{ext}'
     raw_photo(path) if ext == 'rw2' else save(path, scene(1))
     original = path.read_bytes()
