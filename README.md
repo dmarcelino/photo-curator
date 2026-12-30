@@ -3,7 +3,7 @@
 <img width="1503" height="744" alt="Photo-Curator-header" src="https://github.com/user-attachments/assets/7c3a22ff-b035-4feb-8d13-07f26dbf1879" />
 <img width="2752" height="1536" alt="Automated_Photo_Culling_Workflow" src="https://github.com/user-attachments/assets/d6092dc5-b13e-469f-bdcb-9f03c7c7d223" />
 
-**v7.0** · A local, browser-based tool for culling and ranking large photo libraries. Point it at a folder of **JPEG, PNG, HEIC or RAW** files (Canon CR2/CR3, Nikon NEF, Sony ARW, DNG and more) — and it walks you through four steps — **drop the blurry ones, collapse burst duplicates, surface your best shots, and finish and export them** — all running entirely on your own machine. Nothing is ever uploaded anywhere.
+**v8.0** · A local, browser-based tool for culling and ranking large photo libraries. Point it at a folder of **JPEG, PNG, HEIC or RAW** files (Canon CR2/CR3, Nikon NEF, Sony ARW, DNG and more) — and it walks you through four steps — **drop the blurry ones, collapse burst duplicates, surface your best shots, and finish and export them** — all running entirely on your own machine. Nothing is ever uploaded anywhere.
 
 Built for photographers who come home from a trip with a few thousand frames and want the keepers fast.
 

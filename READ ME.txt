@@ -1,4 +1,4 @@
-PHOTO CURATOR v7.0 — Offline, for Apple Silicon Macs (M1/M2/M3/M4)
+PHOTO CURATOR v8.0 — Offline, for Apple Silicon Macs (M1/M2/M3/M4)
 
 TO START:
 1. Keep this whole "PhotoCurator" folder together (don't move files out).

@@ -1397,7 +1397,7 @@ def crop_file(photo, box, how=None, size=1600):
 # --------------------------------------------------------------------------- #
 HTML = r'''<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Photo Curator v7.0</title>
+<title>Photo Curator v8.0</title>
 <style>
   :root{--bg:#f4f6fb;--panel:#fff;--panel2:#eef1f7;--text:#1c2330;--muted:#6b7280;
         --accent:#2563eb;--good:#16a34a;--warn:#d97706;--bad:#dc2626;--border:#dde3ec;--shadow:rgba(20,40,80,.10);color-scheme:light}
@@ -1639,7 +1639,7 @@ HTML = r'''<!doctype html><html lang="en"><head>
   .toast.good{border-left-color:var(--good)} .toast.bad{border-left-color:var(--bad)} .toast.info{border-left-color:var(--accent)}
 </style></head><body>
 <div class="top">
-  <div class="brand">🎞️ Photo Curator <small>v7.0</small></div>
+  <div class="brand">🎞️ Photo Curator <small>v8.0</small></div>
   <div class="steps">
     <button class="step active" data-step="cull" aria-current="step">1 · Cull</button>
     <button class="step" data-step="dedup">2 · Dedup</button>
