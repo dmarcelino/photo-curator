@@ -395,7 +395,7 @@ h1,h2,h3,p{margin:0}
         <div style="padding:36px;display:flex;flex-direction:column;gap:18px">
           <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--acc)">Step 1 · Cull</span>
           <h3 style="font-size:28px;line-height:1.1;letter-spacing:-0.02em;font-weight:600;text-wrap:balance">Drop the out-of-focus shots first.</h3>
-          <p style="font-size:15px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Sharpness is measured as var(Laplacian) / var(image) on a normalized copy, so it judges real focus, not contrast. Big skies, haze and night scenes are kept, not punished.</p>
+          <p style="font-size:15px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Sharpness is measured as var(Laplacian) / var(image), so it judges real focus, not contrast. It is measured for each part of a small copy, and the sharpest parts count. Big skies, haze and night scenes are kept, not punished.</p>
           <ul style="margin:4px 0 0;padding:0;list-style:none;display:grid;gap:8px;font-size:14px;color:var(--ink2)">
             
               <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Sorted into Sharp · Soft (recoverable) · Blurry</span></li>
@@ -446,7 +446,7 @@ h1,h2,h3,p{margin:0}
             
               <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Adjustable scoring weights</span></li>
             
-              <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Skip Dedup? Ranking folds the clustering in automatically</span></li>
+              <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>If you skip Dedup, several photos of one burst can be in the TOP N</span></li>
             
           </ul>
         </div>
@@ -558,7 +558,7 @@ h1,h2,h3,p{margin:0}
     <div style="margin-top:48px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;border:1px solid var(--line);border-radius:16px;background:var(--panel);overflow:hidden">
       <div style="padding:28px">
         <h3 style="font-size:20px;font-weight:600;letter-spacing:-0.01em">Run from source</h3>
-        <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">For developers, or anyone comfortable with Python. Get the source code from the repository that this page belongs to, with Code → Download ZIP on GitHub or with git clone; you install the libraries yourself. This version is a fork: the link “Original project” at the bottom of this page leads to a different version, not to this source code. Tested with Python 3.9 and 3.11 · macOS / Windows / Linux · MIT licensed. RAW and HEIC need <code style="font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--ink)">pip install rawpy pillow-heif</code>.</p>
+        <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">For developers, or anyone comfortable with Python. Get the source code from the repository that this page belongs to, with Code → Download ZIP on GitHub or with git clone; you install the libraries yourself. This version is a fork: the link “Original project” at the bottom of this page leads to a different version, not to this source code. Tested with Python 3.9 and 3.11 · macOS / Windows / Linux · MIT licensed.</p>
       </div>
       <pre style="margin:0;padding:28px;background:var(--code);color:#e6e1da;font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.7;overflow:auto"># tested with Python 3.9 and 3.11
 # run this in the folder with the source code

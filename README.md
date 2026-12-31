@@ -154,7 +154,7 @@ Packages of this version are not published yet, so Photo Curator runs from sourc
 
 ### 🛠️ Run from source
 
-Tested with **Python 3.9 and 3.11**. With 3.13 or newer, the command below has to compile `numpy`, because the version used here has no ready-made package for them.
+Tested with **Python 3.9 and 3.11**. With 3.13 or newer, the command below may fail or take long, because the `numpy` version used here has no ready-made package for them.
 
 ```bash
 pip install -r requirements.txt -c packaging/constraints.txt
@@ -477,7 +477,7 @@ Thumbnails, also of faces, and previews are in your system's temporary folder, b
 
 ## Platform notes
 
-Tested on **macOS** (Apple Silicon), **Windows 10/11 x64** and **Linux x86_64**. On macOS the native folder picker uses `osascript` and SD-card detection scans `/Volumes`; on Windows it uses the standard folder dialog and scans drive letters for `DCIM`. On Linux SD-card detection scans `/media`, `/run/media` and `/mnt`. There is no folder dialog, but you can paste a folder path into the field and everything else works the same.
+Tested on **macOS** (Apple Silicon), **Windows 10/11 x64** and **Linux x86_64**. On macOS the native folder picker uses `osascript` and SD-card detection scans `/Volumes`; on Windows it uses the standard folder dialog and scans drive letters for `DCIM`. On Linux SD-card detection scans the folders in `/media`, `/mnt`, `/media/$USER` and `/run/media/$USER`. There is no folder dialog, but you can paste a folder path into the field and everything else works the same.
 
 ## ☕ Support the project
 
