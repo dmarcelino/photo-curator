@@ -142,7 +142,7 @@ Every export goes to a new folder. In Downloads, it has the date: `2026-12-29_Ph
 
 ## ⚡️God Mode
 
-- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing in **Finish** with your ranked TOP N. If you switched [crop suggestions](#crop-suggestions) or [brighter faces](#brighter-faces) on, it looks for them too. It accepts none of them and exports nothing: review the result, and then [export](#4-finish-and-export) it.
+- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing in **Finish** with your ranked TOP N. If you switched [crop suggestions](#crop-suggestions) or [brighter faces](#brighter-faces) on, it looks for them too. It accepts none of them and exports nothing: review the result, and then [export](#4-finish-and-export) it. If a step fails, it stops there and says which step it was and why.
 
 - **Built for big libraries** — live preview (newest first) with pagination for huge sets, per-stage progress with elapsed time and **ETA**, EXIF-orientation-correct thumbnails, light/dark theme, and a lightbox with arrow-key review.
 

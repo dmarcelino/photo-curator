@@ -2458,9 +2458,9 @@ function setStartBtn(running){
 }
 /* In Finish, there is only something to start if an improvement is on and the folder is ranked. */
 function showStartBtn(){startBtn.hidden=currentStep==='finish'&&!isRunning&&!(suggests()&&isRanked());}
-function startStep(step){
-  const before=rankedFolder;
-  runningStep=step;runFolder=folder;runCoverage=peopleCoverage;
+/* The page shows a step that runs from now on, or one that ran already, for the folder f. */
+function showRunning(step,f){
+  runningStep=step;runFolder=f;runCoverage=peopleCoverage;
   document.getElementById('progressWrap').style.display='block';
   document.getElementById('progressFill').style.width='0';document.getElementById('progressText').textContent='…';
   if(step!=='finish'){                     // which keeps the TOP N as it is
@@ -2475,6 +2475,10 @@ function startStep(step){
   }
   setStartBtn(true);
   if(step==='people')document.getElementById('sPeople').textContent=0;
+}
+function startStep(step){
+  const before=[rankedFolder,culledFolder,peopleFolder];
+  showRunning(step,folder);
   // Settings come from the active step's panel (activateStep switched it first).
   const opt=document.getElementById('opt');
   const ad=document.getElementById('cAdaptive'),rs=document.getElementById('cRescue');
@@ -2489,20 +2493,31 @@ function startStep(step){
       ftype:step==='cull'?'all':cullType,
       pair:step==='cull'?'both':pairMode,
       ...selectedRange(),...chosenOptions()})})
-    .then(r=>r.json()).then(d=>{
+    .then(r=>r.json().then(d=>({d,busy:r.status===409}))).then(({d,busy})=>{
+      if(busy){refuseStep(step,d.error+(d.folder===folder?'':'. Its folder: '+d.folder),before);joinStep(d.running,d.folder);return;}
       if(d.error){refuseStep(step,d.error,before);return;}
-      if(['cull','dedup','rank'].includes(step))finishFilter.clear();      // the ranking is gone
-      setTimeout(()=>poll(step),200);});
+      follow(step);});
 }
-function refuseStep(step,reason,before){   /* the run never started, so the ranking is as before */
+function refuseStep(step,reason,before){   /* the run never started, so all results are as before */
   toast(reason,'bad');
-  runningStep=null;rankedFolder=before;setStartBtn(false);
+  runningStep=null;[rankedFolder,culledFolder,peopleFolder]=before;setStartBtn(false);
   if(showsRanking(step))activateStep(step);
   else{
     document.getElementById('progressWrap').style.display='none';
     document.getElementById('gallery').innerHTML=emptyHTML(step);
     if(step==='people')checkInstall();}
   if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
+}
+function follow(step){
+  if(['cull','dedup','rank'].includes(step))finishFilter.clear();          // the ranking is gone
+  setTimeout(()=>poll(step),200);
+}
+/* This step was running already, for the folder f: it was started before this page was loaded, or
+   in another window. Finish only runs for the folder that is ranked. */
+function joinStep(step,f){
+  activateStep(step);showRunning(step,f);
+  if(step==='finish')rankedFolder=f;
+  follow(step);
 }
 function doStart(){
   if(!folder){toast('Pick a folder first','bad');return;}
@@ -2542,7 +2557,12 @@ async function godRun(){
       if(godAbort)break;
       if(step==='finish'&&!ranked.length)return;       // Rank says why
       activateStep(step);
-      if(step!=='finish'||improve)await new Promise(res=>{ godResolve=res; startStep(step); });
+      if(step==='finish'&&!improve)continue;
+      const ended=await new Promise(res=>{ godResolve=res; startStep(step); });
+      if(!godAbort&&ended.outcome!=='finished'){
+        const name=step[0].toUpperCase()+step.slice(1);
+        godAbort=true;
+        toast(ended.outcome==='failed'?`God Mode stopped, because ${name} failed. ${ended.status}`:`God Mode stopped, because ${name} was stopped.`,'bad');}
     }
     if(folder!==chosen&&!godAbort){godAbort=true;toast('You chose another folder, so God Mode stopped.','bad');}
     if(!godAbort)toast('✨ God mode complete — your TOP photos are ready to export','good');
@@ -2588,8 +2608,8 @@ function poll(step){
         else if(step==='finish')selectAgain();                 // for what was changed just now
       }
       showUsedDates();
-      // God mode: let the orchestrator advance to the next step.
-      if(godResolve){const r=godResolve;godResolve=null;r();}}
+      // God mode: let the orchestrator advance to the next step, or stop.
+      if(godResolve){const r=godResolve;godResolve=null;r(d);}}
   });
 }
 
