@@ -2,3 +2,5 @@
 __pycache__/
 .pytest_cache/
 .env.local
+.DS_Store
+Thumbs.db

@@ -323,7 +323,7 @@ class Page(HTMLParser):
             self.scripts.append('')
         if self._in_script and 'src' in attributes:
             self.handle_data(self.text_of(attributes['src'], 'text/javascript'))
-        if tag == 'link':
+        if tag == 'link' and attributes.get('rel') == 'stylesheet':
             self.text_of(attributes['href'], 'text/css')
 
     def text_of(self, address, kind):
@@ -499,10 +499,12 @@ def test_a_bundle_gets_every_file_of_the_app(build, tmp_path):
     listing = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others',
                               '--exclude-standard'], cwd=ROOT, check=True, stdout=subprocess.PIPE)
     tracked = set(listing.stdout.decode('utf-8').split('\0')) - {''}
-    # The app is every Python file in the root, and every folder there that is a package.
+    # The app is every Python file in the root, and every folder there that is a package. So this
+    # doesn't notice a new folder without an __init__.py, such as one with only data.
     packages = {name.split('/')[0] for name in tracked if re.fullmatch(r'[^/]+/__init__\.py', name)}
     of_the_app = {name for name in tracked
-                  if name.split('/')[0] in packages or re.fullmatch(r'[^/]+\.py', name)}
+                  if (name.split('/')[0] in packages or re.fullmatch(r'[^/]+\.py', name))
+                  and not set(name.split('/')) & set(build.NOT_COPIED)}
     assert {'photo_curator.py', 'curator/store.py', 'web/static/page.js'} <= of_the_app, (
         listed(of_the_app))
 

@@ -201,9 +201,10 @@ def check_page():
     another type."""
     page = get('/').decode('utf-8')
     assert '<title>Photo Curator v' in page, 'unexpected start page'
-    for tag, attribute, kind in (('script', 'src', 'text/javascript'),
-                                 ('link', 'href', 'text/css')):
-        files = re.findall(rf'<{tag}\b[^>]*\b{attribute}="([^"]+)"', page)
+    for tag, attribute, kind in (
+            (r'script\b', 'src', 'text/javascript'),
+            (r'link\b(?=[^>]*\brel="stylesheet")', 'href', 'text/css')):
+        files = re.findall(rf'<{tag}[^>]*\b{attribute}="([^"]+)"', page)
         assert files, f'The page refers to no {kind}'
         for file in files:
             with urllib.request.urlopen(URL + file, timeout=30) as response:      # else an error
