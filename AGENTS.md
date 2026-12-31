@@ -1,6 +1,59 @@
 # AGENTS.md
 
+Photo Curator selects the best photos of a folder and exports them: locally, offline and for one user. A page in the browser and a command line share one core. The steps are Cull (sort out blurry photos), Dedup (group similar ones), Rank (score them and select the best) and Finish (improve and export).
+
 ## Rules
 - Never claim more than is true.
 - Public repo: no secrets, tokens, hostnames, internal URLs or personal paths in code, fixtures, docs or commit messages. Machine-specific settings, such as `PHOTOCURATOR_DATA`, go in `.env.local`, which git ignores. The app doesn't read that file: load it in your shell.
 - No personal information: names, email addresses, phone numbers or addresses. That includes photos and their metadata, such as GPS locations: tests generate their own photos. Allowed are copyright and author credits, and the commit author's name with a GitHub `noreply` address.
+- Never write to the photo folder: no file, no change, no move.
+- Never let the app contact another computer. The one exception is `install()` in `curator/models.py`, and only after the user asked for it.
+- Never apply a suggestion, such as a crop or a brighter version, that the user has not accepted.
+
+## Map
+- `photo_curator.py`: the whole front end, called "the page". Flask routes, what the app remembers while it runs (`state`), the functions that run a step in a thread (`run_…`), thumbnails, and the markup, styles and script in the string `HTML`.
+- `curator/`: the core. Knows neither Flask nor the page. Its levels are in `ARCHITECTURE.md`.
+  - Steps and settings: `pipeline.py`. The command line: `cli.py`.
+  - Deciding: `decide.py` (sharp, soft or blurry; the selection), `coverage.py`, `people.py`, `crops.py`, `brighter.py`.
+  - Measuring: `measure.py` (the saved steps), with `sharpness.py`, `dedup.py` (also groups the photos) and `ranking.py`; `faces.py` and `bodies.py` (the models); `dates.py`.
+  - Files and data: `images.py` (decoding), `export.py`, `folders.py`, `store.py` (saved data), `models.py` (model files), `workers.py` (threads).
+- `tests/`, `packaging/` (the bundles for macOS, Windows and Linux), `docs/` (the website).
+
+## Where things go
+- A rule that decides from values: in one of the deciding modules. It gets the values as arguments, and opens no file and no database.
+- A new measurement: a step in `curator/measure.py`, which can call a formula in another module, such as `sharpness.py`. Its version is in `VERSIONS` there. If it needs a model, or what a model found: in `curator/faces.py` or `curator/bodies.py`, with its version in the same file. Neither needs a new data format.
+- What a step does: in `Analysis` in `curator/pipeline.py`, so that the page and the command line do the same.
+- A route: in `photo_curator.py`. It only parses the request, calls and answers. A rule that it needs goes in `curator/`.
+
+## Commands
+They need a `.venv` with `requirements.txt` installed. The page and `run` save to the real data folder unless `PHOTOCURATOR_DATA` names another one.
+
+```sh
+# one test file
+uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q tests/test_decide.py
+# all tests (a few minutes)
+uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q
+# the command line: lists the best photos of the folder PHOTOS
+.venv/bin/python -m curator run PHOTOS
+# the page, at http://127.0.0.1:5014
+.venv/bin/python photo_curator.py
+```
+
+## Traps
+- The code has to run on Python 3.9, which the Mac bundle uses. Your `.venv` can be newer.
+- If a measurement gives other values for the same photo, also because of a new library version, raise its version. Otherwise old and new values are mixed.
+- Cull and Dedup measure sharpness differently on purpose.
+- `photo_curator.py` has separate code for starting, stopping and ending each step. If you fix a bug in one, check the others.
+- A new data format upgrades the saved data as soon as the app opens it. Set `PHOTOCURATOR_DATA` on such a branch, or your real data is upgraded.
+- A bundle only gets the kinds of file that `copy_app()` in `packaging/build.py` copies. The test suite doesn't notice a missing one.
+
+## Done means
+1. Tests for the changed part pass, then all tests.
+2. No test runs the page's script. So try a change of the page in the browser, and say what you checked.
+3. If behaviour changed, the spec in `openspec/specs/` says so. `README.md` and `SECURITY.md` change only if users or stored data are affected.
+4. Moving code, changing behaviour and adding something are separate commits.
+
+## Documents
+- `ARCHITECTURE.md`: decisions that still hold, terms, and the levels of `curator/`.
+- `openspec/specs/`: what the app does. `README.md`: the manual for users. `SECURITY.md`: threats, what is stored, and how to delete it.
+- `openspec/changes/archive/`: history. A later change may have replaced what an earlier one says.
