@@ -90,7 +90,7 @@ def test_manual_marks_survive_another_cull(folder, cull, rank, client, app, rest
     assert snapshot(folder) == before
 
 
-def test_a_mark_made_while_cull_runs_is_kept(folder, cull, client, monkeypatch):
+def test_a_mark_made_while_cull_runs_is_kept(folder, cull, client, monkeypatch, one_at_a_time):
     cull(folder)
     save(folder / 'c.jpg', scene(7))         # so that something has to be read
     read = images.imread_bgr
