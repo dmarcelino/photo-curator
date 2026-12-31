@@ -33,6 +33,11 @@ def cache_folder():
     return Path(tempfile.gettempdir()) / 'photocurator_thumbs'
 
 
+def prepare_cache_folder():
+    """Only the page calls this, when it starts."""
+    cache_folder().mkdir(parents=True, exist_ok=True)
+
+
 def face_folder():
     """For thumbnails of faces: on their own, so that they can be deleted."""
     return cache_folder() / 'faces'

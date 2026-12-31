@@ -4139,6 +4139,6 @@ def api_export():
 
 
 if __name__ == '__main__':
-    paths.cache_folder().mkdir(parents=True, exist_ok=True)
+    paths.prepare_cache_folder()
     # Bind to loopback only — never reachable from the local network.
     app.run(host='127.0.0.1', port=PORT, debug=False, threaded=True)
