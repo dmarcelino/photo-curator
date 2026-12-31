@@ -16,7 +16,7 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
   - Steps and settings: `pipeline.py`. The command line: `cli.py`.
   - Deciding: `decide.py` (sharp, soft or blurry; the selection), `coverage.py`, `people.py`, `crops.py`, `brighter.py`.
   - Measuring: `measure.py` (the saved steps), with `sharpness.py`, `dedup.py` (also groups the photos) and `ranking.py`; `faces.py` and `bodies.py` (the models); `dates.py`.
-  - Files and data: `images.py` (decoding), `export.py`, `folders.py`, `store.py` (saved data), `models.py` (model files), `workers.py` (threads).
+  - Files and data: `images.py` (decoding), `export.py`, `folders.py`, `paths.py` (the app's own places), `store.py` (saved data), `models.py` (model files), `workers.py` (threads).
 - `tests/`, `packaging/` (the bundles for macOS, Windows and Linux), `docs/` (the website).
 
 ## Where things go

@@ -53,19 +53,16 @@ A module imports only from lower levels, never from its own. The levels follow f
 
 | Level | Modules |
 |---|---|
-| 9 | `__main__` |
-| 8 | `cli` |
-| 7 | `pipeline` |
-| 6 | `coverage` |
-| 5 | `bodies`, `decide`, `faces` |
-| 4 | `folders`, `measure`, `models` |
-| 3 | `dedup`, `export`, `store` |
-| 2 | `brighter`, `dates`, `ranking` |
-| 1 | `__init__`, `crops`, `images`, `people`, `sharpness`, `workers` |
+| 7 | `__main__` |
+| 6 | `cli` |
+| 5 | `pipeline` |
+| 4 | `coverage`, `faces`, `measure` |
+| 3 | `bodies`, `decide`, `dedup`, `export`, `store` |
+| 2 | `brighter`, `dates`, `folders`, `models`, `ranking` |
+| 1 | `__init__`, `crops`, `images`, `paths`, `people`, `sharpness`, `workers` |
 
-Three places are higher or lower than one would expect:
-- `decide` is above the saved data only because it takes the rules for file types from `folders`. It opens nothing.
-- `folders` needs `store` and `export` to tell which folders can't be used as a photo folder.
+Two places are higher than one would expect:
+- `decide` is above `folders`, because it takes the rules for file types from there. It opens nothing.
 - `store` and `export` need `brighter`, for the values of an accepted version and for the correction.
 
 `photo_curator.py` is above all of them, and nothing in `curator/` imports it.
