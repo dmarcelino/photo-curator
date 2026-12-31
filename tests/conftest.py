@@ -8,6 +8,24 @@ import photo_curator
 from curator import bodies, crops, export as export_module, faces, models, paths, workers
 
 
+@pytest.fixture(scope='session', autouse=True)
+def the_real_recent_folders_stay():
+    """Fail at the end if the file changed in which the app really keeps the recent folders: then
+    a test was not kept away from it. Only looks at its time and size."""
+    file = paths.recents_file()              # `app` hasn't redirected it yet
+
+    def look():
+        try:
+            info = file.stat()
+        except FileNotFoundError:
+            return None
+        return info.st_mtime_ns, info.st_size
+    before = look()
+    yield
+    assert look() == before, ('The real list of recent folders changed while the tests ran. Unless '
+                              'you used the app meanwhile, a test wrote to it.')
+
+
 @pytest.fixture(autouse=True)
 def app(tmp_path_factory, monkeypatch):
     """The app with fresh state, kept away from the real home, data and temp folders."""
