@@ -50,3 +50,8 @@ God Mode SHALL go on to the next step only after a step that finished. After a R
 #### Scenario: Connection lost during God Mode
 - **WHEN** God Mode runs Cull, and the page can no longer get its progress
 - **THEN** God Mode stops in Cull, says that the connection was lost, and both buttons can be used again
+
+#### Scenario: God Mode can't ask for what it needs
+- **WHEN** the user starts God Mode with People Coverage or an improvement switched on, and the app was closed or answers with an error
+- **THEN** God Mode starts nothing, and the page says that it couldn't be started and asks whether Photo Curator is still running
+- **AND** both buttons can be used again

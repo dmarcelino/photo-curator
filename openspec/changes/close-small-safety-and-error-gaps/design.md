@@ -23,7 +23,7 @@ Constraints: Python 3.9; macOS, Windows and Linux; no new dependency; the photo 
 
 **Non-Goals:**
 - No decision about an `Origin` without a port (see Open Questions).
-- No check of the scheme in `Origin`, and none of `Referer`.
+- No check of `Referer`.
 - No review of the other locks, and no change to how the session is kept.
 - No cleaning up of old files in the cache folder.
 - No change to the other handlers that catch everything: those in `curator/images.py` that return `None` for a photo that can't be decoded, in `curator/dedup.py`, in `make_thumb_file` and the picture functions, in `native_folder_dialog`, and `_ratio` and `_gps_to_deg`.
@@ -34,11 +34,11 @@ Constraints: Python 3.9; macOS, Windows and Linux; no new dependency; the photo 
 
 ### 1. `Origin` is compared with the list for `Host`
 
-The host and port of `Origin` (the part after the scheme, in lower case) have to be in `_ALLOWED_HOSTS`. So there is one list of the addresses that are the app.
+`Origin` has to begin with `http://`, and the host and port after it have to be in `_ALLOWED_HOSTS`, both compared in lower case. So there is one list of the addresses that are the app. The app is only served over http, so no other scheme can be its page: without this check, `https://localhost` or `file://` with the app's address would pass.
 
 - *Why not compare the ports of `Origin` and `Host`?* The list also allows a host without a port. A plain comparison of ports would refuse `Origin: http://127.0.0.1`, which works today and which `test_an_origin_with_an_accepted_host` pins.
 - *Why not require that `Origin` equals `Host`?* A page opened as `localhost` and a request to `127.0.0.1` are both the app. Refusing that mix is not asked for.
-- Unchanged: a request without `Origin` is accepted (the browser sends none for the page itself and its pictures); `null` and every other host are refused; the scheme is not compared.
+- Unchanged: a request without `Origin` is accepted (the browser sends none for the page itself and its pictures); `null` and every other host are refused.
 - `Origin: http://localhost:80` was accepted and is now refused, because `localhost:80` is not in the list. A browser never writes the default port, so no page sends this.
 - The description of `_guard_request` is rewritten: it names `Host` and `Origin`, and no `Referer`.
 - **Both front ends:** the page only. The command line has no server.
@@ -52,15 +52,20 @@ The host and port of `Origin` (the part after the scheme, in lower case) have to
 3. If usable, `os.chmod(folder, 0o700)`: `mkdir` with a mode leaves an existing folder as it is, and the mode of a new one depends on the umask.
 4. If not usable, or if `chmod` fails: `tempfile.mkdtemp(prefix='photocurator_thumbs_')`, which is new, belongs to the user and is private. The function logs a warning that names both folders and the reason. The module remembers the new folder, and `paths.cache_folder()` returns it on every later call, so that `folder_problem`, the picture functions and `face_folder()` all see the same one. The app removes this folder when it ends (`atexit`). Python skips that when a signal ends the program, and that is how the launchers for macOS and Linux end it (`kill`, SIGTERM; closing the window of a terminal sends SIGHUP). So, only when such a folder is used, both signals end the program in the normal way, unless they are ignored, as with `nohup`.
 5. The removal only takes the folder that was made: its path is that of `mkdtemp`, and device and inode have to be those from right after it was made. It doesn't follow links, neither in place of the folder nor in it.
+6. A second signal must not end the removal in the middle, and the launcher for Linux sends two. So the first one makes the app ignore SIGTERM and SIGHUP from then on, and the removal ignores Ctrl+C too.
+7. The threads that answer requests don't end before the removal, and could put a new file into the folder while it is emptied. So the folder first gets another random name in the temporary folder. A thread that still writes uses the old one and gets an error, which the picture functions handle. Then device and inode are compared again before anything is deleted. If the folder can't get another name, it is deleted where it is. If it is still there afterwards, a warning in the log names it.
 
 - *Why `mkdtemp` and not a fixed second name, such as one with the user's id?* Whoever made the first name can make the second one too. A random name can't be prepared.
 - *Why remove the new folder at the end?* It can hold face thumbnails, and `models remove people` in another process looks for them in the usual place only. A new folder per start would also pile up. If the app is killed (SIGKILL) or crashes, the folder stays, and `SECURITY.md` says so.
+- *Why another name and not several attempts?* A thread that writes all the time can win each attempt. Under another name, one is enough.
+- The thumbnail of a face is saved into the folder `faces`, which is created when it is needed. It is no longer created together with a missing cache folder: that would bring back the folder that was just removed, open to others. So if the system deletes the cache folder while the page runs, thumbnails of faces are missing until the next start, as those of photos already are.
 - *Why not refuse to start?* The cache is only for speed, and a folder that someone else made must not keep the user from their photos.
 - *Why look without following a link?* `chmod` follows links. A link with the cache folder's name would make the app change the permissions of whatever it points to.
 - *Why in `paths.py`?* It decides what `cache_folder()` returns afterwards, and the tests redirect the places there. It imports nothing from the app, so the levels of `ARCHITECTURE.md` stay as they are.
 - **Windows:** there are no user ids to compare, and `chmod` only sets the read-only flag. The function creates the folder as before, without a mode: newer versions of Python turn the mode `0o700` into other permissions there. The temporary folder is normally in the user's profile there, which other users can't open.
 - **Tests and the demo** replace `paths.cache_folder` and create their own folder. They don't call the new function, except for the tests of the function itself.
-- **Both front ends:** only the page calls the function. The command line creates no cache folder. For it, `paths.cache_folder()` is the usual place, which `folder_problem` compares with the photo folder and where `models remove people` deletes face thumbnails. Both as before.
+- **Deleting the face thumbnails** (`folders.delete_face_thumbnails()`) makes the same check first, `paths.check_own()`: the cache folder and the folder `faces` in it have to be real folders and, where the system has user ids, belong to the user. If not, nothing is deleted there, also if no `faces` is to be seen in it, because the app can't tell what is in there or whose it is. The page adds that to "Not everything could be deleted", and so does the command, which ends with 1 as for every other part that it can't delete. The rest of the face data is deleted. A missing folder is still nothing to delete.
+- **Both front ends:** only the page calls `prepare_cache_folder()`. The command line creates no cache folder. For it, `paths.cache_folder()` is the usual place, which `folder_problem` compares with the photo folder and where `models remove people` deletes face thumbnails. While the page uses a new folder, it deletes the face thumbnails there.
 
 ### 3. Dedup and Rank ask for the unread photos at the end
 
@@ -99,6 +104,7 @@ A new lock, `_marks_lock`, is held by `show()` in `run_cull` from reading the ma
 - **`poll`** gets a `catch` in the same place, and counts failures in a row. After a failure it tries again, after one and then two seconds. After the third in a row it stops, in `loseStep`: it says "The connection to Photo Curator was lost. Is it still running?", clears `runningStep`, shows the Start button, and resolves `godResolve` with God Mode stopped. A successful answer sets the count back.
   - *Why try again?* One request that fails on a slow connection must not end the following of a step that still runs.
   - *Why not go on for ever?* That is today's defect in another form: a page that says "Stop" for an app that is gone.
+- **`godRun`** asks the app before its first step whether the files for People Coverage and the suggestions are there, if they are switched on. If that request fails, the page says "God Mode couldn't be started. Is Photo Curator still running?" and starts nothing. Both buttons are as before.
 - After a failed start, Rank and Finish ask the app for their photos again, as after any refusal. If the app is gone, they stay empty, and a second message says so. Opening the step again shows them once the app answers.
 - After giving up, the page keeps the fields that say which folder has results (`rankedFolder`, `culledFolder`, `peopleFolder`) as `showRunning()` left them, so it claims no results it didn't get. If the step still runs in the app, the next Start gets 409, and the page follows it again: the existing requirement "The page follows the running step".
 - After a failed start, `refuseStep` puts those fields back to what they were. If the request did reach the app and only the answer was lost, the step runs there. The next Start then gets 409 as well.
@@ -115,7 +121,7 @@ A new lock, `_marks_lock`, is held by `show()` in `run_cull` from reading the ma
 | `_taken()` in `curator/dates.py` | debug with the message | the same, with `exc_info=True`, still at debug: a photo without a readable date is normal |
 | `run_dates` | warning with the message | the same warning with `exc_info=True` |
 | `open_image_pil()` in `curator/images.py`, the embedded preview that can't be opened | silent | an entry at level info with the path and the error; it goes on to develop the RAW file as today |
-| `extract_exif`, the handler around all of it | silent | a warning with the path and `exc_info=True`; it returns what it has, as today |
+| `extract_exif`, the handler around all of it | silent | a warning with the path; it returns what it has, as today. With `exc_info=True`, except for an `OSError`: a missing or damaged photo is expected, and the page asks for the details each time a photo is opened |
 
 - *Why info in `open_image_pil()` and not warning?* The command line prints warnings on the standard error output, and its messages have to stay as they are. The page logs from info on.
 - The two inner handlers of `extract_exif` (no Exif part, no GPS part) stay: a photo without them is normal.
@@ -126,8 +132,8 @@ A new lock, `_marks_lock`, is held by `show()` in `run_cull` from reading the ma
 
 | Function | Today | From now on |
 |---|---|---|
-| `_safe_image_path` | any error of `realpath` gives "not found" | `OSError` and `ValueError` (a path with a NUL character) |
-| `load_recents` | any error gives an empty list | `OSError` and `ValueError` (which includes text that is not JSON or not UTF-8). JSON that is not a list gives an empty list too, and what isn't text in a list is left out |
+| `_safe_image_path` | any error of `realpath` gives "not found" | `OSError` and `ValueError` (a path with a NUL character), also of `is_file()`, which raises for a name that is longer than the system allows |
+| `load_recents` | any error gives an empty list | `OSError`, `ValueError` (which includes text that is not JSON or not UTF-8) and `RecursionError` (JSON that is nested too deeply). JSON that is not a list gives an empty list too, and what isn't text in a list is left out |
 | `save_recent` | any error is logged | `OSError` and `ValueError`, logged as today |
 | `_allowed_roots`, around `load_recents()` | catches what `load_recents()` already caught, and the `TypeError` for a file with, for example, `null` | removed, because `load_recents()` always returns a list of texts now |
 | `_sd_roots`, on Windows | any error makes it try all drive letters | removed: an error goes to the route, and is in the log |
@@ -148,10 +154,10 @@ The archived design `shared-analysis-core` moved the saved data out of the tempo
 ### Documents
 
 - **`SECURITY.md`**
-  - Mitigations, first row: say what is checked. `Host` has to be the app's address, and `Origin`, if there is one, has to be the app's address with the app's port or without a port. So another website and a page on another port of this computer are refused. Not "any cross-site `Origin`", which says less and is not the word for another port.
+  - Mitigations, first row: say what is checked. `Host` has to be the app's address, and `Origin`, if there is one, has to be `http://` and the app's address with the app's port or without a port. So another website and a page on another port of this computer are refused, except a page on port 80, which a section of its own describes: what such a page can do (requests without JSON content, such as stopping a step or deleting the face data), and what the browser keeps it from (requests with JSON content, and reading the answers). Not "any cross-site `Origin`", which says less and is not the word for another port.
   - Threat 1: add that a page served by another program on this computer is such a page too.
   - "What the app stores", the row for thumbnails and previews, and the paragraph after the table: on macOS and Linux, the page makes the folder private when it starts. If it can't, it uses another one for that run, removes it when it ends, and the log names it; after a crash, or if it is killed, that folder is left in the temporary folder. On Windows, the app changes no permissions: the folder is in the user's profile, and `chmod` can do little there.
-  - Face data, after "Neither can reach these copies": the folder of such a run. **Delete face data…** reaches it during that run, `models remove people` never does.
+  - Face data, after "Neither can reach these copies": the folder of such a run. **Delete face data…** reaches it during that run, `models remove people` never does. Also that both leave a link or a folder of another user alone.
 - **`README.md`**: one sentence where it says that thumbnails are in the temporary folder: private to your user account on macOS and Linux.
 - **`ARCHITECTURE.md`**: `_marks_lock` in "Starting and ending a step".
 
@@ -163,6 +169,7 @@ The archived design `shared-analysis-core` moved the saved data out of the tempo
 - [The fallback folder is left behind after a crash, with face thumbnails in it] → It is private. `SECURITY.md` names it among the copies that the command can't reach, and the system clears its temporary folder.
 - [A signal ends the program in the normal way while a fallback folder is used] → Python then first finishes the photos that are being measured or exported, so quitting can take a few seconds longer in that run.
 - [`models remove people` runs while the page uses a fallback folder] → It doesn't find those face thumbnails. They go when the page ends, or with **Delete face data…**. Documented.
+- [Another user owns a folder with the cache folder's name, and the user has no face thumbnails] → `models remove people` still says each time that it left that folder alone, and ends with 1. It can't tell what is in it, and says so rather than claim that nothing is left.
 - [`chmod` on a file system that ignores permissions, such as a temporary folder on FAT] → If it raises, the fallback is used, which is on the same file system and no more private. The app can't do better; the log says what happened.
 - [A photo folder that is the temporary folder] → Refused today because it contains the cache folder, and still refused with a fallback folder, which is in the temporary folder too.
 - [A mark waits for Cull's list] → At most one list, twice a second. With tens of thousands of photos that can be felt as a short delay of one click.

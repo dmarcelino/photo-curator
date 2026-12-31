@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Says which requests the local app accepts, so that only its own page can use it: no other website, and no page that another program serves on the same computer.
+Says which requests the local app accepts, so that no other website can use it, and no page that another program serves on the same computer, except one on port 80.
 
 ## ADDED Requirements
 
@@ -22,7 +22,7 @@ The app SHALL refuse every request, with HTTP 403 and without doing anything, wh
 - **THEN** the answer is 403
 
 ### Requirement: Only requests from the app's own page
-The app SHALL refuse every request, with HTTP 403 and without doing anything, whose header `Origin` names another host or another port than those it accepts in `Host`. A request without `Origin` SHALL be accepted, and so SHALL one whose `Origin` is `127.0.0.1` or `localhost` without a port.
+The app SHALL refuse every request, with HTTP 403 and without doing anything, whose header `Origin` doesn't begin with `http://`, or names another host or another port than those it accepts in `Host`. A request without `Origin` SHALL be accepted, and so SHALL one whose `Origin` is `http://127.0.0.1` or `http://localhost` without a port. A browser sends that for a page on port 80 of this computer, so such a page can send the app the requests that need no JSON content.
 
 #### Scenario: The app's own page
 - **WHEN** the page that the app serves sends a request, with the app's address and port in `Origin`
@@ -33,12 +33,21 @@ The app SHALL refuse every request, with HTTP 403 and without doing anything, wh
 - **THEN** the answer is 403, and nothing that the app remembers has changed
 
 #### Scenario: A page on another port of this computer
-- **WHEN** a request has `127.0.0.1` or `localhost` with another port than the app's in `Origin`
+- **WHEN** a request has `http://127.0.0.1` or `http://localhost` with another port than the app's in `Origin`
 - **THEN** the answer is 403, and nothing that the app remembers has changed
 
 #### Scenario: Origin without a port
 - **WHEN** a request has `http://127.0.0.1` or `http://localhost` in `Origin`
 - **THEN** the app answers it, as it does for a `Host` without a port
+
+#### Scenario: Page on port 80
+- **WHEN** another program serves a page at `http://localhost`, and that page asks the app to stop a step or to delete the face data
+- **THEN** the app does it, because those requests need no JSON content
+- **AND** a request that needs JSON content, such as the start of a step, is refused by the browser or, if it comes as another kind of content, by the app
+
+#### Scenario: Another scheme
+- **WHEN** a request has the app's address with another scheme in `Origin`, such as `https://localhost` or `file://127.0.0.1`
+- **THEN** the answer is 403, and nothing that the app remembers has changed
 
 #### Scenario: No origin
 - **WHEN** a request has `null` in `Origin`

@@ -32,6 +32,11 @@ If the cache folder belongs to another user, is not a real folder, or can't be m
 #### Scenario: The app ends
 - **WHEN** the app uses such a new folder, and the user quits it or closes the window of its launcher
 - **THEN** the new folder is deleted with what is in it, and nothing else is
+- **AND** that also holds if the app is asked to end a second time, or still answers a request meanwhile
+
+#### Scenario: The new folder can't be deleted
+- **WHEN** the app ends and can't delete the new folder
+- **THEN** its log says so and names the folder
 
 #### Scenario: The app is killed
 - **WHEN** the app uses such a new folder, and it crashes or is killed
@@ -44,3 +49,23 @@ If the cache folder belongs to another user, is not a real folder, or can't be m
 #### Scenario: Photo folder that contains the new folder
 - **WHEN** the app uses a new private folder, and the user chooses a photo folder that contains it
 - **THEN** the app refuses the photo folder, as it does for the usual cache folder
+
+### Requirement: Thumbnails of faces are deleted only in the user's own folder
+When the user deletes the face data, on the page or with `models remove people`, the app SHALL delete thumbnails of faces only if the cache folder and the folder for faces in it are real folders and, on systems with user ids, belong to the current user. Otherwise it SHALL delete nothing there and say so, and SHALL still delete the rest of the face data.
+
+#### Scenario: A link in place of the cache folder
+- **WHEN** the cache folder's name is a symbolic link, and the user runs `models remove people`
+- **THEN** nothing is deleted where the link leads to, and the link stays
+- **AND** the command says which folder it left as it is and why, and the exit code is 1
+
+#### Scenario: Folder of another user
+- **WHEN** the cache folder, or the folder for faces in it, belongs to another user, and the user deletes the face data
+- **THEN** nothing in it is deleted, and the app says so
+
+#### Scenario: The user's own folder
+- **WHEN** both folders are the user's own
+- **THEN** the thumbnails of faces are deleted, and other thumbnails and previews are kept
+
+#### Scenario: The page uses a new folder
+- **WHEN** the page uses another folder because the usual one can't be private, and the user deletes the face data on the page
+- **THEN** the thumbnails of faces in that new folder are deleted
