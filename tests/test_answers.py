@@ -13,8 +13,10 @@ from page_helpers import accept_crop, choose, start, wait_until_done
 from PIL import Image, ImageDraw
 from PIL.TiffImagePlugin import IFDRational
 
-from curator import dates, images, models
+from curator import dates, faces, images, models, paths
 from curator.models import ModelError
+
+REAL_ENTRY = faces.CURRENT                   # which the fixtures replace by a prepared one
 
 # ----------------------------------------------------------------------------- the recording
 
@@ -218,6 +220,49 @@ small[]: object
 {step}.used.end: {used}
 {step}.used.start: {used}
 """ for step, used in (('dedup', 'text'), ('rank', 'null or text'), ('people', 'text'))),
+    '/api/toggle-status': """
+badge: text
+badgeType: text
+blurry: number
+kept: bool
+ok: bool
+sharp: number
+soft: number
+tier: text
+""",
+    '/api/people/problem': """
+can_install: bool
+files: list, not always
+files[]: object
+files[].host: text
+files[].licence: text
+files[].name: text
+files[].size: text
+files[].title: text
+files[].url: text
+folder: text, not always
+problem: null or text
+""",
+    '/api/people/delete': """
+damaged: list
+damaged[]: text
+deleted: bool
+""",
+    '/api/crops/problems': """
+problems: list
+problems[]: text
+""",
+    '/api/brighter/problems': """
+problems: list
+problems[]: text
+""",
+    '/api/browse': """
+error: text, not always
+folder: null or text
+""",
+    '/api/browse-output': """
+folder: null or text
+""",
     '/api/shortcuts': """
 heif: bool
 rawpy: bool
@@ -337,6 +382,18 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
         answers[route].append(response.json)
         return response.json
 
+    def tell(route, **request):
+        response = client.post(route, json=request)
+        assert response.status_code == 200
+        answers[route].append(response.json)
+        return response.json
+
+    def tell_the_selection(route, **request):
+        """These answer with what the page shows then, as /api/weights does."""
+        response = client.post(route, json=request)
+        assert response.status_code == 200
+        assert fields_of([response.json]) == fields_of([choose(client)]), route
+
     def look():
         """Ask for everything that the page shows, as it is now."""
         for step in ('dates', 'cull', 'dedup', 'rank', 'finish', 'people', 'export', 'install'):
@@ -354,6 +411,25 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
     ask('/api/shortcuts')
     ask('/api/exif', path=str(camera))
     ask('/api/exif', path=str(save(camera.parent / 'without.jpg', scene(3, (200, 150)))))
+
+    # The folder dialogs: cancelled, with a folder, and with one that is refused.
+    for chosen in (None, camera.parent, paths.cache_folder()):
+        monkeypatch.setattr(app, 'native_folder_dialog',
+                            lambda *how, **options: chosen and str(chosen))
+        tell('/api/browse')
+        tell('/api/browse-output')
+
+    # The models: all there, or not installed, or damaged.
+    def problems():
+        for route in ('/api/people/problem', '/api/crops/problems', '/api/brighter/problems'):
+            ask(route)
+    problems()
+    with monkeypatch.context() as patch:
+        patch.setattr(faces, 'CURRENT', REAL_ENTRY)
+        patch.setattr(models, 'is_installed', lambda entry: False)
+        problems()
+        patch.setattr(models, 'is_installed', fail_with(ModelError('a.onnx is damaged')))
+        problems()
 
     # Dates, once in vain.
     for broken in (True, False):
@@ -396,6 +472,15 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
     assert client.post('/api/brighter', json={
         'path': str(folder / 'dark.png'), 'kind': 'full'}).json['ok']
     look()
+    far, dark = str(folder / 'far.png'), str(folder / 'dark.png')
+    for crop, version in ((None, None), ('same', 'full')):          # not any more, and again
+        tell_the_selection('/api/crop', path=far, kind=crop)
+        tell_the_selection('/api/brighter', path=dark, kind=version)
+    for step in ('rank', 'finish'):
+        tell_the_selection('/api/exclude', path=far, step=step)
+        tell_the_selection('/api/restore', path=far)
+    tell_the_selection('/api/restore', all=True)
+    tell('/api/toggle-status', path=dark, tier='soft')
     choose(client, suggest_crops=False, suggest_brighter=False)
     look()
 
@@ -414,10 +499,43 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
     wait_until_done(client, 'install')
     ask('/api/progress/install')
 
+    for damaged in ([], [tmp_path / 'damaged.sqlite']):
+        monkeypatch.setattr(app, 'damaged_files', lambda: damaged)
+        tell('/api/people/delete')
+
     seen = {route: fields_of(those) for route, those in answers.items()}
     wrong = [f'{route}: {text}' for route in {**RECORDED, **seen}
              for text in differences(RECORDED.get(route, ''), seen.get(route, {}))]
     assert not wrong, '\n'.join(wrong)
+
+
+REFUSED = {
+    'a step that does not exist': ('/api/run/nope', {}, 404),
+    'dates that are none': ('/api/run/cull', {'start': 'yesterday'}, 400),
+    'a search without a ranking': ('/api/run/finish', {'suggest_crops': True}, 400),
+    'how alike faces must be, for a step': ('/api/run/rank', {'alike': 7}, 400),
+    'how alike faces must be': ('/api/weights', {'alike': 7}, 400),
+    'the dates of no folder': ('/api/dates', {'folder': ''}, 400),
+    'a mark for a photo that is gone': ('/api/toggle-status', {'path': 'gone.jpg'}, 404),
+    'a crop of nothing': ('/api/crop', {}, 400),
+    'a crop of a photo that is gone': ('/api/crop', {'path': 'gone.jpg', 'kind': 'same'}, 404),
+    'a brighter version of nothing': ('/api/brighter', {}, 400),
+    'a brighter version of a photo that is gone': (
+        '/api/brighter', {'path': 'gone.jpg', 'kind': 'full'}, 404),
+    'no faces to ignore': ('/api/people/ignore', {}, 400),
+    'faces that are gone': (
+        '/api/people/ignore', {'faces': [{'path': 'gone.jpg', 'number': 0}], 'ignored': True}, 404),
+    'an export profile that does not exist': ('/api/export', {'profile': 'nope'}, 400),
+    'an export without a ranking': ('/api/export', {'profile': 'originals'}, 400),
+}
+
+
+@pytest.mark.parametrize('route, body, status', REFUSED.values(), ids=REFUSED)
+def test_a_refusal_says_why(tmp_path, client, route, body, status):
+    folder = {'folder': str(tmp_path)} if route.startswith('/api/run/') else {}
+    response = client.post(route, json={**folder, **body})
+    assert response.status_code == status
+    assert fields_of([response.json]) == {'error': 'text'}
 
 
 # ------------------------------------------------------------------ routes that no other test calls
