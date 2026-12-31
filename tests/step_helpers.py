@@ -16,11 +16,11 @@ def prepare(client, step, folder):
         start(client, 'rank', folder, suggest_brighter=True)
 
 
-def run_here(step, folder, *how, **options):
-    """Run a step in the thread of the test, as the app does in one of its own. `how` and
+def run_here(step, folder, *how, selected=None, **options):
+    """Run a step in the thread of the test, as start_step() does in one of its own. `how` and
     `options` are what its function gets after the folder; run_finish() gets no folder."""
-    if step == 'rank':
-        photo_curator.state[step]['cancel'] = False                  # as api_run() does
+    photo_curator.claim(step, folder)
+    photo_curator.empty(step, folder, selected)
     if step != 'finish':
         how = (str(folder), *how)
     getattr(photo_curator, f'run_{step}')(*how, **options)

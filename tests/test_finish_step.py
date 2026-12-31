@@ -38,10 +38,10 @@ def held(monkeypatch, body_model, in_worker):
     go_on.set()
 
 
-def refusal(client, folder, **options):
+def refusal(client, folder, status=400, **options):
     response = client.post('/api/run/finish', json={
         'folder': str(folder), 'suggest_crops': True, **options})
-    assert response.status_code == 400
+    assert response.status_code == status
     return response.json['error']
 
 
@@ -380,7 +380,7 @@ def test_while_the_search_is_running(folder, client, held, body_model):
     up_to_rank(client, folder)
     client.post('/api/run/finish', json={'folder': str(folder), 'suggest_crops': True})
     # At once, whether or not it has begun.
-    assert 'still running' in refusal(client, folder)
+    assert 'still running' in refusal(client, folder, status=409)
     held[1].set()
     wait_until_done(client, 'finish')
     assert body_model.calls == 2
@@ -396,7 +396,7 @@ def test_while_rank_is_running(folder, client, monkeypatch, body_model, in_worke
         run(*options)
     monkeypatch.setattr(app, 'run_rank', late)
     client.post('/api/run/rank', json={'folder': str(folder)})
-    assert 'still running' in refusal(client, folder)
+    assert 'still running' in refusal(client, folder, status=409)
     go_on.set()
     wait_until_done(client, 'rank')
     assert body_model.calls == 0 and app.state['finish'] == app._blank()
@@ -442,15 +442,18 @@ def test_nothing_that_is_saved_describes_a_face(folder, client):
 
 
 def test_a_search_for_an_earlier_ranking(folder, client, held, tmp_path):
-    """It ends after Rank has run again, for a folder with a photo of the same name."""
+    """Another folder can only be ranked after the search. If it has a photo of the same name,
+    what was found is not used for that one."""
     up_to_rank(client, folder)
     client.post('/api/run/finish', json={'folder': str(folder), 'suggest_crops': True})
     reached, go_on = held
     assert reached.wait(30)
     save(tmp_path / 'other' / 'far1.png', scene(1))
-    ranked = start(client, 'rank', tmp_path / 'other')
+    refused = client.post('/api/run/rank', json={'folder': str(tmp_path / 'other')})
+    assert refused.status_code == 409 and refused.json['folder'] == str(folder)
     go_on.set()
-    wait_until_done(client, 'finish')
+    assert 'far1.png' in marks(wait_until_done(client, 'finish'))
+    ranked = start(client, 'rank', tmp_path / 'other')
     answer = client.get('/api/progress/finish').json
     assert names(answer) == ['far1.png'] and answer['photos'] == ranked['photos']
     assert marks(answer) == {} and not answer['crop_suggestions']['complete']

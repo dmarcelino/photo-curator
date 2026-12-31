@@ -41,6 +41,7 @@ from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
 from dataclasses import asdict
+from functools import partial
 from typing import Callable, NamedTuple
 from urllib.parse import quote
 
@@ -184,10 +185,15 @@ def _safe_image_path(raw):
 ALL_DATES = {'start': None, 'end': None}
 
 
+# The fields of a step that say whether it runs, and for which folder it was started. Only
+# starting and ending a step writes them, except that a request to stop sets `cancel`.
+NOT_RUNNING = {'running': False, 'cancel': False, 'started_for': None}
+
+
 def _blank():
     """The fields that every step has. `src_folder` is the folder that its results are from."""
-    return {'running': False, 'cancel': False, 'progress': 0, 'status': 'Idle', 'photos': [],
-            'range': ALL_DATES, 'src_folder': None}
+    return {**NOT_RUNNING, 'progress': 0, 'status': 'Idle', 'photos': [], 'range': ALL_DATES,
+            'src_folder': None}
 
 
 def _no_dates(folder=None):
@@ -200,8 +206,7 @@ def _no_dates(folder=None):
 def _no_search():
     """What was found for one ranking when looking for improvements: the crops to suggest,
     {name: its Crops}, and the names of the photos that were searched for them, and the same for
-    brighter versions, {name: its Brighter}. Each ranking gets a new one, so a search that is
-    still running can't add to a later ranking."""
+    brighter versions, {name: its Brighter}. Each ranking gets a new one."""
     return {'suggested': {}, 'searched': set(), 'brighter': {}, 'brighter_searched': set()}
 
 
@@ -551,8 +556,102 @@ def _asked_range(data):
 
 
 # --------------------------------------------------------------------------- #
-#  ENDING A STEP
+#  STARTING AND ENDING A STEP
 # --------------------------------------------------------------------------- #
+# Held while a step is claimed, and while face data is deleted. Not while a model is loaded, so a
+# second start is refused at once.
+_run_lock = threading.Lock()
+
+
+class Refused(Exception):
+    """A step can't be started. `answer` is what the page gets, with this HTTP status."""
+
+    def __init__(self, error, status=400, **more):
+        super().__init__(error)
+        self.answer, self.status = {'error': error, **more}, status
+
+
+def claim(step, folder, prepare=lambda: None):
+    """Let a step count as running, or raise Refused if one runs. From now on, a request to stop
+    it is kept. Returns what `prepare` returns, which can refuse the start too, and how the
+    fields were before."""
+    with _run_lock:
+        for other in STEPS:
+            if state[other]['running']:
+                raise Refused(f'{other.capitalize()} is still running. Wait for it, or stop it '
+                              'first', 409, running=other, folder=state[other]['started_for'])
+        prepared, before = prepare(), {field: state[step][field] for field in NOT_RUNNING}
+        state[step].update(running=True, cancel=False, started_for=str(folder))
+    return prepared, before
+
+
+def empty(step, folder, selected=None):
+    """Forget the last results of a claimed step. `selected` is the range of dates that is
+    selected on the page, or None for all. It only counts if there is no range_from() an earlier
+    step. A request to stop stays."""
+    new = {field: value for field, value in NEW_ENTRY[step]().items() if field not in NOT_RUNNING}
+    new.update(src_folder=str(folder), status='Scanning…' if step == 'cull' else 'Preparing…')
+    if step != 'finish':                     # which has its photos from the ranking
+        new['range'] = _range_for(step, folder, selected)
+    if step != 'rank':
+        state[step].update(new)
+        return
+    with _ranking_lock:
+        state['rank'].update(new)
+        state['excluded'], state['taken_out'] = set(), set()
+
+
+def start_step(step, folder, data):
+    """Start a step with the settings in `data`, or raise Refused. The order matters: a Stop
+    counts from the claim on, also while the models are loaded, and a start that is refused
+    because of a model leaves the last results as they were."""
+    (work, needed, selected), before = claim(step, folder, lambda: _asked(step, folder, data))
+    try:
+        try:
+            loaded = [models.load(entry) for entry in needed]
+        except ModelError as e:
+            raise Refused(_people_refusal() if step != 'finish' else
+                          ' '.join(suggestion_problems(*needed)) or f'{e}.')
+        empty(step, folder, selected)
+        threading.Thread(target=work, args=loaded, daemon=True).start()
+    except BaseException:                    # or no step could be started any more
+        with _run_lock:
+            state[step].update(before)
+        raise
+
+
+def _asked(step, folder, data):
+    """Remember what a request to start a step says. Returns what the thread has to call, with
+    the loaded models of the entries that come next, and the range of dates that is selected."""
+    if step == 'finish':                     # its folder and its dates are those of the ranking
+        problem = _take_options(data) or finish_problem(folder)
+        if problem:
+            raise Refused(problem)
+        needed = [faces.FINDER] + ([bodies.CURRENT] if state['suggest_crops'] else [])
+        return partial(run_finish, dict(state['rank']), [p['name'] for p in build_topn()],
+                       look_for_brighter=state['suggest_brighter']), needed, None
+    selected, problem = _asked_range(data)
+    if problem and not range_from(step, folder):
+        raise Refused(problem)
+    state['folder'] = folder
+    if folder and Path(folder).is_dir():
+        save_recent(folder)
+    if step == 'cull':
+        return partial(run_cull, folder, float(data.get('opt') or 1.0),
+                       bool(data.get('adaptive', True)),
+                       bool(data.get('rescue', True))), [], selected
+    if step == 'people':
+        return partial(run_people, folder, faces.CURRENT), [faces.CURRENT], selected
+    how = data.get('ftype', 'all'), data.get('pair', 'both')
+    if step == 'dedup':
+        return partial(run_dedup, folder, float(data.get('opt') or 0.8), *how), [], selected
+    problem = _take_options(data)
+    if problem:
+        raise Refused(problem)
+    needed = [faces.CURRENT] if state['people_coverage'] else []
+    return partial(run_rank, folder, *how), needed, selected
+
+
 @contextmanager
 def _ending(step):
     """Around the work of a step: whatever ends it, it no longer runs afterwards. An error gets
@@ -695,19 +794,12 @@ def _narrow(analysis, s):
     return True
 
 
-def run_cull(folder, strictness, adaptive, rescue_on, selected=None):
-    """`selected` is the range of dates that is selected on the page, or None for all. The same
-    goes for the other steps, which only use it if there is no range_from() an earlier step."""
-    s = state['cull']
-    s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Scanning…',
-              'photos': [], 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': [],
-              # complete=True only when cull runs to the end; a stopped cull must
-              # not feed its partial survivor list into Dedup/Rank.
-              'complete': False, 'src_folder': str(folder),
-              'range': _range_for('cull', folder, selected)})
-    _outdate_dedup(folder)
-    clock, last_shown = _Clock(), [0.0]
+def run_cull(folder, strictness, adaptive, rescue_on):
+    """Only start_step() starts this, like the function of every step. It has claimed the step and
+    emptied its entry before, which also has the range of dates."""
+    s, clock, last_shown = state['cull'], _Clock(), [0.0]
     with _ending('cull'):
+        _outdate_dedup(folder)
         with open_store() as store:
             analysis = Analysis(store, folder, Settings(strictness=strictness, adaptive=adaptive,
                                                         rescue=rescue_on, **s['range']))
@@ -763,13 +855,14 @@ def run_cull(folder, strictness, adaptive, rescue_on, selected=None):
             show()
             s['progress'] = 100
             s['unread'] = list(analysis.problems)
-            s['complete'] = True   # full pass finished — survivors are safe to chain
+            # Only now: a stopped Cull must not feed its partial list of keepers into Dedup/Rank.
+            s['complete'] = True
             _say(s, f"Done in {clock.elapsed()} · {summary()}")
 
 
 def _outdate_dedup(folder):
-    """Cull's keepers in this folder changed, so Rank must not use a Dedup that
-    was based on the old ones. Also reaches a Dedup that is still running."""
+    """Cull's keepers in this folder changed, so Rank must not use a Dedup that was based on the
+    old ones. After a mark by hand, that can be a Dedup that is still running."""
     if state['dedup']['src_folder'] == str(folder):
         state['dedup']['outdated'] = True
 
@@ -793,12 +886,8 @@ def _culled_names(analysis):
 # --------------------------------------------------------------------------- #
 #  DEDUP
 # --------------------------------------------------------------------------- #
-def run_dedup(folder, threshold, ftype='all', pair='both', selected=None):
+def run_dedup(folder, threshold, ftype='all', pair='both'):
     s = state['dedup']
-    s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'photos': [], 'groups': 0, 'kept_paths': [], 'grouping': None,
-              'complete': False, 'outdated': False, 'src_folder': str(folder),
-              'range': _range_for('dedup', folder, selected)})
     # Live-grid limits: rebuilding + shipping the full survivor list (and the
     # browser re-rendering every thumbnail) gets expensive past a few
     # thousand uniques. Cap the displayed thumbnails to the most recent
@@ -1053,18 +1142,9 @@ def ranking():
                 'only_scored': only_scored(), **suggestions([p['name'] for p in photos])}
 
 
-def run_rank(folder, ftype='all', pair='both', model=None, selected=None):
-    """With the loaded model of faces.CURRENT, it also finds out what People Coverage
-    needs. Whoever starts it resets `cancel` before."""
-    s = state['rank']
-    with _ranking_lock:
-        s.update({'running': True, 'progress': 0, 'status': 'Preparing…', 'scores': [],
-                  'left_out': [], 'total': 0, 'people': None, 'covered': None, 'photos': {},
-                  'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
-                  'cull_changed': False, 'complete': False, 'src_folder': str(folder),
-                  'range': _range_for('rank', folder, selected)})
-        state['excluded'], state['taken_out'] = set(), set()
-    clock = _Clock()
+def run_rank(folder, ftype='all', pair='both', model=None):
+    """With the loaded model of faces.CURRENT, it also finds out what People Coverage needs."""
+    s, clock = state['rank'], _Clock()
     with _ending('rank'):
         with open_store() as store:
             analysis = Analysis(store, folder, Settings(type=ftype or 'all', pairs=pair,
@@ -1192,14 +1272,8 @@ def _not_searched(count, what):
 # --------------------------------------------------------------------------- #
 #  FINISH
 # --------------------------------------------------------------------------- #
-# Held while Rank, People or a search is started, and while face data is deleted.
-_run_lock = threading.Lock()
-
-
 def finish_problem(folder):
     """Why improvements can't be looked for in the photos of this folder now, or None."""
-    if state['rank']['running'] or state['finish']['running']:
-        return 'Rank or the search is still running. Wait for it, or stop it first'
     if ranked_folder() != str(folder):
         return 'Rank this folder first'
     if not (state['suggest_crops'] or state['suggest_brighter']):
@@ -1223,7 +1297,6 @@ def run_finish(ranking, names, finder, body_model=None, look_for_brighter=False)
     faces.FINDER: for crops if there is also that of bodies.CURRENT, and for brighter versions.
     Doesn't change which photos are selected."""
     s, search = state['finish'], ranking['search']
-    s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…'})
     clock, found, light = _Clock(), {}, faces.FINDER
     with _ending('finish'):
         with open_store() as store:
@@ -1369,14 +1442,10 @@ def run_install():
         s['running'] = False
 
 
-def run_people(folder, entry, model, selected=None):
+def run_people(folder, entry, model):
     """Find the faces in all photos of the folder that are in the range of dates. Uses nothing
     else from the other steps, and changes nothing for them."""
-    s = state['people']
-    s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…',
-              'found': {}, 'ignored': {}, 'src_folder': str(folder),
-              'range': _range_for('people', folder, selected)})
-    clock, found = _Clock(), {}
+    s, clock, found = state['people'], _Clock(), {}
     with _ending('people'):
         with open_store() as store:
             analysis = Analysis(store, folder, Settings(**s['range']))
@@ -3583,74 +3652,12 @@ def api_run(step):
         open_store().close()        # only now: this creates the data folder
     except StoreError as e:
         return jsonify({'error': str(e)}), 500
-    if step == 'finish':
-        return _start_finish(folder, data)
-    selected, problem = _asked_range(data)
-    if problem and not range_from(step, folder):
-        return jsonify({'error': problem}), 400
-    state['folder'] = folder
-    if folder and Path(folder).is_dir():
-        save_recent(folder)
-    if step == 'cull':
-        strictness = float(data.get('opt') or 1.0)
-        adaptive = bool(data.get('adaptive', True))
-        rescue_on = bool(data.get('rescue', True))
-        threading.Thread(target=run_cull, args=(folder, strictness, adaptive, rescue_on, selected),
-                         daemon=True).start()
-    elif step == 'dedup':
-        threading.Thread(target=run_dedup,
-                         args=(folder, float(data.get('opt') or 0.8),
-                               data.get('ftype', 'all'), data.get('pair', 'both'), selected),
-                         daemon=True).start()
-    elif step == 'rank':
-        refused = _take_options(data)
-        if refused:
-            return jsonify({'error': refused}), 400
-        # Not in run_rank(): the user can press Stop while the model is loaded, or while
-        # run_rank() waits for _ranking_lock.
-        state['rank']['cancel'] = False
-        try:
-            model = models.load(faces.CURRENT) if state['people_coverage'] else None
-        except ModelError:
-            return jsonify({'error': _people_refusal()}), 400
-        with _run_lock:
-            state['rank']['running'] = True       # already now, so that no search starts
-        threading.Thread(target=run_rank,
-                         args=(folder, data.get('ftype', 'all'),
-                               data.get('pair', 'both'), model, selected),
-                         daemon=True).start()
-    elif step == 'people':
-        try:
-            model = models.load(faces.CURRENT)
-        except ModelError:
-            return jsonify({'error': _people_refusal()}), 400
-        with _run_lock:
-            state['people']['running'] = True     # already now, so that nothing is deleted
-        threading.Thread(target=run_people, args=(folder, faces.CURRENT, model, selected),
-                         daemon=True).start()
-    else:
+    if step not in STEPS:
         return jsonify({'error': 'bad step'}), 404
-    return jsonify({'ok': True})
-
-
-def _start_finish(folder, data):
-    problem = _take_options(data) or finish_problem(folder)
-    if problem:
-        return jsonify({'error': problem}), 400
-    needed = [faces.FINDER] + ([bodies.CURRENT] if state['suggest_crops'] else [])
-    look_for_brighter = state['suggest_brighter']
     try:
-        loaded = [models.load(entry) for entry in needed]
-    except ModelError as e:
-        return jsonify({'error': ' '.join(suggestion_problems(*needed)) or f'{e}.'}), 400
-    with _run_lock:
-        problem = finish_problem(folder)          # loading takes a moment
-        if problem:
-            return jsonify({'error': problem}), 400
-        state['finish']['running'] = True
-        ranking, names = dict(state['rank']), [p['name'] for p in build_topn()]
-    threading.Thread(target=run_finish, args=(ranking, names, *loaded),
-                     kwargs={'look_for_brighter': look_for_brighter}, daemon=True).start()
+        start_step(step, folder, data)
+    except Refused as e:
+        return jsonify(e.answer), e.status
     return jsonify({'ok': True})
 
 

@@ -4,8 +4,10 @@ import threading
 
 import pytest
 from fake_faces import distant_photos
+from helpers import wait_until
 from page_helpers import accept_crop, choose, god_mode, names, wait_until_done
 from PIL import Image
+from step_helpers import run_here
 
 from curator import models
 
@@ -32,7 +34,7 @@ def rank_starts_after(app, monkeypatch):
         def then_start(*args, **options):
             result = function(*args, **options)
             if not threads:
-                threads.append(threading.Thread(target=app.run_rank, args=(str(folder),)))
+                threads.append(threading.Thread(target=run_here, args=('rank', folder)))
                 threads[0].start()
                 emptied.wait(0.5)            # in vain if Rank has to wait for the request
             return result
@@ -78,10 +80,18 @@ def stopped(client):
 
 
 def test_stop_while_rank_waits_for_a_request(ranked, folder, client, app):
+    answers = []
+
+    def begin():
+        answers.append(client.post('/api/run/rank', json={'folder': str(folder)}).json)
+    starting = threading.Thread(target=begin)
     with app._ranking_lock:                  # as if a request was reading the last ranking
-        assert client.post('/api/run/rank', json={'folder': str(folder)}).json == {'ok': True}
+        starting.start()
+        wait_until(lambda: app.state['rank']['running'])
         assert client.post('/api/stop/rank').json == {'ok': True}
-    assert stopped(client)
+        assert app.state['rank']['scores'] and not answers           # it does wait
+    starting.join(30)
+    assert answers == [{'ok': True}] and stopped(client)
 
 
 def test_stop_while_rank_loads_the_model(ranked, folder, client, monkeypatch):

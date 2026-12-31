@@ -1,12 +1,16 @@
 """How every step starts, stops and fails."""
 
+import shutil
+import threading
+
 import pytest
 from fake_faces import face_photo
 from helpers import save, scene
 from page_helpers import start, wait_until_done
 from step_helpers import STEPS, KnownDefect, contract, prepare, session
 
-from curator import workers
+from curator import models, workers
+from curator.models import ModelError
 from curator.store import StoreError
 
 
@@ -57,28 +61,18 @@ def test_a_field_says_that_a_step_failed(folder, client, fail, step):
 
 # ------------------------------------------------------------------------ Stop at the start
 
-LOSES_STOP = pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(
-    'REF-007: the step forgets a Stop that comes before its thread begins'))
-
-
-@pytest.mark.parametrize('step', [
-    step if step == 'rank' else pytest.param(step, marks=LOSES_STOP) for step in STEPS])
+@pytest.mark.parametrize('step', STEPS)
 def test_stop_right_after_start(folder, client, threads, step):
     prepare(client, step, folder)
     threads.hold()
     assert post(client, step, folder).json == {'ok': True}
     assert client.post(f'/api/stop/{step}').json == {'ok': True}
     threads.release()
-    status = wait_until_done(client, step)['status']
-    assert status.startswith(('Stopped', 'Done'))
-    with contract():
-        assert status[:7] == 'Stopped'
+    assert wait_until_done(client, step)['status'].startswith('Stopped')
 
 
 # --------------------------------------------------------------------------- a second start
 
-@pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(
-    'REF-007: a step starts although another one is running'))
 @pytest.mark.parametrize('running', STEPS)
 def test_a_second_start_is_refused(folder, tmp_path, client, app, threads, running):
     other = tmp_path / 'other'
@@ -89,7 +83,117 @@ def test_a_second_start_is_refused(folder, tmp_path, client, app, threads, runni
     before = session(app)
     for second in STEPS:
         response = post(client, second, folder if second == 'finish' else other)
-        with contract():
-            assert (second, response.status_code) == (second, 409)
-            assert response.is_json and running in response.get_data(as_text=True).lower()
-            assert session(app) == before
+        assert (second, response.status_code) == (second, 409)
+        assert response.json == {
+            'error': f'{running.capitalize()} is still running. Wait for it, or stop it first',
+            'running': running, 'folder': str(folder)}
+        assert session(app) == before
+
+
+def test_the_same_step_goes_on_with_its_settings(folder, client, threads):
+    threads.hold()
+    dates = {'start': '2024-01-01T00:00', 'end': None}
+    assert client.post('/api/run/cull', json={'folder': str(folder), **dates}).json == {'ok': True}
+    assert post(client, 'cull', folder).status_code == 409
+    threads.release()
+    assert wait_until_done(client, 'cull')['range'] == dates
+
+
+# --------------------------------------------------------------- a start that is refused later
+
+# The steps that load a model, and what switches that on.
+WITH_MODEL = {'rank': {'people_coverage': True}, 'finish': {}, 'people': {}}
+
+
+@pytest.fixture
+def ranked(folder, client):
+    """All that the user can lose: a ranking, and the people that were found."""
+    start(client, 'people', folder)
+    start(client, 'rank', folder, people_coverage=True, suggest_brighter=True)
+
+
+@pytest.mark.parametrize('step', WITH_MODEL)
+@pytest.mark.parametrize('error, status', [(ModelError('a.onnx is damaged'), 400),
+                                           (MemoryError(), 500)])
+def test_a_model_that_cannot_be_loaded(ranked, folder, client, app, monkeypatch, step, error,
+                                       status):
+    if step == 'finish':
+        start(client, step, folder)
+    before = session(app)
+    with monkeypatch.context() as patch:
+        def broken(entry):
+            raise error
+        patch.setattr(models, 'load', broken)
+        response = post(client, step, folder)
+    assert response.status_code == status
+    assert status == 500 or response.json['error']
+    assert session(app) == before
+    assert post(client, step, folder).json == {'ok': True}           # nothing blocks the next one
+    assert wait_until_done(client, step)['status'].startswith('Done')
+
+
+@pytest.mark.parametrize('step', WITH_MODEL)
+def test_while_a_model_is_loaded(ranked, folder, tmp_path, client, app, monkeypatch, step):
+    """The step counts as running for its new folder, a Stop is kept, and the last results are
+    still there."""
+    if step != 'finish':                     # which only works on the ranked folder
+        folder = shutil.copytree(folder, tmp_path / 'other')
+    before, load, seen = session(app)[0], models.load, []
+
+    def slowly(entry):
+        if not seen:
+            response = post(client, 'cull', tmp_path / 'photos')
+            seen.append((response.status_code, response.json['running'], response.json['folder']))
+            now = session(app)[0]
+            assert now['rank']['scores'] == before['rank']['scores']
+            assert now['people']['found'] == before['people']['found']
+            assert client.post(f'/api/stop/{step}').json == {'ok': True}
+        return load(entry)
+    monkeypatch.setattr(models, 'load', slowly)
+    assert client.post(f'/api/run/{step}', json={
+        'folder': str(folder), **WITH_MODEL[step]}).json == {'ok': True}
+    assert seen == [(409, step, str(folder))]
+    assert wait_until_done(client, step)['status'].startswith('Stopped')
+
+
+@pytest.mark.parametrize('step', STEPS)
+def test_a_thread_that_cannot_be_started(folder, client, monkeypatch, step):
+    prepare(client, step, folder)
+    with monkeypatch.context() as patch:
+        def broken(thread):
+            raise RuntimeError("can't start new thread")
+        patch.setattr(threading.Thread, 'start', broken)
+        assert post(client, step, folder).status_code == 500
+    assert not client.get(f'/api/progress/{step}').json['running']
+    assert start(client, step, folder)['status'].startswith('Done')
+
+
+# ------------------------------------------------------------------------ what runs next to a step
+
+INDEPENDENT = {
+    'export': ('/api/export', {'profile': 'originals'}),
+    'install': ('/api/install/people', {}),
+    'dates': ('/api/dates', {}),
+}
+
+
+@pytest.mark.parametrize('step_first', [True, False])
+@pytest.mark.parametrize('other', INDEPENDENT)
+@pytest.mark.parametrize('step', STEPS)
+def test_something_else_runs_next_to_a_step(folder, client, monkeypatch, threads, step, other,
+                                            step_first):
+    monkeypatch.setattr(models, 'install', lambda entry, **options: None)
+    start(client, 'rank', folder, suggest_brighter=True)             # for the export and Finish
+    route, how = INDEPENDENT[other]
+    if other == 'dates':
+        how = {'folder': str(folder)}
+    begin = [lambda: post(client, step, folder), lambda: client.post(route, json=how)]
+    if other == 'export' and step == 'rank':                         # which empties what it exports
+        step_first = False
+    threads.hold()
+    for start_it in begin if step_first else reversed(begin):
+        assert start_it().json == {'ok': True}
+    assert all(client.get(f'/api/progress/{name}').json['running'] for name in (step, other))
+    threads.release()
+    for name in (step, other):
+        wait_until_done(client, name)

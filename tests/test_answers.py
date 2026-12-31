@@ -538,6 +538,14 @@ def test_a_refusal_says_why(tmp_path, client, route, body, status):
     assert fields_of([response.json]) == {'error': 'text'}
 
 
+def test_the_refusal_while_a_step_runs(folder, client, threads):
+    threads.hold()
+    assert client.post('/api/run/cull', json={'folder': str(folder)}).json == {'ok': True}
+    response = client.post('/api/run/rank', json={'folder': str(folder)})
+    assert response.status_code == 409
+    assert fields_of([response.json]) == {'error': 'text', 'running': 'text', 'folder': 'text'}
+
+
 # ------------------------------------------------------------------ routes that no other test calls
 
 def test_the_shortcuts(client, app, monkeypatch):

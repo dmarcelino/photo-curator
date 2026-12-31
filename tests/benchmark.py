@@ -113,14 +113,19 @@ def main():
     folder, times = str(args.photos.resolve()), {}
     time_dates(args.photos)
 
-    def timed(step, function, *options):
+    def timed(step, *how, **options):
         start = time.perf_counter()
-        function(folder, *options)
+        if hasattr(app, 'claim'):        # earlier versions do this in the function of the step
+            app.claim(step, folder)
+            app.empty(step, folder)
+        if step != 'finish':
+            how = (folder, *how)
+        getattr(app, f'run_{step}')(*how, **options)
         times[step] = time.perf_counter() - start
         print(f'{step:<6}{times[step]:6.1f} s   {app.state[step]["status"]}', flush=True)
 
-    timed('cull', app.run_cull, 1.0, True, True)
-    timed('dedup', app.run_dedup, 0.8)
+    timed('cull', 1.0, True, True)
+    timed('dedup', 0.8)
 
     # The TOP N is final once every photo that can be selected has a score.
     final, start = [], time.perf_counter()
@@ -134,7 +139,7 @@ def main():
     app.state['rank'].update(total=0, scores=[])
     waiting = threading.Thread(target=wait_for_top, daemon=True)
     waiting.start()
-    timed('rank', app.run_rank)
+    timed('rank')
     waiting.join(timeout=5)
     print(f'TOP N final after {times["cull"] + times["dedup"] + final[0]:.1f} s, '
           f'everything done after {sum(times.values()):.1f} s')
@@ -145,7 +150,7 @@ def main():
         model = entry.load({f.name: ((models.INCLUDED if f.included else args.models)
                                      / f.name).read_bytes() for f in entry.files})
         images.imread_bgr = lambda path, **how: decoded.append(path) or read(path, **how)
-        timed('people', app.run_people, entry, model)
+        timed('people', entry, model)
         print(f'People decoded {len(decoded)} photos')
 
         sys.path.insert(0, str(HERE))
@@ -159,7 +164,7 @@ def main():
         faces.CURRENT = dataclasses.replace(entry, id='benchmark')
         app.state['people_coverage'] = True
         decoded.clear()
-        timed('rank', app.run_rank, 'all', 'both', with_prepared)
+        timed('rank', 'all', 'both', with_prepared)
         start = time.perf_counter()
         covered = app.ranking()['coverage']
         print(f'People Coverage decoded {len(decoded)} times. Selecting took '
@@ -181,12 +186,11 @@ def main():
         app.state.update(people_coverage=False, suggest_crops=True)
         # Rank has its scores already. It doesn't look for faces or bodies.
         decoded.clear()
-        timed('rank', app.run_rank)
+        timed('rank')
         print(f'Rank with suggestions switched on decoded {len(decoded)} times')
         for _ in range(2):                 # the second time says what is reused
             decoded.clear()
-            timed('finish', lambda folder: app.run_finish(
-                dict(app.state['rank']), top(), with_distant, with_body))
+            timed('finish', dict(app.state['rank']), top(), with_distant, with_body)
             print(f'The search for crops decoded {len(decoded)} times')
         start = time.perf_counter()
         ranked = app.ranking()['photos']
@@ -198,8 +202,7 @@ def main():
         faces.upright_in_srgb = lambda path, *how: decoded.append(path) or read_colours(path, *how)
         for _ in range(2):                 # where the faces are is known already
             decoded.clear()
-            timed('finish', lambda folder: app.run_finish(
-                dict(app.state['rank']), top(), with_distant, look_for_brighter=True))
+            timed('finish', dict(app.state['rank']), top(), with_distant, look_for_brighter=True)
             print(f'The search for brighter versions decoded {len(decoded)} times')
 
         from curator.brighter import Brighter
