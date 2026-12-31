@@ -35,9 +35,11 @@ def test_an_export_while_another_folder_is_ranked(folder, tmp_path, client, app,
     def rank_the_other_folder_then(*args):
         problem = problem_of(*args)
         if not ranking:
+            # If so, Rank waits for this request. It takes the lock too, so look before it starts.
+            locked = app._ranking_lock.locked()
             ranking.append(threading.Thread(target=in_worker(start), args=(client, 'rank', other)))
             ranking[0].start()
-            if not app._ranking_lock.locked():       # or else Rank waits for this request
+            if not locked:
                 ranking[0].join(60)
         return problem
     monkeypatch.setattr(app, 'output_problem', rank_the_other_folder_then)

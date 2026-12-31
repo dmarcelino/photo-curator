@@ -107,8 +107,7 @@ class _HeldThreads:
     def release(self):
         self._go_on.set()
 
-    def wait_for(self, thread):
-        self.started.append(thread)
+    def wait(self):
         self._go_on.wait(60)
 
 
@@ -117,17 +116,22 @@ def threads(monkeypatch):
     """After threads.hold(), every thread that is started waits before its first line, until
     threads.release() or the end of the test. So a test can do something between the answer to
     Start and the beginning of the step. All threads have ended when the test is over."""
-    held, run = _HeldThreads(), threading.Thread.run
+    held, begin, run = _HeldThreads(), threading.Thread.start, threading.Thread.run
+
+    def note_then_start(thread):
+        held.started.append(thread)          # not in run(), which can begin after the test ended
+        begin(thread)
 
     def wait_then_run(thread):
-        held.wait_for(thread)
+        held.wait()
         run(thread)
+    monkeypatch.setattr(threading.Thread, 'start', note_then_start)
     monkeypatch.setattr(threading.Thread, 'run', wait_then_run)
     yield held
     held.release()
     for thread in held.started:              # it grows while the steps start their workers
         thread.join(60)
-        assert not thread.is_alive()
+    assert not [thread for thread in held.started if thread.is_alive()]
 
 
 @pytest.fixture

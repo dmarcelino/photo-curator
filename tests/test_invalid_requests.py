@@ -17,6 +17,8 @@ INVALID = {
        for route in ('/api/weights', '/api/run/rank') for topn in (-1, 100000, 'x')},
     **{f'{route}: a weight of nan': (route, {'topn': 7, 'weights': {'sharpness': NAN}})
        for route in ('/api/weights', '/api/run/rank')},
+    # REF-013 replaces `opt` by a setting with a name. Then the request here has to use that name:
+    # removing the marker xfail is not enough.
     **{f'strictness {value}': ('/api/run/cull', {'opt': value}) for value in (99, -3, 0)},
     **{f'{step}: file type nonsense': (f'/api/run/{step}', {'ftype': 'nonsense'})
        for step in ('dedup', 'rank')},
