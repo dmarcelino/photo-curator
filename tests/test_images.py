@@ -294,6 +294,16 @@ def test_the_log_says_where_reading_the_details_failed(tmp_path, client, app, mo
     assert str(path) in entry.getMessage()
 
 
+@pytest.mark.parametrize('content', [b'not a photo', None], ids=['damaged', 'missing'])
+def test_a_photo_that_cannot_be_opened_is_logged_in_one_line(tmp_path, app, caplog, content):
+    path = tmp_path / 'broken.jpg'
+    if content:
+        path.write_bytes(content)
+    assert app.extract_exif(str(path)) == {}
+    entry = the_entry(caplog, 'photo_curator')
+    assert entry.levelname == 'WARNING' and not entry.exc_info and str(path) in entry.getMessage()
+
+
 @pytest.mark.parametrize('seconds, text', [
     (IFDRational(1, 8000), '1/8000s'), (IFDRational(1, 3), '1/3s'),
     (IFDRational(1), '1.0s'), (IFDRational(25, 10), '2.5s')])

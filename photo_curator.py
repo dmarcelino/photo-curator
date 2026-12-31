@@ -3667,6 +3667,8 @@ def extract_exif(path):
                 lon = _gps_to_deg(g.get('GPSLongitude'), g.get('GPSLongitudeRef'))
                 if lat is not None and lon is not None:
                     out['lat'] = lat; out['lon'] = lon
+    except OSError as e:             # missing, or not a photo: Pillow's error for that is one too
+        logger.warning(f"reading the details failed {path}: {e}")
     except Exception as e:           # each image library raises its own kinds
         logger.warning(f"reading the details failed {path}: {e}", exc_info=True)
     return out
