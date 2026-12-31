@@ -47,9 +47,15 @@ ALSO_HARMLESS = {
     # The correction of an accepted version changes the pixels of an open photo.
     'brighter': ('cv2', 'PIL.Image'),
 }
-READING = re.compile(r'open\w*|\w*imread\w*|connect|read|read_\w+|load|loadtxt|genfromtxt|fromfile'
-                     r'|memmap|stat|lstat|exists|is_file|is_dir|iterdir|r?glob|listdir|scandir'
-                     r'|walk|samefile|urlopen')
+# Names of functions that read or write files. Not `replace`, which dataclasses and texts have too.
+# Accepted limit: another name for one isn't noticed, such as `f = cv2.imread; f(path)` or
+# `from PIL.Image import open as get`.
+OPENING = re.compile(r'open|open_\w+|\w*imread\w*|connect|read|read_\w+|load|loadtxt|genfromtxt'
+                     r'|fromfile|memmap|stat|lstat|exists|is_file|is_dir|iterdir|r?glob|listdir'
+                     r'|scandir|walk|samefile|urlopen'
+                     r'|\w*imwrite\w*|write|write_\w+|writelines|save|savez|savez_compressed'
+                     r'|savetxt|tofile|dump|mkdir|rmdir|touch|unlink|rename|symlink_to'
+                     r'|hardlink_to|chmod')
 
 
 def tree_of(file):
@@ -58,17 +64,25 @@ def tree_of(file):
 
 def imports(file):
     """Everything that a file imports, also inside functions, with its full name: both
-    `from .store import Photo` and `from curator.store import Photo` are `curator.store.Photo`."""
-    found = set()
-    for node in ast.walk(tree_of(file)):
+    `from .store import Photo` and `from curator.store import Photo` are `curator.store.Photo`.
+    Also what it takes from that with a dot: `curator.store` after `import curator`."""
+    tree, found, names = tree_of(file), set(), {}
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            found.update(alias.name for alias in node.names)
+            for alias in node.names:
+                found.add(alias.name)
+                first = alias.name.split('.')[0]      # `import urllib.parse` gives the name urllib
+                names[alias.asname or first] = alias.name if alias.asname else first
         elif isinstance(node, ast.ImportFrom):
             package = file.relative_to(ROOT).parts[:-1]
             of = [*package[:len(package) - node.level + 1]] if node.level else []
             of += [node.module] if node.module else []
-            found.update('.'.join([*of, alias.name]) for alias in node.names)
-    return found
+            for alias in node.names:
+                names[alias.asname or alias.name] = '.'.join([*of, alias.name])
+                found.add(names[alias.asname or alias.name])
+    return found | {f'{names[node.value.id]}.{node.attr}' for node in ast.walk(tree)
+                    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                    and node.value.id in names}
 
 
 def is_part_of(name, modules):
@@ -76,10 +90,38 @@ def is_part_of(name, modules):
 
 
 def calls(tree):
-    """The names of all functions and methods that are called."""
-    functions = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
-    return {f.id if isinstance(f, ast.Name) else f.attr for f in functions
+    """The names of all that is called: `open` for open(…), `.open` for Image.open(…)."""
+    called = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    return {f.id if isinstance(f, ast.Name) else f'.{f.attr}' for f in called
             if isinstance(f, (ast.Name, ast.Attribute))}
+
+
+def functions(module):
+    return {node.name: node for node in tree_of(CORE[module]).body
+            if isinstance(node, ast.FunctionDef)}
+
+
+def opening(code, module):
+    """The calls in `code` that open a file, by their names. A function of the same module can
+    have such a name: what counts is what it calls itself."""
+    return {name for name in calls(code) - set(functions(module))
+            if OPENING.fullmatch(name.lstrip('.'))}
+
+
+def with_what_it_calls(module, function):
+    """{(module, name): code} of a function, and of all functions of `curator/` that it calls."""
+    found, todo = {}, [(module, function)]
+    while todo:
+        module, function = todo.pop()
+        code = functions(module).get(function)
+        if code and (module, function) not in found:
+            found[module, function] = code
+            names = {name.lstrip('.') for name in calls(code)}
+            todo += [(module, name) for name in names]
+            taken = [name.split('.') for name in imports(CORE[module])]
+            todo += [(name[1], name[2]) for name in taken if name[0] == 'curator'
+                     and len(name) == 3 and name[1] in CORE and name[2] in names]
+    return found
 
 
 def listed(names):
@@ -92,7 +134,11 @@ def listed(names):
 def test_only_models_uses_the_network():
     packages = [file.parent for file in ROOT.glob('*/__init__.py')]
     files = [*ROOT.glob('*.py'), *(file for package in packages for file in package.rglob('*.py'))]
-    assert {ROOT / 'photo_curator.py', CORE['models']} <= set(files)
+    expected = {ROOT / 'photo_curator.py', ROOT / 'curator' / 'models.py'}
+    assert expected <= set(files), (
+        f'Not found: {listed(str(file.relative_to(ROOT)) for file in expected - set(files))}. '
+        'This test has to look at the page and at the one module that may use the network. If one '
+        'has moved, correct its path in this test, and check that `files` has all of the app.')
     wrong = {file.relative_to(ROOT).as_posix(): listed(those) for file in files
              if file != CORE['models']
              and (those := {name for name in imports(file) if is_part_of(name, NETWORK)})}
@@ -124,6 +170,11 @@ def test_the_core_imports_neither_flask_nor_the_page(module):
 
 
 def test_every_module_has_a_level():
+    nested = {file.relative_to(ROOT).as_posix() for file in (ROOT / 'curator').rglob('*.py')
+              if file not in CORE.values()}
+    assert not nested, (
+        f'{listed(nested)} is in a subfolder. curator/ stays flat: these tests only know the '
+        'levels of modules directly in it. Move the module to curator/ and give it a level.')
     assert set(LEVELS) == set(CORE), (
         f'Without a level: {listed(set(CORE) - set(LEVELS))}. With a level, but missing in '
         f'curator/: {listed(set(LEVELS) - set(CORE))}. Correct LEVELS in '
@@ -159,35 +210,47 @@ def test_a_deciding_module_imports_nothing_that_reads(module):
 
 @pytest.mark.parametrize('module', DECIDING)
 def test_a_deciding_module_reads_nothing(module):
-    def reading(tree):
-        return {name for name in calls(tree) if READING.fullmatch(name)}
-    wrong = reading(tree_of(CORE[module]))
+    wrong = opening(tree_of(CORE[module]), module)
     # Also not in the functions that it takes from modules that can read.
     for name in ALSO_HARMLESS.get(module, ()):
         if name.startswith('curator.'):
             _, other, function = name.split('.')
-            (code,) = [node for node in tree_of(CORE[other]).body
-                       if isinstance(node, ast.FunctionDef) and node.name == function]
-            wrong |= {f'{call} (in {other}.{function})' for call in reading(code)}
+            assert other in CORE and function in functions(other), (
+                f'ALSO_HARMLESS in tests/test_architecture.py allows {name} in '
+                f'curator/{module}.py, but there is no such function. If it was moved or renamed, '
+                'correct the name there. If it was removed, remove it there.')
+            wrong |= {f'{call} (in {place}.{caller})'
+                      for (place, caller), code in with_what_it_calls(other, function).items()
+                      for call in opening(code, place)}
     assert not wrong, (
         f'curator/{module}.py decides from values only, so that a slider gives a new result at '
         f'once, but calls {listed(wrong)}. It may calculate with its arguments, and open no file '
-        'and no database. Measure in curator/measure.py, faces.py or bodies.py, and pass the '
-        'values.')
+        'and no database, neither to read nor to write. Measure in curator/measure.py, faces.py '
+        'or bodies.py, and pass the values. This test goes by the name of what is called. If '
+        'yours opens nothing, give it another name. A function of the module itself can have any '
+        'name.')
 
 
 # --------------------------------------------------------------------------- #
 #  The page
 # --------------------------------------------------------------------------- #
+def without_comments(script):
+    """Texts in quotes come first, so that `'http://…'` stays. Not exact, as it knows neither
+    regular expressions nor a template inside another one: a comment can be left."""
+    text = r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`"""
+    return re.sub(rf'({text})|//[^\n]*|/\*.*?\*/', lambda m: m[1] or ' ', script, flags=re.S)
+
+
 class Page(HTMLParser):
-    """The page as the browser gets it: `ids` and `steps` of the markup, and its `scripts`."""
+    """The page as the browser gets it: `ids` and `steps` of the markup, its `scripts`, and all of
+    them as one `script` without comments."""
 
     def __init__(self, client):
         super().__init__()
         self.ids, self.steps, self.scripts = set(), set(), []
         self._client, self._in_script = client, False
         self.feed(client.get('/').get_data(as_text=True))
-        self.script = '\n'.join(self.scripts)
+        self.script = without_comments('\n'.join(self.scripts))
 
     def handle_starttag(self, tag, attributes):
         attributes = dict(attributes)
@@ -230,9 +293,15 @@ class Page(HTMLParser):
     def given_to(self, function):
         return set(re.findall(rf"\b{function}\('([\w-]+)'", self.script))
 
+    def texts_after(self, before):
+        """The texts in quotes after `before`, as templates: 'gallery', and w_${k} for both
+        'w_'+k and `w_${k}`."""
+        found = re.findall(before + r"""\s*(['"`])(.*?)\1(?:\s*\+\s*([\w.]+))?""", self.script)
+        return {text + (f'${{{variable}}}' if variable else '') for _, text, variable in found}
+
     def each(self, template):
         """All that a template such as `w_${k}` can be. Nothing if its variable is unknown."""
-        variable = re.search(r'\$\{(\w+)\}', template)
+        variable = re.search(r'\$\{(.*?)\}', template)
         if not variable:
             return {template}
         return {text for value in self.values(variable[1])
@@ -244,34 +313,41 @@ def page(client):
     return Page(client)
 
 
-def test_the_script_parses(page, tmp_path):
+def test_the_script_parses(page):
     node = shutil.which('node')
     if not node:
         if os.environ.get('CI'):                  # set by GitHub: nobody would notice a skip
             pytest.fail("Node is missing, which checks the syntax of the page's script. The "
                         'workflow has to install it, with actions/setup-node.')
         pytest.skip('Node is not installed, so the syntax of the script is not checked')
-    assert page.scripts
+    assert page.scripts, (
+        'The page has no script, so there is nothing to check. Page in tests/test_architecture.py '
+        'finds what is in <script>, and the files that <script src="…"> names. If the page gets '
+        'its script in another way, add that there.')
+    # Limits: each script is checked on its own, and as CommonJS, where `return` outside of a
+    # function is allowed. Not as a file, because Node's message would have its full path.
     for script in page.scripts:
-        file = tmp_path / 'page.cjs'              # .js could also be read as a module
-        file.write_text(script, encoding='utf-8')
-        result = subprocess.run([node, '--check', str(file)], capture_output=True, text=True,
-                                encoding='utf-8')
+        result = subprocess.run([node, '--check', '--input-type=commonjs', '-'], input=script,
+                                capture_output=True, text=True, encoding='utf-8')
         assert result.returncode == 0, (
             "The page's script has a syntax error, so nothing on the page would work. The number "
-            f'after page.cjs is the line in the script:\n{result.stderr}')
+            f'after [stdin] is the line in the script:\n{result.stderr}')
 
 
 def test_every_address_in_the_script_is_a_route(app, page):
-    # '/api/exif?path='+…, '/api/run/'+step, `/api/${kind}/problems`
-    literal = re.compile(r"""(['"`])(/\w(?:[\w/-]|\$\{\w+\})*)(\?[^'"`]*)?\1(?:\s*\+\s*(\w+))?""")
-    found = [(m[2], m[4] if m[4] and not m[3] else None) for m in literal.finditer(page.script)]
-    templates = {path + (f'${{{variable}}}' if variable else '') for path, variable in found}
-    count = sum(path.startswith('/api/') for path, _ in found)
-    assert count == page.script.count('/api/') > 0, (
+    # '/api/exif?path='+…, '/api/run/'+step, `/api/${kind}/problems`. The method isn't checked.
+    literal = re.compile(r"""(['"`])(/api/(?:[\w/-]|\$\{[^{}`]+\})*)(\?[^'"`]*)?\1"""
+                         r"""(?:\s*\+\s*([\w.]+\(?))?""")
+    found = [m[2] + (f'${{{m[4]}}}' if m[4] and not m[3] else '')
+             for m in literal.finditer(page.script)]
+    # A call, such as encodeURIComponent(path), can give anything.
+    templates = {re.sub(r'\$\{[^{}]*\([^{}]*\}', 'any-value', address) for address in found}
+    assert len(found) == page.script.count('/api/') > 0, (
         'The script has an address that this test can\'t read. It can read a text in quotes, with '
         "a query or one variable at the end, such as '/api/run/'+step, and a template with "
-        f'variables, such as `/api/${{kind}}/problems`. It read {listed(templates)}.')
+        f'variables, such as `/api/${{kind}}/problems`. It read {listed(templates)}. Write the '
+        'address in one of these ways. /api/ in a text or a comment can also be the cause: '
+        'write it without the slashes.')
 
     unknown = {template for template in templates if not page.each(template)}
     assert not unknown, (
@@ -282,7 +358,8 @@ def test_every_address_in_the_script_is_a_route(app, page):
     for address in {address for template in templates for address in page.each(template)}:
         methods = routes.allowed_methods(address)
         # A route such as /api/progress/<step> takes any word, but the app knows only some.
-        if not methods or not set(routes.match(address, methods[0])[1].values()) <= set(app.state):
+        known = {*app.state, 'any-value'}
+        if not methods or not set(routes.match(address, methods[0])[1].values()) <= known:
             wrong.add(address)
     allowed = {str(rule) for rule in app.app.url_map.iter_rules()}
     assert not wrong, (
@@ -298,14 +375,14 @@ def test_every_id_in_the_script_exists(page):
     arguments = re.findall(rf'\bgetElementById\(({part}(?:\+{part})*)\)', script)
     assert len(arguments) == script.count('getElementById(') > 0, (
         "The script uses getElementById() in a way that this test can't read. It can read texts "
-        "in single quotes and variables, joined by +, such as getElementById('w_'+k).")
+        "in single quotes and variables, joined by +, such as getElementById('w_'+k). Write it "
+        'like that.')
     templates = {''.join(part.strip("'") if part.startswith("'") else f'${{{part}}}'
                          for part in argument.split('+')) for argument in arguments}
-    selectors = re.findall(r"""\b(?:querySelector(?:All)?|closest|matches)\((['"`])(.*?)\1""",
-                           script)
-    templates.update(name for _, selector in selectors
-                     for name in re.findall(r'#([\w-]+)', selector))
-    templates.update(re.findall(r"\.id===?'([\w-]+)'", script))       # event.target.id
+    # querySelector('#gallery .face'), closest(`#w_${k}`). Not the # in 'a[href="#top"]'.
+    for selector in page.texts_after(r'\b(?:querySelector(?:All)?|closest|matches)\('):
+        selector = re.sub(r'\[[^]]*\]?', '', selector)
+        templates.update(re.findall(r'#((?:[\w-]|\$\{[^}]*\})+)', selector))
 
     unknown = {template for template in templates if not page.each(template)}
     assert not unknown, (
@@ -315,14 +392,18 @@ def test_every_id_in_the_script_exists(page):
     # The script makes some elements itself: `<input id="topn">`, `<b id="wv_${k}">`.
     exist = page.ids | {name for template in re.findall(r'\bid="([^"]+)"', script)
                         if template != '${id}' for name in page.each(template)}
+    # And with `.id='gallery'`, after createElement().
+    exist |= {name for template in page.texts_after(r'\.id\s*=') for name in page.each(template)}
     # And with a function that gets the id: slider=(id,label)=>`<input id="${id}">`.
     for function in re.findall(r'\b(\w+)=\(?id\b[^=]*=>`[^`]*\bid="\$\{id\}"', script):
         exist |= page.given_to(function)
     missing = {name for template in templates for name in page.each(template)} - exist
     assert not missing, (
         f"The page's script looks for elements with the ids {listed(missing)}, which don't exist. "
-        'An id has to be in the markup, or in markup that the script makes, as id="…". Correct '
-        'the id, or remove what uses it.')
+        'Correct the id, or remove what uses it. This test looks at getElementById(), and at #… '
+        'in querySelector(), closest() and matches(). It finds an id in the markup, in markup '
+        'that the script makes, as id="…", and where the script sets it, as .id=\'…\'. If the '
+        'script makes the element in another way, add that to `exist` in this test.')
 
 
 # --------------------------------------------------------------------------- #
@@ -365,10 +446,23 @@ def test_every_path_in_agents_md_exists():
     named = {code for code in re.findall(r'`([^`\n]+)`', prose)
              if re.fullmatch(rf'{file}|[\w.-]+/[\w./-]*|\.[\w.-]+', code)}
     named |= {word for word in commands.split() if re.fullmatch(file, word)}
-    assert {'photo_curator.py', 'curator/', 'pipeline.py', '.env.local'} <= named
+    expected = {'photo_curator.py', 'curator/', 'pipeline.py', '.env.local'}
+    assert expected <= named, (
+        f'This test no longer finds {listed(expected - named)} in AGENTS.md. If AGENTS.md is '
+        'right not to name it any more, choose another path for `expected`: one of each kind. If '
+        'it still has it, in `…` or in a command, correct how this test finds paths.')
     missing = {path for path in named - NOT_TRACKED
                if not (ROOT / path).exists() and not (ROOT / 'curator' / path).exists()}
     assert not missing, (
         f'AGENTS.md names {listed(missing)}, which does not exist. Name a path from the root of '
         'the repository, or a module of curator/ by its file name. If everyone makes it '
         'themselves, add it to NOT_TRACKED in tests/test_architecture.py.')
+
+
+def test_the_linter_has_one_version():
+    places = ('.github/workflows/test.yml', 'AGENTS.md')
+    versions = {place: re.findall(r'\bruff==([\w.]+)', (ROOT / place).read_text(encoding='utf-8'))
+                for place in places}
+    assert all(versions.values()) and len(set(sum(versions.values(), []))) == 1, (
+        f'{places[0]} and {places[1]} have to name the same version of the linter, as '
+        f'ruff==<version>. They name: {versions}.')
