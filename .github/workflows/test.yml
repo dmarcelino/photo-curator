@@ -14,17 +14,18 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.runner }}
+    name: ${{ matrix.runner }}, Python ${{ matrix.python }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # The Python versions the offline bundles run on.
+        # The Python versions the offline bundles run on: 3.9 on a Mac, 3.11 elsewhere.
+        # macOS itself has a workflow of its own, test-macos.yml.
         include:
           - { runner: ubuntu-24.04, python: '3.11' }
+          - { runner: ubuntu-24.04, python: '3.9' }
           - { runner: windows-2025, python: '3.11' }
-          - { runner: macos-15, python: '3.9' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,4 +34,4 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -r requirements-dev.txt -c packaging/constraints.txt
-      - run: python -m pytest
+      - run: python -m pytest -rs

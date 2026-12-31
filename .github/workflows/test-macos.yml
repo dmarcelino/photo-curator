@@ -1,0 +1,32 @@
+name: Tests on macOS
+
+# Not part of test.yml: GitHub often has no macOS runner free. It then cancels the job, and
+# continue-on-error is only documented for a job that fails. This way, the result of "Tests"
+# never depends on it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: macos-15, Python 3.9
+    runs-on: macos-15
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.9'
+      - run: pip install -r requirements-dev.txt -c packaging/constraints.txt
+      - run: python -m pytest -rs
