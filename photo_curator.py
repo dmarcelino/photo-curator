@@ -37,6 +37,7 @@ import threading
 import subprocess
 import uuid
 from collections import deque
+from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
 from dataclasses import asdict
@@ -550,6 +551,25 @@ def _asked_range(data):
 
 
 # --------------------------------------------------------------------------- #
+#  ENDING A STEP
+# --------------------------------------------------------------------------- #
+@contextmanager
+def _ending(step):
+    """Around the work of a step: whatever ends it, it no longer runs afterwards. An error gets
+    into its status. After a Stop, the step has said itself how far it got."""
+    s = state[step]
+    try:
+        yield
+    except Stopped:
+        pass
+    except Exception as e:
+        logger.error(f"{step} failed: {e}", exc_info=True)
+        s['status'] = f"Error: {e}"
+    finally:
+        s['running'] = False
+
+
+# --------------------------------------------------------------------------- #
 #  CULL
 # --------------------------------------------------------------------------- #
 def _badge_for(tier, star):
@@ -687,7 +707,7 @@ def run_cull(folder, strictness, adaptive, rescue_on, selected=None):
               'range': _range_for('cull', folder, selected)})
     _outdate_dedup(folder)
     clock, last_shown = _Clock(), [0.0]
-    try:
+    with _ending('cull'):
         with open_store() as store:
             analysis = Analysis(store, folder, Settings(strictness=strictness, adaptive=adaptive,
                                                         rescue=rescue_on, **s['range']))
@@ -745,13 +765,6 @@ def run_cull(folder, strictness, adaptive, rescue_on, selected=None):
             s['unread'] = list(analysis.problems)
             s['complete'] = True   # full pass finished — survivors are safe to chain
             _say(s, f"Done in {clock.elapsed()} · {summary()}")
-    except Stopped:
-        pass
-    except Exception as e:
-        logger.error(f"cull failed: {e}", exc_info=True)
-        s['status'] = f"Error: {e}"
-    finally:
-        s['running'] = False
 
 
 def _outdate_dedup(folder):
@@ -793,7 +806,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both', selected=None):
     GRID_CAP = 400
     REFRESH_SECS = 1.0
     clock, last_refresh = _Clock(), [0.0]
-    try:
+    with _ending('dedup'):
         with open_store() as store:
             analysis = Analysis(store, folder,
                                 Settings(similarity=threshold, type=ftype or 'all', pairs=pair,
@@ -855,13 +868,6 @@ def run_dedup(folder, threshold, ftype='all', pair='both', selected=None):
             _say(s, f"Done in {clock.elapsed()} · {len(kept)} unique of {len(names)} "
                     f"({len(kept)/len(names)*100:.0f}%) · {len(names) - len(kept)} dupes"
                     f"{no_date}{_changed(analysis)}")
-    except Stopped:
-        pass
-    except Exception as e:
-        logger.error(f"dedup failed: {e}", exc_info=True)
-        s['status'] = f"Error: {e}"
-    finally:
-        s['running'] = False
 
 
 # --------------------------------------------------------------------------- #
@@ -1059,7 +1065,7 @@ def run_rank(folder, ftype='all', pair='both', model=None, selected=None):
                   'range': _range_for('rank', folder, selected)})
         state['excluded'], state['taken_out'] = set(), set()
     clock = _Clock()
-    try:
+    with _ending('rank'):
         with open_store() as store:
             analysis = Analysis(store, folder, Settings(type=ftype or 'all', pairs=pair,
                                                         **s['range']))
@@ -1176,13 +1182,6 @@ def run_rank(folder, ftype='all', pair='both', model=None, selected=None):
             else:
                 _say(s, ('No images to rank' if analysis.settings.type == 'all'
                          else f'No {ftype_label(ftype)} images to rank') + no_date)
-    except Stopped:
-        pass
-    except Exception as e:
-        logger.error(f"rank failed: {e}", exc_info=True)
-        s['status'] = f"Error: {e}"
-    finally:
-        s['running'] = False
 
 
 def _not_searched(count, what):
@@ -1226,7 +1225,7 @@ def run_finish(ranking, names, finder, body_model=None, look_for_brighter=False)
     s, search = state['finish'], ranking['search']
     s.update({'running': True, 'cancel': False, 'progress': 0, 'status': 'Preparing…'})
     clock, found, light = _Clock(), {}, faces.FINDER
-    try:
+    with _ending('finish'):
         with open_store() as store:
             analysis = Analysis(store, ranking['src_folder'], Settings(),
                                 photos={name: ranking['photos'][name] for name in names})
@@ -1305,13 +1304,6 @@ def run_finish(ranking, names, finder, body_model=None, look_for_brighter=False)
                     f"photo{'' if count == 1 else 's'} · elapsed {clock.elapsed()}{gaps}"
                     + (f" · changed since Rank, so run it again: {_files(changed)}"
                        if changed else ''))
-    except Stopped:
-        pass
-    except Exception as e:
-        logger.error(f"finish failed: {e}", exc_info=True)
-        s['status'] = f"Error: {e}"
-    finally:
-        s['running'] = False
 
 
 # --------------------------------------------------------------------------- #
@@ -1385,7 +1377,7 @@ def run_people(folder, entry, model, selected=None):
               'found': {}, 'ignored': {}, 'src_folder': str(folder),
               'range': _range_for('people', folder, selected)})
     clock, found = _Clock(), {}
-    try:
+    with _ending('people'):
         with open_store() as store:
             analysis = Analysis(store, folder, Settings(**s['range']))
             if not _narrow(analysis, s):
@@ -1417,13 +1409,6 @@ def run_people(folder, entry, model, selected=None):
             s['progress'] = 100
             _say(s, f"Done in {clock.elapsed()} · {summary()}{_unread(analysis)}"
                     f"{_changed(analysis)}")
-    except Stopped:
-        pass
-    except Exception as e:
-        logger.error(f"people failed: {e}", exc_info=True)
-        s['status'] = f"Error: {e}"
-    finally:
-        s['running'] = False
 
 
 def _face_url(photo, number):
