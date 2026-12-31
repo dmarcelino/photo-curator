@@ -322,13 +322,16 @@ class Page(HTMLParser):
         if self._in_script:
             self.scripts.append('')
         if self._in_script and 'src' in attributes:
-            self.handle_data(self.text_of(attributes['src']))
+            self.handle_data(self.text_of(attributes['src'], 'text/javascript'))
         if tag == 'link':
-            self.text_of(attributes['href'])
+            self.text_of(attributes['href'], 'text/css')
 
-    def text_of(self, address):
+    def text_of(self, address, kind):
         response = self._client.get(address)
         assert response.status_code == 200, f'The page refers to {address}, which is missing.'
+        assert response.content_type == f'{kind}; charset=utf-8', (
+            f'The app serves {address} as {response.content_type}, not as {kind}, so the browser '
+            'can refuse it. photo_curator.py sets the types with mimetypes.add_type().')
         # A checkout on Windows can have other line endings.
         return response.get_data(as_text=True).replace('\r\n', '\n')
 

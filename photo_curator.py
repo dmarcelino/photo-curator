@@ -36,6 +36,7 @@ import json
 import time
 import hashlib
 import logging
+import mimetypes
 import threading
 import subprocess
 import uuid
@@ -71,6 +72,11 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__, template_folder='web/templates', static_folder='web/static')
+
+# On Windows, Python takes these types from the registry, where another program can have changed
+# them. With `nosniff`, below, the browser refuses a script or a stylesheet of a wrong type.
+mimetypes.add_type('text/javascript', '.js')
+mimetypes.add_type('text/css', '.css')
 
 # macOS reserves port 5000 for the AirPlay Receiver (returns HTTP 403).
 # Default to 5014 ('50mm f/1.4'). Override with PHOTOCURATOR_PORT if needed.

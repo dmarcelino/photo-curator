@@ -13,6 +13,7 @@ the button on the page does, and runs People. That downloads 39 MB.
 import argparse
 import json
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -195,8 +196,24 @@ def check_people(photos):
     assert people['stats']['faces'] == 1, f'People: {people}'
 
 
+def check_page():
+    """The page, and each script and stylesheet that it refers to. The browser refuses one that has
+    another type."""
+    page = get('/').decode('utf-8')
+    assert '<title>Photo Curator v' in page, 'unexpected start page'
+    for tag, attribute, kind in (('script', 'src', 'text/javascript'),
+                                 ('link', 'href', 'text/css')):
+        files = re.findall(rf'<{tag}\b[^>]*\b{attribute}="([^"]+)"', page)
+        assert files, f'The page refers to no {kind}'
+        for file in files:
+            with urllib.request.urlopen(URL + file, timeout=30) as response:      # else an error
+                found = response.headers['Content-Type']
+                assert response.status == 200 and response.read(), f'{file} is empty'
+            assert found == f'{kind}; charset=utf-8', f'{file} is served as {found}, not {kind}'
+
+
 def check(folder, home, photos, output, install_people):
-    assert b'<title>Photo Curator v' in get('/'), 'unexpected start page'
+    check_page()
     support = json.loads(get('/api/shortcuts'))
     assert support['rawpy'], 'RAW support is off'
     assert support['heif'], 'HEIC support is off'

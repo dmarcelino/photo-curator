@@ -64,6 +64,15 @@ def test_origin(client, app, origin, status):
     assert app.state['topn'] == before + (status == 200)
 
 
+@pytest.mark.parametrize('file', ['/static/page.js', '/static/page.css'])
+def test_the_files_of_the_page_are_guarded_too(client, file):
+    answer = client.get(file)
+    assert answer.status_code == 200 and answer.headers['X-Content-Type-Options'] == 'nosniff'
+    assert answer.headers['Cache-Control'] == 'no-cache'     # the browser asks if it has changed
+    for header, value in (('Host', 'evil.example'), ('Origin', 'https://evil.example')):
+        assert client.get(file, headers={header: value}).status_code == 403
+
+
 def test_photos_in_the_chosen_folder_are_served(client, folder):
     assert statuses(client, folder / 'mine.jpg') == {200}
 
