@@ -156,18 +156,23 @@ def test_the_guard_checks_every_request(app):
         f'all routes. Registered now: {listed(for_all_routes)}.')
 
 
+def page_functions():
+    """(its name, its code) of each function of the page's Python, and of what is outside them."""
+    packages = [file.parent for file in ROOT.glob('*/__init__.py') if file.parent.name != 'curator']
+    files = [*ROOT.glob('*.py'), *(file for package in packages for file in package.rglob('*.py'))]
+    return [(getattr(node, 'name', f'line {node.lineno}'), node)
+            for file in files for node in tree_of(file).body]
+
+
 # What may start a thread in the page's Python: the start of every step, and what runs next to any
-# step.
+# step. Accepted limit: another name for Thread, or a class made from it, isn't noticed.
 STARTS_STEPS = 'start_step'
 STARTS_THREADS = {STARTS_STEPS, 'api_dates', 'api_install_people', 'api_export'}
 
 
 def test_only_one_function_starts_steps():
-    packages = [file.parent for file in ROOT.glob('*/__init__.py') if file.parent.name != 'curator']
-    files = [*ROOT.glob('*.py'), *(file for package in packages for file in package.rglob('*.py'))]
-    starting = {getattr(node, 'name', f'line {node.lineno}') for file in files
-                for node in tree_of(file).body
-                if {name.lstrip('.') for name in calls(node)}
+    starting = {name for name, code in page_functions()
+                if {called.lstrip('.') for called in calls(code)}
                 & {'Thread', 'Timer', 'ThreadPoolExecutor'}}
     wrong = starting - STARTS_THREADS
     assert not wrong, (
@@ -180,6 +185,35 @@ def test_only_one_function_starts_steps():
     assert starting == STARTS_THREADS, (
         f'{listed(STARTS_THREADS - starting)} no longer starts a thread. If it was renamed or '
         'removed, correct STARTS_THREADS in tests/test_architecture.py.')
+
+
+# What may write these fields of a step, and what runs next to any step and has its own.
+# start_step() also puts back what claim() returned, which this test can't see.
+WRITES = {'running': {'claim', '_ending'}, 'cancel': {'claim', 'api_stop'}}
+WRITES_ITS_OWN = {'api_dates', 'run_dates', 'api_install_people', 'run_install', 'api_export',
+                  'run_export'}
+
+
+def written(code):
+    """The fields in `s['running'] = …`, `s.update(running=…)` and `s.update({'running': …})`."""
+    for node in ast.walk(code):
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
+            yield getattr(node.slice, 'value', None)
+        elif isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'update':
+            yield from (keyword.arg for keyword in node.keywords)
+            yield from (getattr(key, 'value', None) for given in node.args
+                        if isinstance(given, ast.Dict) for key in given.keys)
+
+
+@pytest.mark.parametrize('field', WRITES)
+def test_only_starting_and_ending_a_step_writes(field):
+    writing = {name for name, code in page_functions() if field in written(code)} - WRITES_ITS_OWN
+    assert writing == WRITES[field], (
+        f'{listed(writing)} writes `{field}`. For a step, only {listed(WRITES[field])} may do that, '
+        'so that all steps start and end in the same way. In the work of a step, raise Stopped or '
+        'an error, or return: _ending() does the rest. Only for something that runs next to any '
+        'step, as an export does, add its function to WRITES_ITS_OWN in tests/test_architecture.py. '
+        'If a function was renamed, correct WRITES there.')
 
 
 # --------------------------------------------------------------------------- #

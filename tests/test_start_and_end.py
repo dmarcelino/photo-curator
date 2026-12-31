@@ -5,7 +5,7 @@ import threading
 
 import pytest
 from fake_faces import face_photo
-from helpers import save, scene
+from helpers import save, scene, wait_until
 from page_helpers import start, wait_until_done
 from step_helpers import STEPS, prepare, session
 
@@ -54,6 +54,29 @@ def test_a_field_says_that_a_step_failed(folder, client, fail, step):
     progress = start(client, step, folder)
     assert progress['status'].startswith('Error')
     assert progress['outcome'] == 'failed'
+
+
+@pytest.mark.parametrize('step', STEPS)
+def test_a_step_that_ends_with_more_than_an_error(folder, client, app, monkeypatch, step):
+    """What isn't an Exception goes on to the thread, but the step has ended too, and failed."""
+    prepare(client, step, folder)
+    run, seen = threading.Thread.run, []
+
+    def broken(*args):
+        raise SystemExit
+
+    def note(thread):
+        try:
+            run(thread)
+        except SystemExit as error:          # pytest would report it
+            seen.append(error)
+    with monkeypatch.context() as patch:
+        patch.setattr(workers, 'for_each', broken)
+        patch.setattr(threading.Thread, 'run', note)
+        assert post(client, step, folder).json == {'ok': True}
+        wait_until(lambda: seen)
+    assert (app.state[step]['running'], app.state[step]['outcome']) == (False, 'failed')
+    assert start(client, step, folder)['outcome'] == 'finished'      # nothing blocks the next one
 
 
 # -------------------------------------------------------------------------------- how it ended
