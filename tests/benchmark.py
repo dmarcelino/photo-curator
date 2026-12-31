@@ -103,7 +103,13 @@ def main():
     sys.path.insert(0, str(args.app.resolve()))
     import photo_curator as app
     logging.disable(logging.INFO)
-    app.THUMB_DIR = Path(tempfile.mkdtemp())      # earlier versions keep signatures there
+    cache = Path(tempfile.mkdtemp())
+    app.THUMB_DIR = cache            # earlier versions keep signatures there
+    try:
+        import curator.paths
+        curator.paths.cache_folder = lambda: cache
+    except ImportError:              # an earlier version of the app
+        pass
     folder, times = str(args.photos.resolve()), {}
     time_dates(args.photos)
 
