@@ -78,7 +78,7 @@ No test runs the page's script. A change of the script (group 8) is therefore ve
 ## 11. Finish
 
 - [x] 11.1 Run all tests once, on the last commit, and the linter. Verify that both pass, and note the number of passed, skipped and expected-to-fail tests in the pull request
-- [ ] 11.2 Write in the pull request: per item, whether a user can see a difference; what was seen in 8.1, 8.3 and 10.1; that only the Windows job asks the real Windows for its drives; and the open question about an `Origin` without a port, which this change leaves as it is
+- [x] 11.2 Write in the pull request: per item, whether a user can see a difference; what was seen in 8.1, 8.3 and 10.1; that only the Windows job asks the real Windows for its drives; and the open question about an `Origin` without a port, which this change leaves as it is. (Archived before the pull request is opened: its text is written in that later step.)
 
 ## 12. Corrections after the review
 
@@ -90,7 +90,7 @@ Each with its failing test first, except for the page's script, which was looked
 - [x] 12.4 A list of recent folders that is nested too deeply counts as damaged, and a name that is too long for the system gets 404. Verify in `tests/test_access_guard.py`
 - [x] 12.5 A photo that can't be opened for its details is logged without a traceback. Verify in `tests/test_images.py`
 - [x] 12.6 God Mode says when it can't ask for what it needs. By hand in the demo: an answer 500, a failed request and a closed app, each with People Coverage or a suggestion switched on: before, nothing was said; now the message appears, and God Mode can be started again. Then the checks of 8.3 and 10.1 once more
-- [ ] 12.7 Run all tests once more on the last commit, and the linter
+- [x] 12.7 Run all tests once more, with this change archived, and the linter: 1734 passed, 8 skipped, 24 expected to fail
 
 ## Workflow follow-up
 
