@@ -150,35 +150,7 @@ Every export goes to a new folder. In Downloads, it has the date: `2026-12-29_Ph
 
 ## Install
 
-### 📦 Offline package for Mac (recommended)
-
-No Python, no terminal, no internet needed — everything is bundled (RAW and HEIC support included).
-
-➡️ **[Download · Apple Silicon](https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Mac-AppleSilicon-Offline-v7.0.zip)** — ~76 MB · M1–M6 · macOS 11+
-
-Unzip, keep the **PhotoCurator** folder together, right-click **"Start Photo Curator.command"** → **Open** (first time only) — your browser opens automatically.
-
-### 📦 Offline package for Windows
-
-Self-contained Python 3.11 and every library included — nothing is installed into Windows.
-
-➡️ **[Download · Windows x64](https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Windows-x64-Offline-v7.0.zip)** — ~86 MB · Windows 10 / 11 (64-bit)
-
-Unzip the folder, keep it together, double-click **"Start Photo Curator.bat"**. SmartScreen may ask once: *More info → Run anyway*.
-
-### 📦 Offline package for Linux
-
-Bundled CPython 3.11 and every library included — no `sudo`, no system Python, nothing installed outside the folder.
-
-➡️ **[Download · Linux x64](https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Linux-x64-Offline-v7.0.tar.gz)** — ~124 MB · x86_64 · glibc 2.28+ (Ubuntu 20.04+, Debian 10+, RHEL/Rocky 8+)
-
-```bash
-tar -xzf PhotoCurator-Linux-x64-Offline-v7.0.tar.gz
-cd PhotoCurator-Linux
-./start-photo-curator.sh
-```
-
-> x86_64 only — ARM (Raspberry Pi, Ampere) and musl distros (Alpine) are not covered by this bundle; run from source there instead.
+Packages of this version are not published yet, so Photo Curator runs from source: get it from this repository with **Code → Download ZIP** or `git clone`, and run the commands below in its folder.
 
 ### 🛠️ Run from source
 
