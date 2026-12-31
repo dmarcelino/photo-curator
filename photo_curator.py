@@ -2572,11 +2572,18 @@ async function godRun(){
   if(isRunning){toast('Stop the current step first.','bad');return;}
   if(datesRefused('cull'))return;
   // Else the user would only find out after Cull and Dedup.
-  if(await checkCoverage()){
+  let coverageMissing,suggestionsMissing;
+  try{
+    coverageMissing=await checkCoverage();
+    suggestionsMissing=!coverageMissing&&await checkSuggestions();
+  }catch{                                    // no connection, or an answer that is not JSON
+    toast("God Mode couldn't be started. Is Photo Curator still running?",'bad');
+    return;}
+  if(coverageMissing){
     activateStep('rank');
     toast('People Coverage needs people recognition, which can\'t be used. Nothing was started.','bad');
     return;}
-  if(await checkSuggestions()){
+  if(suggestionsMissing){
     activateStep('finish');
     toast('The suggestions in Finish need a file that can\'t be used. Nothing was started.','bad');
     return;}
