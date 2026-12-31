@@ -6,12 +6,12 @@ import os
 import shutil
 import sqlite3
 import threading
-import time
 
 import numpy as np
 import pytest
 from fake_faces import PEOPLE, ColourModel, entry, face_photo, finder_entry
 from helpers import blurred, save, scene
+from page_helpers import start
 from PIL import Image, ImageDraw
 
 from curator import faces, images, models, paths, store as saved_data
@@ -32,16 +32,8 @@ def folder(tmp_path):
 
 
 def run(client, folder):
-    """Start People like the page does, and wait for the end. Returns the status."""
-    response = client.post('/api/run/people', json={'folder': str(folder)})
-    assert response.json == {'ok': True}
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        progress = client.get('/api/progress/people').json
-        if not progress['running'] and progress['status'] != 'Idle':
-            return progress
-        time.sleep(0.01)
-    pytest.fail(f'People did not finish: {progress}')
+    """Start People like the page does, and wait for the end. Returns the progress."""
+    return start(client, 'people', folder)
 
 
 def rows(client, **query):
@@ -486,12 +478,7 @@ def test_deleting_face_data_after_rank(folder, client, app, cull, dedup, model):
     cull(folder), dedup(folder)
 
     def ranked():
-        client.post('/api/run/rank', json={'folder': str(folder), 'people_coverage': True})
-        deadline = time.monotonic() + 30
-        while (answer := client.get('/api/progress/rank').json)['running']:
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
-        return answer
+        return start(client, 'rank', folder, people_coverage=True)
     before = ranked()
     assert before['coverage']['applied']
     assert delete(client).status_code == 200

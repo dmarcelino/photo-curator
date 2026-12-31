@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
-from helpers import blurred, raw_photo, save, scene
+from helpers import blurred, raw_photo, save, scene, selected, wait_until
 
 import curator
 import photo_curator
@@ -72,11 +72,6 @@ def as_json(command):
         assert out.isascii()
         return code, json.loads(out)
     return run
-
-
-def selected(document):
-    photos = [p for p in document['photos'] if p['rank']]
-    return [p['name'] for p in sorted(photos, key=lambda p: p['rank'])]
 
 
 def reasons(document):
@@ -375,10 +370,7 @@ def interrupt(tmp_path, during, *args, times=1):
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8',
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0)
     try:
-        deadline = time.monotonic() + 60
-        while not (control / 'ready').exists() and process.poll() is None:
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
+        wait_until(lambda: (control / 'ready').exists() or process.poll() is not None)
         for _ in range(times):
             process.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGINT)
             time.sleep(0.5)

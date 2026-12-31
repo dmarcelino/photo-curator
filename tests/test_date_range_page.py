@@ -4,12 +4,11 @@ uses."""
 import errno
 import json
 import threading
-import time
 
 import pytest
 from fake_faces import face_photo
-from helpers import blurred, raw_photo, save, scene, snapshot
-from page_helpers import names, start
+from helpers import blurred, raw_photo, save, scene, snapshot, wait_until
+from page_helpers import names, start, wait_until_done
 
 import photo_curator
 from curator import cli, dates, images
@@ -49,17 +48,7 @@ def in_folder(folder, *beginnings):
 def read_dates(client, folder):
     """Read the dates like the page does, and wait for the end."""
     assert client.post('/api/dates', json={'folder': str(folder)}).json == {'ok': True}
-    return wait_for_dates(client)
-
-
-def wait_for_dates(client):
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        answer = client.get('/api/progress/dates').json
-        if not answer['running']:
-            return answer
-        time.sleep(0.01)
-    pytest.fail(f'reading the dates did not finish: {answer}')
+    return wait_until_done(client, 'dates')
 
 
 def ranges(client, folder):
@@ -136,10 +125,7 @@ def test_the_progress_and_another_folder_meanwhile(folder, tmp_path, client, app
 
     answer = read_dates(client, tmp_path / 'other')
     go_on.set()
-    deadline = time.monotonic() + 30
-    while first['running']:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
+    wait_until(lambda: not first['running'], first)
     assert first['cancel'] and first['sessions'] == [] and first['done'] == 1
     assert client.get('/api/progress/dates').json == answer
     assert answer['folder'] == str(tmp_path / 'other') and len(answer['sessions']) == 1
@@ -152,7 +138,7 @@ def test_steps_can_run_while_the_dates_are_read(folder, client, held, one_at_a_t
     assert start(client, 'cull', folder)['stats']['images'] == 7
     assert client.get('/api/progress/dates').json['running']
     go_on.set()
-    assert len(wait_for_dates(client)['sessions']) == 2
+    assert len(wait_until_done(client, 'dates')['sessions']) == 2
 
 
 @pytest.mark.parametrize('body', [{}, {'folder': ''}, {'folder': None}, {'folder': ['a']}])
@@ -311,11 +297,7 @@ def test_a_step_can_be_stopped_while_it_reads_the_dates(folder, client, app, mod
     assert status.startswith('Reading when the photos were taken (2/7)')
     client.post(f'/api/stop/{step}')
     go_on.set()
-    deadline = time.monotonic() + 30
-    while client.get(f'/api/progress/{step}').json['running']:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
-    assert client.get(f'/api/progress/{step}').json['status'].startswith('Stopped while reading')
+    assert wait_until_done(client, step)['status'].startswith('Stopped while reading')
     assert shown(client, step) == set() and not app.state[step].get('complete')
 
 

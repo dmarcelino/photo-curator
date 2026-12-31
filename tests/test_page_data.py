@@ -3,10 +3,10 @@ the saved data."""
 
 import os
 import sqlite3
-import time
 
 import pytest
 from helpers import blurred, save, scene
+from page_helpers import wait_until_done
 
 from curator import images, store
 from curator.paths import data_folder
@@ -93,13 +93,8 @@ def test_only_blurry_photos(folder, cull, rank, client, app):
 def run(client, step, folder):
     """The answer to Start, and the status once the step is done."""
     response = client.post(f'/api/run/{step}', json={'folder': str(folder)})
-    deadline = time.monotonic() + 30
-    while response.status_code == 200 and time.monotonic() < deadline:
-        progress = client.get(f'/api/progress/{step}').json
-        if not progress['running'] and progress['status'] != 'Idle':
-            return response, progress['status']
-        time.sleep(0.02)
-    return response, None
+    started = response.status_code == 200
+    return response, wait_until_done(client, step)['status'] if started else None
 
 
 def test_damaged_data_is_mentioned_on_every_step(folder, client):

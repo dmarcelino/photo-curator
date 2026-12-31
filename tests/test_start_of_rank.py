@@ -1,11 +1,10 @@
 """Rank starts, and empties the last ranking, while a request is reading it."""
 
 import threading
-import time
 
 import pytest
 from fake_faces import distant_photos
-from page_helpers import accept_crop, choose, god_mode, names
+from page_helpers import accept_crop, choose, god_mode, names, wait_until_done
 from PIL import Image
 
 from curator import models
@@ -75,11 +74,7 @@ def test_an_export_keeps_the_accepted_crops(ranked, folder, client, export, tmp_
 
 def stopped(client):
     """Whether Rank ended because of Stop."""
-    deadline = time.monotonic() + 30
-    while client.get('/api/progress/rank').json['running']:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
-    return client.get('/api/progress/rank').json['status'].startswith('Stopped')
+    return wait_until_done(client, 'rank')['status'].startswith('Stopped')
 
 
 def test_stop_while_rank_waits_for_a_request(ranked, folder, client, app):

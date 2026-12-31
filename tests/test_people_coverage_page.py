@@ -3,12 +3,11 @@
 import json
 import shutil
 import threading
-import time
 
 import pytest
 from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene
-from page_helpers import choose, names, start, up_to_rank
+from page_helpers import choose, names, start, up_to_rank, wait_until_done
 
 from curator import cli, faces, images, models
 
@@ -159,8 +158,7 @@ def test_the_standard_selection_is_shown_meanwhile(folder, client, app, model, m
     assert page['coverage'] == {'applied': False,
                                 'message': 'People are not taken into account yet.'}
     assert 'not taken into account yet' in page['status'] and 'final' not in page['status']
-    while client.get('/api/progress/rank').json['running']:
-        time.sleep(0.01)
+    wait_until_done(client, 'rank')
 
 
 def test_people_shows_the_same_and_decodes_nothing(folder, client, model, monkeypatch):

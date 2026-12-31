@@ -2,26 +2,32 @@
 reading the answers."""
 
 import io
-import time
 
-import pytest
+from helpers import wait_until
 from PIL import Image
 
 import photo_curator
 from curator import store
 
 
+def wait_until_done(client, step):
+    """Wait for the end of something that runs in the background: a step, `dates`, `export` or
+    `install`. Returns its progress."""
+    progress = {}
+
+    def is_done():
+        progress.update(client.get(f'/api/progress/{step}').json)
+        # Idle: the thread that does it has not begun yet.
+        return not progress['running'] and progress.get('status') != 'Idle'
+    wait_until(is_done, progress)
+    return progress
+
+
 def start(client, step, folder, **options):
     """Run a step like the page does, and wait for the end. Returns the progress."""
     response = client.post(f'/api/run/{step}', json={'folder': str(folder), **options})
     assert response.json == {'ok': True}
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        progress = client.get(f'/api/progress/{step}').json
-        if not progress['running'] and progress['status'] != 'Idle':
-            return progress
-        time.sleep(0.01)
-    pytest.fail(f'{step} did not finish: {progress}')
+    return wait_until_done(client, step)
 
 
 def up_to_rank(client, folder, **options):
@@ -31,9 +37,10 @@ def up_to_rank(client, folder, **options):
 
 
 def god_mode(client, folder, **options):
-    """All steps like God Mode runs them. Finish only looks for crops if they are switched on."""
+    """All steps like God Mode runs them: Finish only if it has something to look for."""
     ranked = up_to_rank(client, folder, **options)
-    return start(client, 'finish', folder) if options.get('suggest_crops') else ranked
+    searches = options.get('suggest_crops') or options.get('suggest_brighter')
+    return start(client, 'finish', folder) if searches else ranked
 
 
 def choose(client, **options):
@@ -47,12 +54,10 @@ def accept_crop(client, folder, name, kind='same', status=200):
 
 
 def wait_for_export(client):
-    for _ in range(2000):
-        progress = client.get('/api/progress/export').json
-        if not progress['running'] and progress.get('result'):
-            return progress['result']
-        time.sleep(0.01)
-    pytest.fail('the export did not finish')
+    """The result of the export that is running."""
+    progress = wait_until_done(client, 'export')
+    assert not progress['status'].startswith('Error'), progress
+    return progress['result']
 
 
 def image(client, url):

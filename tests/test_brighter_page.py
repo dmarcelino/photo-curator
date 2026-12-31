@@ -1,16 +1,16 @@
 """Suggested and accepted brighter versions on the page, with fake models."""
 
-import io
 import json
 import shutil
 from pathlib import Path
 
 import numpy as np
+import page_helpers
 import pytest
 from fake_faces import dark_photo, face_photo
 from helpers import scene, save
-from page_helpers import (brighter_marks as marks, choose, crop_marks, names, photo, restart,
-                          start, up_to_rank, wait_for_export)
+from page_helpers import (accept_crop, brighter_marks as marks, choose, crop_marks, image, names,
+                          photo, restart, start, up_to_rank, wait_for_export)
 from PIL import Image
 
 import photo_curator as app
@@ -30,10 +30,8 @@ def folder(tmp_path, body_model):
 
 
 def god_mode(client, folder, **options):
-    options = {'suggest_brighter': True, **options}
-    ranked = up_to_rank(client, folder, **options)
-    on = options['suggest_brighter'] or options.get('suggest_crops')
-    return start(client, 'finish', folder) if on else ranked
+    """With brighter versions, unless a test switches them off."""
+    return page_helpers.god_mode(client, folder, **{'suggest_brighter': True, **options})
 
 
 def accept(client, folder, name, kind='full', status=200):
@@ -52,16 +50,6 @@ def used(answer, name='dark.png'):
     """The versions of a photo, and which of them is accepted."""
     those = photo(answer, name)['brighter']['versions']
     return [v['kind'] for v in those], [v['kind'] for v in those if v['accepted']]
-
-
-def crop(client, folder, name, kind='same'):
-    return client.post('/api/crop', json={'path': str(folder / name), 'kind': kind}).json
-
-
-def image(client, url):
-    response = client.get(url)
-    assert response.status_code == 200 and response.mimetype == 'image/jpeg'
-    return Image.open(io.BytesIO(response.data))
 
 
 def brightness(img):
@@ -271,7 +259,7 @@ def test_the_pictures(folder, client):
 @pytest.mark.parametrize('kind', ['little', 'full'])
 def test_the_page_shows_what_is_exported(folder, client, tmp_path, kind):
     god_mode(client, folder, suggest_crops=True)
-    crop(client, folder, 'both.png')
+    accept_crop(client, folder, 'both.png')
     answer = accept(client, folder, 'both.png', kind)
     accept(client, folder, 'dark.png')
     one = photo(answer, 'both.png')
@@ -303,13 +291,13 @@ def test_a_crop_does_not_change_how_bright_it_is(folder, client):
     how = app.state['rank']['search']['brighter']['both.png']
     accept(client, folder, 'both.png')
     assert app.state['rank']['brighter']['both.png'] == how
-    answer = crop(client, folder, 'both.png')
+    answer = accept_crop(client, folder, 'both.png')
     assert marks(answer)['both.png'] and crop_marks(answer)['both.png']
     assert app.state['rank']['brighter']['both.png'] == how
-    answer = crop(client, folder, 'both.png', None)
+    answer = accept_crop(client, folder, 'both.png', None)
     assert marks(answer)['both.png'] and not crop_marks(answer)['both.png']
     assert image(client, photo(answer, 'both.png')['accepted_thumb']).size == (1200, 900)
-    crop(client, folder, 'both.png')
+    accept_crop(client, folder, 'both.png')
     answer = accept(client, folder, 'both.png', None)
     assert not marks(answer)['both.png'] and crop_marks(answer)['both.png']
 
@@ -327,8 +315,8 @@ def test_every_change_has_another_address(folder, client):
             assert seen.setdefault(url, data) == data
     look(god_mode(client, folder, suggest_crops=True))
     look(accept(client, folder, 'both.png'))
-    look(crop(client, folder, 'both.png'))
-    look(crop(client, folder, 'both.png', 'vertical'))
+    look(accept_crop(client, folder, 'both.png'))
+    look(accept_crop(client, folder, 'both.png', 'vertical'))
     look(accept(client, folder, 'both.png', 'little'))
     look(accept(client, folder, 'both.png', None))
 

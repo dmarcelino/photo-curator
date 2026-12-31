@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -142,6 +143,15 @@ def snapshot(folder):
         content = p.read_bytes() if p.is_file() else None
         result[p.relative_to(folder).as_posix()] = (info.st_mtime_ns, info.st_mode, content)
     return result
+
+
+def wait_until(ready, about=None, seconds=60):
+    """Wait until `ready()` is true. If that takes too long, the message says what is known
+    `about` it by then."""
+    deadline = time.monotonic() + seconds
+    while not ready():
+        assert time.monotonic() < deadline, f'not ready after {seconds} seconds: {about}'
+        time.sleep(0.01)
 
 
 def names(paths):

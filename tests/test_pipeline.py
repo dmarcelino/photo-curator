@@ -1,10 +1,10 @@
 """What each stage works on: Cull feeds Dedup, and Dedup feeds Rank."""
 
-import time
 from pathlib import Path
 
 import pytest
 from helpers import blurred, names, raw_photo, save, scene
+from page_helpers import start
 
 from curator import images
 from curator.folders import collapse_raw_jpg_pairs, filter_ftype, list_images
@@ -221,15 +221,9 @@ def test_filter_and_pairs_apply_to_dedup_and_rank(tmp_path, dedup, rank, app):
 
 def test_a_full_run_the_way_the_page_does_it(folder, client, app):
     def run(step, **options):
-        response = client.post(f'/api/run/{step}', json={'folder': str(folder), **options})
-        assert response.json == {'ok': True}
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
-            progress = client.get(f'/api/progress/{step}').json
-            if progress['status'].startswith(('Done', 'Error')) and not progress['running']:
-                return progress
-            time.sleep(0.02)
-        pytest.fail(f'{step} did not finish: {progress}')
+        progress = start(client, step, folder, **options)
+        assert progress['status'].startswith(('Done', 'Error'))
+        return progress
 
     result = run('cull', opt=1.0, adaptive=True, rescue=False)
     assert result['progress'] == 100

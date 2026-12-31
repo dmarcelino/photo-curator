@@ -1,10 +1,10 @@
 import functools
 import json
 import logging
-import time
 
 import pytest
 from fake_faces import BodyModel, ColourModel, body_entry, entry, finder_entry
+from page_helpers import wait_for_export
 
 import photo_curator
 from curator import (bodies, cli, crops, export as export_module, faces, models, paths,
@@ -56,7 +56,10 @@ def command(capsys):
     """Run a command with --json. Returns the exit code, the document and the messages."""
     def call(*args):
         capsys.readouterr()
-        code = cli.main(['run', *map(str, args), '--json'])
+        try:
+            code = cli.main(['run', *map(str, args), '--json'])
+        except SystemExit as end:
+            code = end.code
         out, err = capsys.readouterr()
         return code, json.loads(out) if out else None, err
     yield call
@@ -184,12 +187,5 @@ def export(app, client):
             'profile': profile, 'output': str(output), 'topn': topn})
         assert response.json == {'ok': True}
         during()
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
-            progress = client.get('/api/progress/export').json
-            if not progress['running']:
-                assert not progress['status'].startswith('Error')
-                return progress['result']
-            time.sleep(0.01)
-        pytest.fail(f'the export did not finish: {progress}')
+        return wait_for_export(client)
     return run

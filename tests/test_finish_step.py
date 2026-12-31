@@ -7,7 +7,8 @@ import time
 import pytest
 from fake_faces import distant_photo, distant_photos
 from helpers import save, scene
-from page_helpers import choose, crop_marks as marks, names, photo, start, up_to_rank
+from page_helpers import (choose, crop_marks as marks, names, photo, start, up_to_rank,
+                          wait_until_done)
 
 import photo_curator as app
 from curator import bodies, faces, images, models
@@ -42,13 +43,6 @@ def refusal(client, folder, **options):
         'folder': str(folder), 'suggest_crops': True, **options})
     assert response.status_code == 400
     return response.json['error']
-
-
-def wait_until_done(client, step='finish'):
-    deadline = time.monotonic() + 30
-    while client.get(f'/api/progress/{step}').json['running']:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
 
 
 def selection(answer):
@@ -113,7 +107,7 @@ def test_the_selection_stays_the_same(folder, client, held):
     assert during['running'] and not during['crop_suggestions']['complete']
     assert 'Press Start' not in during['not_searched']
     go_on.set()
-    wait_until_done(client)
+    wait_until_done(client, 'finish')
     after = client.get('/api/progress/finish').json
     assert selection(before) == selection(during) == selection(after)
     assert before['removed'] == during['removed'] == after['removed'] == 1
@@ -213,7 +207,7 @@ def test_the_top_n_changes_during_the_search(folder, client, held, body_model):
     assert reached.wait(30)
     choose(client, topn=4)
     go_on.set()
-    wait_until_done(client)
+    wait_until_done(client, 'finish')
     answer = client.get('/api/progress/finish').json
     assert len(answer['photos']) == 4 and not searched(answer)
     assert ' in 3 photos' in answer['status'] and searched(choose(client, topn=3))
@@ -355,7 +349,7 @@ def test_crops_can_be_accepted_during_the_search(folder, client, held, one_at_a_
     assert client.get('/api/progress/finish').json['running']
     assert photo(answer, 'far1.png')['cropped']
     go_on.set()
-    wait_until_done(client)
+    wait_until_done(client, 'finish')
     assert photo(client.get('/api/progress/finish').json, 'far1.png')['cropped']
 
 
@@ -388,7 +382,7 @@ def test_while_the_search_is_running(folder, client, held, body_model):
     # At once, whether or not it has begun.
     assert 'still running' in refusal(client, folder)
     held[1].set()
-    wait_until_done(client)
+    wait_until_done(client, 'finish')
     assert body_model.calls == 2
 
 
@@ -456,7 +450,7 @@ def test_a_search_for_an_earlier_ranking(folder, client, held, tmp_path):
     save(tmp_path / 'other' / 'far1.png', scene(1))
     ranked = start(client, 'rank', tmp_path / 'other')
     go_on.set()
-    wait_until_done(client)
+    wait_until_done(client, 'finish')
     answer = client.get('/api/progress/finish').json
     assert names(answer) == ['far1.png'] and answer['photos'] == ranked['photos']
     assert marks(answer) == {} and not answer['crop_suggestions']['complete']
