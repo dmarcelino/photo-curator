@@ -126,6 +126,10 @@ If the page couldn't use the usual folder for thumbnails, it has a
 thumbnails of faces in it, but the command doesn't know it. If that folder was left
 after a crash, neither can reach it: delete it yourself.
 
+Both delete nothing in a `photocurator_thumbs` that is a link or, on macOS and Linux,
+belongs to another user. The same goes for the folder `faces` in it. They say so, and
+delete the rest of the face data.
+
 ### Body data
 
 If you use crop suggestions, the app looks for faces in the photos of the TOP N, and

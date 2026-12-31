@@ -96,8 +96,16 @@ def folder_problem(folder):
 
 
 def delete_face_thumbnails():
-    """Returns whether there were any."""
-    if not paths.face_folder().exists():
-        return False
-    shutil.rmtree(paths.face_folder())
+    """Returns whether there were any. Raises an OSError, and deletes nothing, if the cache folder
+    or the one in it for faces is a link or belongs to someone else: what is in there can be
+    anything."""
+    faces = paths.face_folder()
+    for folder in (faces.parent, faces):
+        try:
+            paths.check_own(folder)
+        except FileNotFoundError:
+            return False
+        except OSError as e:
+            raise OSError(f'{folder} was left as it is, because {e.strerror or e}') from e
+    shutil.rmtree(faces)
     return True

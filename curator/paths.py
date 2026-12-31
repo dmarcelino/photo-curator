@@ -70,12 +70,20 @@ def prepare_cache_folder():
 
 def _make_private(folder):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = os.lstat(folder)                  # doesn't follow a link, as chmod() would
-    if not stat.S_ISDIR(info.st_mode):
-        raise OSError('it is a link')
-    if info.st_uid != os.getuid():
-        raise OSError('it belongs to another user')
+    check_own(folder)                        # chmod() would follow a link
     os.chmod(folder, 0o700)                  # mkdir() leaves an existing one as it is
+
+
+def check_own(folder):
+    """Raise an OSError if this is not a real folder, or, on a system with user ids, not one of
+    this user. Anyone can put a folder or a link into a shared temporary folder."""
+    info = os.lstat(folder)                  # doesn't follow a link
+    if stat.S_ISLNK(info.st_mode):
+        raise OSError('it is a link')
+    if not stat.S_ISDIR(info.st_mode):
+        raise OSError('it is not a folder')
+    if hasattr(os, 'getuid') and info.st_uid != os.getuid():
+        raise OSError('it belongs to another user')
 
 
 def _remove_at_the_end(folder):

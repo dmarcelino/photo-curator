@@ -12,7 +12,7 @@ import pytest
 from helpers import save, scene, snapshot
 
 from curator import paths
-from curator.folders import folder_problem
+from curator.folders import delete_face_thumbnails, folder_problem
 
 ROOT = Path(__file__).resolve().parent.parent
 THE_REAL_ONE = paths.cache_folder            # before conftest.py puts another one in its place
@@ -278,3 +278,63 @@ def test_the_log_names_a_folder_that_stays(temp, instead, at_the_end, monkeypatc
     (left,) = [p for p in temp.iterdir() if p.is_dir()]
     (entry,) = caplog.records
     assert entry.levelname == 'WARNING' and str(left) in entry.getMessage()
+
+
+# ------------------------------------------------------ deleting the thumbnails of faces
+
+@pytest.fixture
+def usual(temp):
+    """The usual folder with a thumbnail of a photo and one of a face."""
+    (temp / NAME / 'faces').mkdir(parents=True)
+    (temp / NAME / 'photo.jpg').write_bytes(b'photo')
+    (temp / NAME / 'faces' / 'face.jpg').write_bytes(b'face')
+    return temp / NAME
+
+
+def test_only_the_thumbnails_of_faces_are_deleted(usual):
+    assert delete_face_thumbnails() is True
+    assert [p.name for p in usual.iterdir()] == ['photo.jpg']
+    assert delete_face_thumbnails() is False
+
+
+def test_no_thumbnails_to_delete(temp):
+    assert delete_face_thumbnails() is False and list(temp.iterdir()) == []
+
+
+@with_permissions
+@pytest.mark.parametrize('what', [NAME, 'faces'])
+def test_thumbnails_behind_a_link_are_not_deleted(temp, tmp_path, usual, what):
+    """Someone else could have made the link, to have files of this user deleted."""
+    link = usual if what == NAME else usual / 'faces'
+    link.rename(tmp_path / 'mine')
+    link.symlink_to(tmp_path / 'mine')
+    before = snapshot(tmp_path / 'mine')
+    with pytest.raises(OSError, match='it is a link') as raised:
+        delete_face_thumbnails()
+    assert str(link) in str(raised.value)
+    assert snapshot(tmp_path / 'mine') == before and link.is_symlink()
+
+
+@with_permissions
+@pytest.mark.parametrize('what', [NAME, 'faces'])
+def test_thumbnails_in_a_folder_of_another_user_are_not_deleted(usual, monkeypatch, what):
+    theirs, look, before = usual if what == NAME else usual / 'faces', os.lstat, snapshot(usual)
+
+    def lstat(path, **options):
+        info = look(path, **options)
+        if Path(path) != theirs:
+            return info
+        return os.stat_result((*info[:4], info.st_uid + 1, *info[5:10]))
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'lstat', lstat)
+        with pytest.raises(OSError, match='belongs to another user') as raised:
+            delete_face_thumbnails()
+    assert str(theirs) in str(raised.value) and snapshot(usual) == before
+
+
+@with_permissions
+def test_the_page_deletes_the_thumbnails_in_its_new_folder(temp, instead, client):
+    (instead / 'faces').mkdir()
+    (instead / 'faces' / 'face.jpg').write_bytes(b'face')
+    assert client.post('/api/people/delete').json == {'deleted': True, 'damaged': []}
+    assert instead.is_dir() and list(instead.iterdir()) == []

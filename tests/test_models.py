@@ -3,6 +3,7 @@
 import dataclasses
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
@@ -692,6 +693,22 @@ def test_remove(used, command, app):
     assert saved_rows() == before and thumbs.exists()
     code, text = command('models', 'remove', 'people')
     assert code == 0 and 'nothing to delete' in text
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='links need a special permission there')
+def test_remove_does_not_follow_a_link(used, command, tmp_path, monkeypatch, capsys):
+    """Another user of the computer could have put it in place of the cache folder."""
+    link = tmp_path / 'link'
+    link.symlink_to(paths.cache_folder())
+    face = paths.face_folder() / 'face.jpg'
+    monkeypatch.setattr(paths, 'cache_folder', lambda: link)
+    capsys.readouterr()
+    code = cli.main(['models', 'remove', 'people'])
+    out, err = capsys.readouterr()
+    assert code == 1 and out == ''
+    assert 'Deleted: the model files, the face data. Everything else was kept' in err
+    assert f'Not everything could be deleted: {link} was left as it is, because it is a link' in err
+    assert face.read_bytes() == b'a face'
 
 
 def ignored_rows():
