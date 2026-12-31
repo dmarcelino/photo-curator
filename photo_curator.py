@@ -122,7 +122,6 @@ if not HAS_HEIF:
     logger.warning("    pip install pillow-heif")
     logger.warning("then restart Photo Curator.")
     logger.warning("=" * 64)
-paths.cache_folder().mkdir(parents=True, exist_ok=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -4068,5 +4067,6 @@ def api_export():
 
 
 if __name__ == '__main__':
+    paths.cache_folder().mkdir(parents=True, exist_ok=True)
     # Bind to loopback only — never reachable from the local network.
     app.run(host='127.0.0.1', port=PORT, debug=False, threaded=True)
