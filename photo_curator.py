@@ -907,7 +907,6 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
                                          **s['range']))
             if not _narrow(analysis, s):
                 return
-            no_date = _unread(analysis)      # so this step doesn't have them at all
             names = _culled_names(analysis)
             if names is None:
                 names = list(analysis.photos)
@@ -916,7 +915,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
             names, _, _ = decide.without_other_types(names, analysis.settings)
             if not names:
                 _say(s, ('No images' if analysis.settings.type == 'all'
-                         else f'No {ftype_label(ftype)} images to dedup') + no_date)
+                         else f'No {ftype_label(ftype)} images to dedup') + _unread(analysis))
                 return
 
             def path_of(name):
@@ -961,7 +960,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
             s['progress'] = 100
             _say(s, f"Done in {clock.elapsed()} · {len(kept)} unique of {len(names)} "
                     f"({len(kept)/len(names)*100:.0f}%) · {len(names) - len(kept)} dupes"
-                    f"{no_date}{_changed(analysis)}")
+                    f"{_unread(analysis)}{_changed(analysis)}")
 
 
 # --------------------------------------------------------------------------- #
@@ -1156,7 +1155,6 @@ def run_rank(folder, ftype='all', pair='both', model=None):
                                                         **s['range']))
             if not _narrow(analysis, s):
                 return
-            no_date = _unread(analysis)      # so this step doesn't have them at all
             with _accepted_lock:
                 s.update(photos=analysis.photos, crops=store.crops(folder),
                          brighter=store.brighter(folder), kept=store.kept_as_they_are(folder))
@@ -1218,6 +1216,7 @@ def run_rank(folder, ftype='all', pair='both', model=None):
             analysis.rank(names, s['scores'], watch)
             s['complete'] = True
             analysis.rank_others(others, s['left_out'], watch_others)
+            unread = _unread(analysis)       # not later: a photo without faces was read
 
             def watching(text, start):
                 def watch_people(done, total, photo):
@@ -1263,10 +1262,10 @@ def run_rank(folder, ftype='all', pair='both', model=None):
             s['progress'] = 100
             if names or (model and s['left_out']):
                 _say(s, f"Done · ranked {len(s['scores'])} {chain} · elapsed {clock.elapsed()}"
-                        + no_date + gaps + _changed(analysis) + ' · Finish comes next')
+                        + unread + gaps + _changed(analysis) + ' · Finish comes next')
             else:
                 _say(s, ('No images to rank' if analysis.settings.type == 'all'
-                         else f'No {ftype_label(ftype)} images to rank') + no_date)
+                         else f'No {ftype_label(ftype)} images to rank') + unread)
 
 
 def _not_searched(count, what):

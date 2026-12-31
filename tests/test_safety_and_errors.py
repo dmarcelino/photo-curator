@@ -5,10 +5,10 @@ import threading
 
 import pytest
 from helpers import save, scene
-from page_helpers import photo, start, wait_for_export
+from page_helpers import names, photo, start, wait_for_export
 from step_helpers import KnownDefect, contract
 
-from curator import pipeline
+from curator import faces, pipeline
 
 
 @pytest.fixture
@@ -107,12 +107,72 @@ def test_an_origin_with_an_accepted_host(client, app, origin):
 
 # ------------------------------------------------------------------- photos that can't be read
 
-@pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(
-    "REF-009: only Cull and People name the photos that they couldn't read"))
+def damage(folder, *names):
+    for name in names:
+        (folder / name).write_bytes(b'not a photo')
+
+
 @pytest.mark.parametrize('step', ['dedup', 'rank'])
 def test_a_damaged_photo_is_named(folder, client, step):
-    (folder / 'broken.jpg').write_bytes(b'not a photo')
+    damage(folder, 'broken.jpg')
     status = start(client, step, folder)['status']
     assert status.startswith('Done')
-    with contract():
-        assert 'broken.jpg' in status
+    assert "couldn't read 1 file: broken.jpg" in status
+
+
+@pytest.mark.parametrize('step', ['dedup', 'rank'])
+def test_only_three_damaged_photos_are_named(folder, client, step):
+    damage(folder, *(f'broken{n}.jpg' for n in range(5)))
+    assert ("couldn't read 5 files: broken0.jpg, broken1.jpg, broken2.jpg and 2 more"
+            in start(client, step, folder)['status'])
+
+
+def test_a_rank_without_a_readable_photo_names_them(tmp_path, client):
+    folder = tmp_path / 'photos'
+    folder.mkdir()
+    damage(folder, 'x.jpg', 'y.jpg')
+    progress = start(client, 'rank', folder)
+    assert progress['photos'] == []
+    assert progress['status'].startswith('Done · ranked 0 ')
+    assert "couldn't read 2 files: x.jpg, y.jpg" in progress['status']
+
+
+def test_a_rank_with_nothing_to_rank_names_them(folder, client):
+    """It still scores the photos that are left out."""
+    damage(folder, 'broken.jpg')
+    status = start(client, 'rank', folder, ftype='heic')['status']
+    assert status == "No HEIC images to rank · couldn't read 1 file: broken.jpg"
+
+
+@pytest.mark.parametrize('steps', [['dedup'], ['rank'], ['dedup', 'rank']], ids=' then '.join)
+def test_what_cull_could_not_read_is_named_only_there(folder, client, steps):
+    damage(folder, 'broken.jpg')
+    assert "couldn't read 1 file: broken.jpg" in start(client, 'cull', folder)['status']
+    for step in steps:
+        status = start(client, step, folder)['status']
+        assert status.startswith('Done') and "couldn't read" not in status
+
+
+def test_a_photo_without_faces_only_because_of_an_error(folder, client, model, monkeypatch):
+    """It was ranked, so it isn't one that couldn't be read."""
+    damage(folder, 'broken.jpg')
+    measuring = faces.measuring
+
+    def fail_for_b(model):
+        measure = measuring(model)
+
+        def failing(path):
+            if path.name == 'b.jpg':
+                raise ValueError('no faces')
+            return measure(path)
+        return failing
+    monkeypatch.setattr(faces, 'measuring', fail_for_b)
+    progress = start(client, 'rank', folder, people_coverage=True)
+    assert sorted(names(progress)) == ['a.jpg', 'b.jpg', 'c.jpg']
+    assert "couldn't read 1 file: broken.jpg ·" in progress['status']
+    assert "couldn't look for faces in 1 photo ·" in progress['status']
+
+
+@pytest.mark.parametrize('step', ['dedup', 'rank'])
+def test_nothing_is_named_when_all_can_be_read(folder, client, step):
+    assert "couldn't" not in start(client, step, folder)['status']
