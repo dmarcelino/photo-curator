@@ -1,6 +1,6 @@
 # Architecture
 
-Why the code is as it is, what its words mean, and how `curator/` is layered. Where things go is in [AGENTS.md](AGENTS.md), and what the app does is in [openspec/specs](openspec/specs).
+Why the code is as it is, what its words mean, how a step of the page starts and ends, and how `curator/` is layered. Where things go is in [AGENTS.md](AGENTS.md), and what the app does is in [openspec/specs](openspec/specs).
 
 ## Decisions that still hold
 
@@ -31,6 +31,10 @@ Each links to the archived design with the reasons. Those designs are history: w
 - An accepted crop or brighter version is saved with its own numbers, so that later rules don't change it. [suggest-crops], [brighten-dark-faces]
 - Filters in Finish only change what is shown, not the TOP N or the export. [finish-suggestion-filters]
 
+**Steps of the page**
+- Only one of Cull, Dedup, Rank, Finish and People runs at a time, and all of them start and end in the same way. [one-way-to-start] This replaced the refusal of only a search in [add-finish-step] (decision 4), and the two steps at once that [parallel-analysis] accepted as a risk. A missing model still refuses the start, as in [people-coverage] (decision 7), but the step is claimed before the model is loaded.
+- God Mode goes on only after a step that finished. [one-way-to-start] In [add-finish-step] (decision 8), it only stayed in a step that the user stopped.
+
 ## Terms
 
 - **Alike**: how similar faces must be, on average, to count as one person. Not Dedup's `similarity`, which is about photos.
@@ -46,6 +50,26 @@ Each links to the archived design with the reasons. Those designs are history: w
 - **Session**: photos without a long gap between them, one stop of the slider in Cull. Older designs also use the word for the time that the app runs.
 - **Tier**: `sharp`, `soft` or `blurry`, from Cull or set by hand. A blurry photo can't be in the standard selection.
 - **TOP N**: the selected photos, best first, at most N. The setting is `top` in `Settings` and `topn` on the page.
+
+## Starting and ending a step
+
+This is about the page. The command line has no session and doesn't use any of it. The steps are the keys of `NEW_ENTRY` in `photo_curator.py`, which has a function for each that returns its complete entry in `state`. No field of an entry is added later.
+
+`start_step()` starts each of them, in this order:
+1. **Claim.** Under `_run_lock`, refuse with 409 if any step runs. Otherwise remember what the request says, and set `running`, `cancel`, `outcome` and `started_for`. From now on a Stop is kept, and a second start is refused.
+2. **Load the models** that the step needs. If that fails, the claim is taken back, and the last results are as before.
+3. **Empty** the entry, except for the fields of the claim.
+4. **Start the thread**, with the function `run_…` of the step.
+
+`_ending()` is around the work of each `run_…` function. Whatever happens, `outcome` is set and then `running` is false.
+
+`outcome` and `complete` are different facts. `outcome` says how the last run ended (`finished`, `stopped`, `failed`), for the page and God Mode. `complete`, which Cull, Dedup and Rank set themselves, says whether later steps can build on the results. A Cull that found no photo in the selected dates has finished, but isn't complete. A Rank that was stopped while it scored the photos that are left out is complete.
+
+An export, installing the model for People and reading the dates run next to any step. They have their own `running`, and no `outcome`.
+
+Two locks belong to this:
+- `_run_lock` is held while a step is claimed and while face data is deleted, so that neither begins during the other. It is not held while a model is loaded.
+- `_ranking_lock` is held while a request reads the last ranking, and while a start of Rank empties it. So nobody gets a part of each. No other lock is taken while it is held.
 
 ## Levels of `curator/`
 
@@ -74,6 +98,7 @@ Two places are higher than one would expect:
 [finish-suggestion-filters]: openspec/changes/archive/2026-12-30-finish-suggestion-filters/design.md
 [ignore-people]: openspec/changes/archive/2026-12-29-ignore-people/design.md
 [include-small-models]: openspec/changes/archive/2026-12-30-include-small-models/design.md
+[one-way-to-start]: openspec/changes/one-way-to-start-and-end-a-step/design.md
 [parallel-analysis]: openspec/changes/archive/2026-12-28-parallel-analysis/design.md
 [people-coverage]: openspec/changes/archive/2026-12-28-people-coverage/design.md
 [read-only-originals]: openspec/changes/archive/2026-12-27-read-only-originals-and-export-profiles/design.md

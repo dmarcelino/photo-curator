@@ -43,7 +43,7 @@ uv run --no-project --with ruff==0.17.8 ruff check
 - The code has to run on Python 3.9, which the Mac bundle uses. Your `.venv` can be newer.
 - If a measurement gives other values for the same photo, also because of a new library version, raise its version. Otherwise old and new values are mixed. For `CURRENT` in `curator/faces.py`, a new version also makes every face that the user ignored count again, and the app doesn't say so.
 - Cull and Dedup measure sharpness differently on purpose.
-- `photo_curator.py` has separate code for starting and ending each step. The request to stop is one shared route, but each step checks `cancel` itself. If you fix a bug in one, check the others.
+- All steps start in `start_step()` and end in `_ending()`. But each one checks `cancel` and sets `complete` itself: if you fix a bug there in one, check the others.
 - A new data format upgrades the saved data as soon as the app opens it. Set `PHOTOCURATOR_DATA` on such a branch, or your real data is upgraded.
 - A bundle only gets the kinds of file that `copy_app()` in `packaging/build.py` copies. The test suite doesn't notice a missing one.
 
@@ -54,6 +54,6 @@ uv run --no-project --with ruff==0.17.8 ruff check
 4. Moving code, changing behaviour and adding something are separate commits.
 
 ## Documents
-- `ARCHITECTURE.md`: decisions that still hold, terms, and the levels of `curator/`.
+- `ARCHITECTURE.md`: decisions that still hold, terms, how a step starts and ends, and the levels of `curator/`.
 - `openspec/specs/`: what the app does. `README.md`: the manual for users. `SECURITY.md`: threats, what is stored, and how to delete it.
 - `openspec/changes/archive/`: history. A later change may have replaced what an earlier one says.
