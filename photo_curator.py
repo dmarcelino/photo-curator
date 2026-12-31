@@ -2021,6 +2021,7 @@ const DEFAULTS={aesthetic:30,composition:22,technical:20,sharpness:16,color:12};
 let weights={...DEFAULTS};
 const PEOPLE={{ people|tojson }};
 let topn=50, peopleCoverage=false, suggestCrops=false, suggestBrighter=false, rankedFolder=null;   // rankedFolder: what Rank finished with
+let strictness, adaptive, rescue, similarity;   // renderSettings() takes the defaults from the controls
 let alike=PEOPLE.alike, alikeTimer=null, peopleRequest=0, peopleShown=false;
 let peopleFolder=null;   // whose faces are all known, from People or from Rank
 let runFolder=null, runCoverage=false;   // of the step that runs: both can change meanwhile
@@ -2321,7 +2322,16 @@ function renderSettings(){
   document.getElementById('settingsPanel').innerHTML=(currentStep==='cull'?'':'<div class="slider-value" id="datesUsed"></div>')+settingsHTML(currentStep);
   renderDates();
   const opt=document.getElementById('opt'),val=document.getElementById('optVal');
-  if(opt&&val)opt.oninput=()=>{val.textContent=(currentStep==='dedup'||currentStep==='cull')?parseFloat(opt.value).toFixed(2):opt.value;};
+  if(opt){
+    const set=currentStep==='cull'?strictness:similarity;
+    if(set!==undefined)opt.value=set;
+    const keep=()=>{const n=parseFloat(opt.value);if(currentStep==='cull')strictness=n;else similarity=n;val.textContent=n.toFixed(2);};
+    keep();opt.oninput=keep;}
+  if(currentStep==='cull'){
+    const ad=document.getElementById('cAdaptive'),rs=document.getElementById('cRescue');
+    if(adaptive!==undefined){ad.checked=adaptive;rs.checked=rescue;}
+    const keep=()=>{adaptive=ad.checked;rescue=rs.checked;};
+    keep();ad.onchange=rs.onchange=keep;}
   const pm=document.getElementById('pairMode');
   if(pm){pm.value=pairMode;pm.onchange=()=>{pairMode=pm.value;};}
   const al=document.getElementById('alike');
@@ -2483,17 +2493,14 @@ function showRunning(step,f){
 function startStep(step){
   const before=[rankedFolder,culledFolder,peopleFolder];
   showRunning(step,folder);
-  // Settings come from the active step's panel (activateStep switched it first).
-  const opt=document.getElementById('opt');
-  const ad=document.getElementById('cAdaptive'),rs=document.getElementById('cRescue');
   // Carry the Cull file-type filter (RAW only / JPG only) into Dedup & Rank.
   if((step==='dedup'||step==='rank')&&cullType!=='all'){
     const tl=cullType.startsWith('ext:')?cullType.slice(4).toUpperCase():cullType.toUpperCase();
     toast('Continuing with '+tl+' files only — switch the Cull filter to "All types" to include everything','');
   }
   fetch('/api/run/'+step,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({folder,opt:opt?parseFloat(opt.value):0,
-      adaptive:ad?ad.checked:true, rescue:rs?rs.checked:true,
+    body:JSON.stringify({folder,opt:step==='cull'?strictness:step==='dedup'?similarity:0,
+      adaptive:step==='cull'?adaptive:true, rescue:step==='cull'?rescue:true,
       ftype:step==='cull'?'all':cullType,
       pair:step==='cull'?'both':pairMode,
       ...selectedRange(),...chosenOptions()})})
@@ -2509,7 +2516,7 @@ function refuseStep(step,reason,before,busy){
   runningStep=null;[rankedFolder,culledFolder,peopleFolder]=before;setStartBtn(false);
   if(busy)joinStep(busy.running,busy.folder);
   else if(showsRanking(step))activateStep(step);
-  else{                                    // not activateStep(), which resets the settings of the step
+  else{                                    // not activateStep(), which draws the settings of the step anew
     document.getElementById('progressWrap').style.display='none';
     document.getElementById('gallery').innerHTML=emptyHTML(step);
     if(step==='cull'&&folder===culledFolder)renderCullStep(culled);
