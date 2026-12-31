@@ -19,8 +19,9 @@ from helpers import blurred, raw_photo, save, scene
 import curator
 import photo_curator
 from curator import cli, export, images, measure, store
+from curator.paths import data_folder
 from curator.pipeline import DEFAULT_WEIGHTS, Settings
-from curator.store import data_folder, open_store
+from curator.store import open_store
 
 ROOT = Path(__file__).resolve().parent.parent
 

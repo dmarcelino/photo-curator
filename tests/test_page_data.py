@@ -9,7 +9,7 @@ import pytest
 from helpers import blurred, save, scene
 
 from curator import images, store
-from curator.store import data_folder
+from curator.paths import data_folder
 
 
 @pytest.fixture

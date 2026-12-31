@@ -15,13 +15,13 @@ import time
 from collections import Counter
 from dataclasses import asdict
 
-from . import __version__, bodies, dates, faces, folders, images, models
+from . import __version__, bodies, dates, faces, folders, images, models, paths
 from .decide import WITHOUT_DATE, weighted_overall
 from .export import PROFILES, export_photos, output_problem
 from .folders import folder_problem
 from .models import IncludedError, ModelError
 from .pipeline import DEFAULT_WEIGHTS, Settings, run
-from .store import StoreError, damaged_files, data_folder, delete_measured, notice, open_store
+from .store import StoreError, damaged_files, delete_measured, notice, open_store
 from .workers import Stopped
 
 OK, FAILED, MISUSED, INCOMPLETE, INTERRUPTED = 0, 1, 2, 3, 130
@@ -527,10 +527,10 @@ def _checks():
         if notice():
             yield 'Data folder', 'warning', notice()
         else:
-            yield 'Data folder', 'ok', str(data_folder())
+            yield 'Data folder', 'ok', str(paths.data_folder())
     except StoreError as error:
         text = str(error)
-        folder = str(data_folder())
+        folder = str(paths.data_folder())
         yield 'Data folder', 'failed', text if folder in text else f'{folder}: {text}'
     try:
         yield 'People recognition', 'ok', 'installed' if models.is_installed(faces.CURRENT) else (

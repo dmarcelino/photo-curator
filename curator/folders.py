@@ -5,9 +5,8 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-from .export import is_inside
+from . import paths
 from .images import HAS_HEIF, HAS_RAWPY, HEIF_EXTS, RAW_EXTS, is_heif, is_raw
-from .store import data_folder
 
 # Where the page keeps its own files.
 RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
@@ -90,12 +89,12 @@ def folder_problem(folder, cache=THUMB_DIR, recents=RECENTS_FILE):
     write into it if its own cache, settings or data were in there."""
     if not folder:
         return None
-    data = data_folder()
-    if is_inside(data, folder):
+    data = paths.data_folder()
+    if paths.is_inside(data, folder):
         return (f'Photo Curator keeps its own data in {data}, which is in this folder, and it '
                 'never writes to a photo folder. Please choose a more specific folder, or '
                 'another data folder with PHOTOCURATOR_DATA.')
-    if is_inside(cache, folder) or is_inside(recents, folder):
+    if paths.is_inside(cache, folder) or paths.is_inside(recents, folder):
         return ('Photo Curator keeps its own settings or cache in this folder, and it '
                 'never writes to a photo folder. Please choose a more specific folder.')
     return None

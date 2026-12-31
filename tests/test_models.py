@@ -22,7 +22,8 @@ from helpers import save, scene
 from curator import bodies, cli, faces, folders, models, store
 from curator.brighter import Brighter
 from curator.faces import Entry, ModelFile
-from curator.store import data_folder, open_store
+from curator.paths import data_folder
+from curator.store import open_store
 from curator.workers import Stopped
 
 ROOT = Path(__file__).resolve().parent.parent

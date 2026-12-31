@@ -11,8 +11,9 @@ from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene
 
 from curator import cli, dates, decide, faces, images, measure
+from curator.paths import data_folder
 from curator.pipeline import Analysis, Settings, run
-from curator.store import data_folder, open_store
+from curator.store import open_store
 
 DINNER = {'start': '2024-06-01T19:00', 'end': '2024-06-01T22:47'}
 

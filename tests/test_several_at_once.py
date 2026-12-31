@@ -17,8 +17,9 @@ from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene, snapshot
 
 from curator import cli, images, measure, pipeline, workers
+from curator.paths import data_folder
 from curator.pipeline import Analysis, Settings, run
-from curator.store import FILE_NAME, Store, StoreError, data_folder, open_store
+from curator.store import FILE_NAME, Store, StoreError, open_store
 from curator.workers import Stopped, photos_at_once
 
 ROOT = Path(__file__).resolve().parent.parent

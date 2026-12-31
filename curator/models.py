@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .store import data_folder
+from . import paths
 
 # OpenCV's collection of models, always as it was at this commit.
 OPENCV_ZOO = ('https://media.githubusercontent.com/media/opencv/opencv_zoo/'
@@ -58,7 +58,7 @@ class ModelFile:
 
 
 def models_folder():
-    return data_folder() / 'models'
+    return paths.data_folder() / 'models'
 
 
 # --------------------------------------------------------------------------- #

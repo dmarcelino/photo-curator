@@ -15,8 +15,9 @@ from helpers import blurred, save, scene
 from PIL import Image, ImageDraw
 
 from curator import faces, folders, images, models, store as saved_data
+from curator.paths import data_folder
 from curator.pipeline import Analysis, Settings
-from curator.store import Store, StoreError, data_folder, open_store
+from curator.store import Store, StoreError, open_store
 
 
 @pytest.fixture
@@ -417,7 +418,7 @@ def test_ignoring_that_cannot_be_saved(folder, client, model, monkeypatch):
     run(client, folder)
     red = client.get('/api/people').json['people'][0]
     monkeypatch.setattr(saved_data, '_WAIT', 0.1)
-    other = sqlite3.connect(saved_data.data_folder() / saved_data.FILE_NAME, isolation_level=None)
+    other = sqlite3.connect(data_folder() / saved_data.FILE_NAME, isolation_level=None)
     other.execute('BEGIN IMMEDIATE')
     response = ignore(client, *red)
     assert response.status_code == 500 and 'another program' in response.json['error']

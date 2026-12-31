@@ -19,7 +19,8 @@ from test_people_run import selected
 from curator import bodies, cli, faces, images, measure, models
 from curator.brighter import Brighter
 from curator.folders import list_images
-from curator.store import data_folder, open_store
+from curator.paths import data_folder
+from curator.store import open_store
 
 command = test_people_run.command            # the fixture
 

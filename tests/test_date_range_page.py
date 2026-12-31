@@ -12,7 +12,7 @@ from helpers import blurred, raw_photo, save, scene, snapshot
 
 import photo_curator
 from curator import cli, dates, images
-from curator.store import data_folder
+from curator.paths import data_folder
 from test_people_coverage_page import names, start
 
 ALL = {'start': None, 'end': None}
