@@ -2495,6 +2495,7 @@ function showRunning(step,f){
   setStartBtn(true);
   if(step==='people')document.getElementById('sPeople').textContent=0;
 }
+const stepName=step=>step[0].toUpperCase()+step.slice(1);
 function startStep(step){
   const before=[rankedFolder,culledFolder,peopleFolder];
   showRunning(step,folder);
@@ -2509,7 +2510,9 @@ function startStep(step){
       ftype:step==='cull'?'all':cullType,
       pair:step==='cull'?'both':pairMode,
       ...selectedRange(),...chosenOptions()})})
-    .then(r=>r.json().then(d=>({d,busy:r.status===409}))).then(({d,busy})=>{
+    .then(r=>r.json().then(d=>({d,busy:r.status===409})))
+    // No connection, or an error in the app, whose answer is not JSON.
+    .catch(()=>({d:{error:`${godMode?'God Mode stopped, because ':''}${stepName(step)} couldn't be started. Is Photo Curator still running?`}})).then(({d,busy})=>{
       if(busy){refuseStep(step,d.error+(d.folder===folder?'':'. Its folder: '+d.folder),before,d);return;}
       if(d.error){refuseStep(step,d.error,before);return;}
       if(showsRanking(step))optionsSent=true;
@@ -2584,7 +2587,7 @@ async function godRun(){
       if(step==='finish'&&!improve)continue;
       const ended=await new Promise(res=>{ godResolve=res; startStep(step); });
       if(!godAbort&&ended.outcome!=='finished'){
-        const name=step[0].toUpperCase()+step.slice(1);
+        const name=stepName(step);
         godAbort=true;
         toast(ended.outcome==='failed'?`God Mode stopped, because ${name} failed. ${ended.status}`:`God Mode stopped, because ${name} was stopped.`,'bad');}
     }
@@ -2600,8 +2603,24 @@ godBtn.onclick=()=>{
   if(godMode){ godAbort=true; doStop(); toast('Stopping God mode…','bad'); }
   else godRun();
 };
-function poll(step,joined){
-  fetch('/api/progress/'+step).then(r=>r.json()).then(d=>{
+/* The page can't follow the step any more. It may still run: then the next Start is refused, and
+   leads back to it. So nothing counts as done, and what the page shows of it stays. */
+function loseStep(step,joined){
+  const lost='the connection to Photo Curator was lost';
+  toast(godMode?`God Mode stopped, because ${lost} during ${stepName(step)}. Is it still running?`:`${lost[0].toUpperCase()+lost.slice(1)}. Is it still running?`,'bad');
+  document.getElementById('progressText').textContent='The connection was lost.';
+  runningStep=null;setStartBtn(false);
+  if(folder!==runFolder&&!godMode&&(joined||showsRanking(step)))activateStep(step);      // another one is chosen
+  if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
+}
+/* `failed` says how many requests in a row had no usable answer. One alone means little, so it
+   tries twice more, after a longer wait each time. */
+function poll(step,joined,failed=0){
+  fetch('/api/progress/'+step).then(r=>r.json()).catch(()=>null).then(d=>{
+    if(!d){
+      if(failed<2)setTimeout(()=>poll(step,joined,failed+1),1000*(failed+1));
+      else loseStep(step,joined);
+      return;}
     document.getElementById('progressFill').style.width=d.progress+'%';
     document.getElementById('progressText').textContent=d.status;
     if(d.range)sayUsedDates(d.range);
