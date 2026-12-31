@@ -1,10 +1,15 @@
 """Only the app's own page may use the server, and only for chosen folders."""
 
+import ctypes
 import json
+import os
 import re
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from helpers import save, scene
+from page_helpers import start
 
 from curator import paths
 
@@ -99,6 +104,99 @@ def test_other_file_types_are_refused(client, folder, name):
 def test_missing_paths_are_refused(client, folder):
     assert statuses(client, '') == statuses(client, folder) == {404}
     assert statuses(client, folder / 'gone.jpg') == {404}
+
+
+def test_a_path_that_no_file_can_have(client, folder):
+    assert statuses(client, f'{folder}/a\0.jpg') == {404}
+
+
+def test_a_card_that_was_removed(client, app, folder):
+    """The folder is still chosen, but nothing in it is there any more."""
+    (folder / 'mine.jpg').unlink()
+    folder.rmdir()
+    assert statuses(client, folder / 'mine.jpg') == {404}
+
+
+def test_a_defect_is_not_taken_for_a_wrong_path(client, folder, monkeypatch):
+    def defect(path):
+        raise RuntimeError('a defect')
+    monkeypatch.setattr(os.path, 'realpath', defect)
+    monkeypatch.setitem(client.application.config, 'TESTING', True)      # else it is a 500
+    with pytest.raises(RuntimeError):
+        client.get('/api/thumb', query_string={'path': str(folder / 'mine.jpg')})
+
+
+# --------------------------------------------------------------- the recent folders
+
+# What can be in the file if another program wrote it, or if it was damaged.
+@pytest.mark.parametrize('content', [
+    b'', b'no JSON', b'["cut off', b'\xff\xfe\x00', b'null', b'5', b'"/text"', b'{"a": 1}',
+    b'[null, 5, ["x"], {"y": 1}]', b'["with a \\u0000 in it"]'])
+def test_a_damaged_list_of_recent_folders(client, app, folder, outside, monkeypatch, content):
+    monkeypatch.setattr(app, 'detect_sd_cards', lambda: [])
+    paths.recents_file().write_bytes(content)
+    shown = client.get('/api/shortcuts')
+    assert shown.status_code == 200
+    assert all(isinstance(recent, str) for recent in shown.json['recent'])
+    assert statuses(client, folder / 'mine.jpg') == {200}
+    assert statuses(client, folder / 'gone.jpg') == statuses(client, outside) == {404}
+    start(client, 'cull', folder)            # which adds the folder to the list
+    assert client.get('/api/shortcuts').json['recent'][0] == str(folder)
+
+
+def test_a_missing_list_of_recent_folders(client, app, folder):
+    assert not paths.recents_file().exists() and app.load_recents() == []
+    assert statuses(client, folder / 'mine.jpg') == {200}
+
+
+def test_a_list_of_recent_folders_that_cannot_be_used(client, app, folder):
+    """It can neither be read nor written, here because it is a folder."""
+    paths.recents_file().mkdir()
+    assert app.load_recents() == []
+    assert statuses(client, folder / 'mine.jpg') == {200}
+    assert start(client, 'cull', folder)['status'].startswith('Done')
+
+
+def test_a_defect_is_not_taken_for_a_damaged_list(app, monkeypatch):
+    def defect(*args):
+        raise RuntimeError('a defect')
+    paths.recents_file().write_text('[]')
+    monkeypatch.setattr(app.json, 'loads', defect)
+    with pytest.raises(RuntimeError):
+        app.load_recents()
+
+
+# ------------------------------------------------------------------ memory cards
+
+@pytest.fixture
+def windows(app, monkeypatch):
+    """The drives A: (removable, without a card), C: (fixed), D: (DVD), E: (a card) and Z: (in the
+    network), as Windows says it."""
+    kinds = {'A:\\': 2, 'C:\\': 3, 'D:\\': 5, 'E:\\': 2, 'Z:\\': 4}
+    system = SimpleNamespace(GetLogicalDrives=lambda: sum(1 << ord(d[0]) - 65 for d in kinds),
+                             GetDriveTypeW=kinds.__getitem__)
+    monkeypatch.setattr(ctypes, 'windll', SimpleNamespace(kernel32=system), raising=False)
+    monkeypatch.setattr(app, 'os', SimpleNamespace(name='nt'))
+    return system
+
+
+def test_only_drives_that_can_have_a_card(app, windows):
+    assert list(map(str, app._sd_roots())) == ['A:\\', 'C:\\', 'E:\\']
+
+
+def test_never_all_drives(app, windows):
+    """An error is reported, instead of looking for each letter from A to Z: that can take very
+    long."""
+    def defect(letter):
+        raise OSError('a defect')
+    windows.GetDriveTypeW = defect
+    with pytest.raises(OSError):
+        app._sd_roots()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='asks Windows for the drives')
+def test_the_drives_of_this_computer(app):
+    assert Path(os.environ['SystemDrive'] + '\\') in app._sd_roots()
 
 
 def test_security_headers(client):

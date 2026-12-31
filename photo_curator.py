@@ -141,10 +141,7 @@ def _allowed_roots():
     cur = state.get('folder')
     if cur:
         roots.append(cur)
-    try:
-        roots.extend(load_recents())
-    except Exception:
-        pass
+    roots.extend(load_recents())
     out = []
     for r in roots:
         try:
@@ -164,7 +161,7 @@ def _safe_image_path(raw):
         return None
     try:
         real = os.path.realpath(raw)
-    except Exception:
+    except (OSError, ValueError):            # ValueError: no file can have such a path
         return None
     p = Path(real)
     if not p.is_file() or p.suffix.lower() not in IMG_EXTS:
@@ -335,12 +332,13 @@ def thumb_url(image_path):
 
 
 def load_recents():
+    """The paths of the recent folders. An empty list if there is no file, or if it can't be read
+    or has something else in it."""
     try:
-        if paths.recents_file().exists():
-            return json.loads(paths.recents_file().read_text())
-    except Exception:
-        pass
-    return []
+        recents = json.loads(paths.recents_file().read_text())
+    except (OSError, ValueError):            # ValueError: not JSON, or not even text
+        return []
+    return [r for r in recents if isinstance(r, str)] if isinstance(recents, list) else []
 
 
 def save_recent(folder):
@@ -348,7 +346,7 @@ def save_recent(folder):
     recents.insert(0, folder)
     try:
         paths.recents_file().write_text(json.dumps(recents[:8]))
-    except Exception as e:
+    except (OSError, ValueError) as e:
         logger.warning(f"save recents fail: {e}")
 
 
@@ -394,19 +392,15 @@ def _sd_roots():
     """
     roots = []
     if os.name == 'nt':
-        try:
-            import ctypes
-            k32 = ctypes.windll.kernel32
-            mask = k32.GetLogicalDrives()
-            for i in range(26):
-                if not (mask >> i) & 1:
-                    continue
-                letter = '%s:\\' % chr(65 + i)
-                if k32.GetDriveTypeW(letter) in (2, 3):  # removable, fixed
-                    roots.append(Path(letter))
-        except Exception:
-            import string
-            roots = [Path('%s:\\' % L) for L in string.ascii_uppercase]
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        mask = k32.GetLogicalDrives()
+        for i in range(26):
+            if not (mask >> i) & 1:
+                continue
+            letter = '%s:\\' % chr(65 + i)
+            if k32.GetDriveTypeW(letter) in (2, 3):  # removable, fixed
+                roots.append(Path(letter))
     else:
         user = os.environ.get('USER') or os.environ.get('LOGNAME') or ''
         bases = [Path('/Volumes')]
