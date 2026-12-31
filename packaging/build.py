@@ -106,15 +106,35 @@ def write_readme(source, dest, version, newline='\n'):
     dest.write_text(f'{title}\n{rest}', encoding='utf-8', newline=newline)
 
 
-def copy_app(dest):
-    """The start file, and the packages with everything in them. A test compares the result with
-    what git tracks."""
+def app_files():
+    """The start file, and the packages with everything in them."""
     sources = list(ROOT.glob('*.py'))
     for package in PACKAGES:
         for folder, folders, names in os.walk(ROOT / package):
             folders[:] = [name for name in folders if name not in NOT_COPIED]
             sources += [Path(folder, name) for name in names if name not in NOT_COPIED]
-    for source in sorted(sources):
+    return sorted(sources)
+
+
+def check_app_files():
+    """Stop if a file would be published that git doesn't track, such as notes or a file with
+    settings. A source archive has no list to compare with."""
+    if not (ROOT / '.git').exists():
+        return
+    listing = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, check=True,
+                             stdout=subprocess.PIPE)
+    tracked = set(listing.stdout.decode('utf-8').split('\0'))
+    extra = [name for name in (file.relative_to(ROOT).as_posix() for file in app_files())
+             if name not in tracked]
+    if extra:
+        sys.exit("Not built: git doesn't track these files, and they would be in the bundle:\n  "
+                 + '\n  '.join(extra)
+                 + '\nAdd them to git if they are part of the app. Otherwise move them away.')
+
+
+def copy_app(dest):
+    """Copy the app. A test compares the result with the files in git."""
+    for source in app_files():
         target = dest / source.relative_to(ROOT)
         if source.suffix in TEXT:
             write_text(source, target)
@@ -209,6 +229,7 @@ def main():
     args = parser.parse_args()
 
     version = resolve_version(args.version)
+    check_app_files()
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         if args.target == 'source':

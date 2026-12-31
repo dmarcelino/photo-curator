@@ -482,11 +482,20 @@ def test_every_id_in_the_script_exists(page):
 # --------------------------------------------------------------------------- #
 #  The bundles
 # --------------------------------------------------------------------------- #
-def test_a_bundle_gets_every_file_of_the_app(tmp_path):
+@pytest.fixture
+def build():
+    spec = importlib.util.spec_from_file_location('build', ROOT / 'packaging' / 'build.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_bundle_gets_every_file_of_the_app(build, tmp_path):
     if not (ROOT / '.git').exists() or not shutil.which('git'):
         pytest.skip('This is not a git checkout, or git is missing, so there is no list of the '
                     "app's files to compare with")
-    # Also new files that are not added yet, but none that git ignores.
+    # Also new files that are not added yet, but none that git ignores. The build itself refuses
+    # both, see the next test.
     listing = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others',
                               '--exclude-standard'], cwd=ROOT, check=True, stdout=subprocess.PIPE)
     tracked = set(listing.stdout.decode('utf-8').split('\0')) - {''}
@@ -497,9 +506,6 @@ def test_a_bundle_gets_every_file_of_the_app(tmp_path):
     assert {'photo_curator.py', 'curator/store.py', 'web/static/page.js'} <= of_the_app, (
         listed(of_the_app))
 
-    spec = importlib.util.spec_from_file_location('build', ROOT / 'packaging' / 'build.py')
-    build = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(build)
     build.copy_app(tmp_path)
     copied = {file.relative_to(tmp_path).as_posix() for file in tmp_path.rglob('*')
               if file.is_file()}
@@ -514,6 +520,36 @@ def test_a_bundle_gets_every_file_of_the_app(tmp_path):
         return data.replace(b'\r\n', b'\n') if file.suffix in build.TEXT else data
     changed = {name for name in copied if content(tmp_path / name) != content(ROOT / name)}
     assert not changed, f'copy_app() in packaging/build.py changes {listed(changed)}.'
+
+
+@pytest.mark.parametrize('extra, git, stops', [
+    ('web/notes.txt', True, True),
+    ('curator/.env.local', True, True),             # git ignores it
+    ('web/static/.DS_Store', True, False),          # never copied
+    ('web/notes.txt', False, False),                # a source archive: nothing to compare with
+])
+def test_a_build_stops_at_a_file_that_git_does_not_track(build, tmp_path, monkeypatch, extra, git,
+                                                         stops):
+    if not shutil.which('git'):
+        pytest.skip('git is missing')
+    root, built = tmp_path / 'app', tmp_path / 'built.zip'
+    for name in ('photo_curator.py', 'curator/__init__.py', 'web/static/page.js'):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("__version__ = '1.0'\n")
+    (root / '.gitignore').write_text('.env.local\n')
+    if git:
+        subprocess.run(['git', 'init', '--quiet'], cwd=root, check=True)
+        subprocess.run(['git', 'add', '.'], cwd=root, check=True)
+    (root / extra).write_text('private')
+    monkeypatch.setattr(build, 'ROOT', root)
+    monkeypatch.setattr(build, 'build_source', lambda *_: built.write_text('') or built)
+    monkeypatch.setattr('sys.argv', ['build.py', 'source', '--out', str(tmp_path)])
+    if stops:
+        with pytest.raises(SystemExit, match=re.escape(extra)):
+            build.main()
+    else:
+        build.main()
+    assert built.exists() != stops
 
 
 # --------------------------------------------------------------------------- #
