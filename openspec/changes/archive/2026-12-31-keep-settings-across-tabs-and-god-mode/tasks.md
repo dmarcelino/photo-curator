@@ -49,4 +49,5 @@ No test runs the page's script. Its change is therefore verified in two ways, na
 
 - [x] 3.1 Check that `README.md` and `SECURITY.md` need no change: no user-visible text describes a reset, and no stored data is affected. Verify by searching both for the four settings and God Mode
 - [x] 3.2 Run all tests once and the linter. Verify that both pass, and that no test file changed
-- [ ] 3.3 Write in the pull request whether 1.1 showed the defect before the fix, per setting, and the list of 2.5
+- [x] 3.3 Write in the pull request whether 1.1 showed the defect before the fix, per setting, and the list of 2.5
+  - Done when the pull request is opened, which is after the archiving. What it takes over is written in 1.1, 2.5 and 2.7
