@@ -124,16 +124,20 @@ def _security_headers(resp):
 if not HAS_RAWPY:
     logger.warning("=" * 64)
     logger.warning("rawpy is NOT installed — RAW files (CR2/CR3/NEF/ARW/DNG...)")
-    logger.warning("will be IGNORED. Enable RAW support with:")
+    logger.warning("will be IGNORED.")
+    logger.warning("If you run from source, run this in the source folder:")
     logger.warning("    pip install -r requirements.txt -c packaging/constraints.txt")
-    logger.warning("then restart Photo Curator.")
+    logger.warning("then restart Photo Curator. A bundle includes rawpy: if you")
+    logger.warning("use one, download it again.")
     logger.warning("=" * 64)
 if not HAS_HEIF:
     logger.warning("=" * 64)
     logger.warning("pillow-heif is NOT installed — HEIC/HEIF files (iPhone")
-    logger.warning("photos) will be IGNORED. Enable HEIC support with:")
+    logger.warning("photos) will be IGNORED.")
+    logger.warning("If you run from source, run this in the source folder:")
     logger.warning("    pip install -r requirements.txt -c packaging/constraints.txt")
-    logger.warning("then restart Photo Curator.")
+    logger.warning("then restart Photo Curator. A bundle includes pillow-heif: if you")
+    logger.warning("use one, download it again.")
     logger.warning("=" * 64)
 
 

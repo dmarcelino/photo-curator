@@ -440,11 +440,13 @@ function loadShortcuts(){fetch('/api/shortcuts').then(r=>r.json()).then(d=>{
   if(d.rawpy===false)h=`<div style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;`
     +`padding:8px 10px;font-size:11px;line-height:1.5;margin-bottom:6px">⚠️ <b>RAW support off</b> — `
     +`rawpy is not installed, so CR2/NEF/ARW/DNG files are skipped.<br>`
-    +`Run <code>pip install rawpy</code> and restart.</div>`+h;
+    +`From source: run <code>pip install -r requirements.txt -c packaging/constraints.txt</code> in the source folder and restart. `
+    +`With a bundle: download it again.</div>`+h;
   if(d.heif===false)h=`<div style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;`
     +`padding:8px 10px;font-size:11px;line-height:1.5;margin-bottom:6px">⚠️ <b>HEIC support off</b> — `
     +`pillow-heif is not installed, so iPhone .heic files are skipped.<br>`
-    +`Run <code>pip install pillow-heif</code> and restart.</div>`+h;
+    +`From source: run <code>pip install -r requirements.txt -c packaging/constraints.txt</code> in the source folder and restart. `
+    +`With a bundle: download it again.</div>`+h;
   if(!(d.sd||[]).length)h+=`<div style="font-size:11px;color:var(--muted);margin-top:6px">No memory card detected \u2014 insert one (it appears here automatically) or use Browse.</div>`;
   document.getElementById('shortcuts').innerHTML=h;
   document.querySelectorAll('.shortcut').forEach(b=>b.onclick=()=>{chooseFolder(b.dataset.p);document.getElementById('folderInput').value=folder;});});}

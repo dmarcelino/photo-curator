@@ -26,7 +26,8 @@ NEW IN v7.0 — HEIC / iPhone PHOTOS:
   view is served as a transcoded JPEG — the originals are never
   modified.
 - Running from source instead of this bundle? HEIC needs one extra
-  library, pillow-heif. This installs all that the app needs:
+  library, pillow-heif. This installs all that the app needs, if you
+  run it in the source folder:
   pip install -r requirements.txt -c packaging/constraints.txt
   (Without it the app still works and says so in the sidebar.)
 
@@ -38,7 +39,8 @@ RAW SUPPORT (since v6.0):
 - Shooting RAW+JPG? In Cull, use the "All types / RAW only / JPG only"
   filter chips; RAW frames carry a purple RAW tag.
 - Running from source instead of this bundle? RAW needs one extra
-  library, rawpy. This installs all that the app needs:
+  library, rawpy. This installs all that the app needs, if you run it
+  in the source folder:
   pip install -r requirements.txt -c packaging/constraints.txt
   (Without it the app still works, JPEG-only, and says so in the sidebar.)
 
