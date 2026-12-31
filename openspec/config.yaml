@@ -1,32 +1,19 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+# Given to whoever writes any artifact of a change. Only constraints that the code doesn't show.
+context: |
+  Read AGENTS.md and ARCHITECTURE.md first. Archived designs can be outdated: ARCHITECTURE.md says which decisions still hold.
+  The app runs on Python 3.9 and later, on macOS, Windows and Linux.
+  It works offline; only installing a model needs the network. A new runtime dependency needs a reason, and its size in every bundle.
+  The photo folder is read-only: nothing creates, changes, moves or deletes a file in it.
+  Face data is sensitive. Say what is saved about faces, and how the user deletes it.
+  A change of the format of the saved data needs an upgrade that keeps what users have.
+  The page and `python -m curator run` must give the same result. Say what the change means for both.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
-
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+# Added to the instructions for one artifact.
+rules:
+  design:
+    - Name each earlier decision that this design replaces, with its archived change. The tasks then include updating the index of decisions in ARCHITECTURE.md.
+  tasks:
+    - Put moving code before changing it, in tasks of their own.
+    - "For each change of the page, say how it is verified: which test or check by hand, or \"nothing protects this\"."
