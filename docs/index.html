@@ -234,7 +234,6 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:'
 a{color:var(--ink);text-decoration:none}a:hover{color:var(--acc)}
 h1,h2,h3,p{margin:0}
 </style>
-<style>.h6:hover{border-color:var(--ink)}</style>
 </head>
 <body>
 <div style="min-height:100vh;background:var(--bg);color:var(--ink)">
@@ -558,15 +557,11 @@ h1,h2,h3,p{margin:0}
 
     <div style="margin-top:48px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;border:1px solid var(--line);border-radius:16px;background:var(--panel);overflow:hidden">
       <div style="padding:28px">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
-          <h3 style="font-size:20px;font-weight:600;letter-spacing:-0.01em">Run from source</h3>
-          <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink3)">~120 KB</span>
-        </div>
-        <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">For developers, or anyone comfortable with Python. Tiny download; you install the libraries yourself. Python 3.9+ · macOS / Windows / Linux · MIT licensed. RAW and HEIC need <code style="font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--ink)">pip install rawpy pillow-heif</code>.</p>
-        <a href="https://github.com/kotyzap/Photo-Curator/raw/main/photo-curator-7.zip" style="margin-top:22px;display:inline-block;padding:12px 18px;border-radius:10px;border:1px solid var(--ink3);font-weight:600;font-size:15px" class="h6">Download source</a>
+        <h3 style="font-size:20px;font-weight:600;letter-spacing:-0.01em">Run from source</h3>
+        <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">For developers, or anyone comfortable with Python. Get the source code from the repository that this page belongs to, with Code → Download ZIP on GitHub or with git clone; you install the libraries yourself. Python 3.9+ · macOS / Windows / Linux · MIT licensed. RAW and HEIC need <code style="font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--ink)">pip install rawpy pillow-heif</code>.</p>
       </div>
       <pre style="margin:0;padding:28px;background:var(--code);color:#e6e1da;font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.7;overflow:auto"># requires Python 3.9+
-unzip photo-curator-7.zip &amp;&amp; cd photo-curator-7
+# run this in the folder with the source code
 pip install -r requirements.txt
 python photo_curator.py</pre>
     </div>
