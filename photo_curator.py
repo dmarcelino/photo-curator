@@ -27,7 +27,8 @@ photo folder is never written to.
 The page's markup is in web/templates/page.html, its styles and its script are in
 web/static/.
 
-Pure cv2 / numpy / Pillow + Flask. Offline, except for that download. Port 5014.
+Uses cv2, numpy, Pillow and Flask, and for RAW and HEIC photos rawpy and pillow-heif.
+Offline, except for that download. Port 5014.
 """
 
 import os
