@@ -55,6 +55,12 @@ No test runs the page's script. A change of the page is therefore verified in tw
 - [x] 7.2 Run the whole suite and the linter. Verify that `tests/test_start_and_end.py` has no `xfail` left for a second start, a Stop right after Start or the field for a failure, and that the tests that compare the page with the command line (`tests/test_cli.py`, `tests/test_recorded_results.py`) pass unchanged
 - [x] 7.3 Run `openspec validate one-way-to-start-and-end-a-step --strict`. Verify that it passes
 
+## 8. Corrections after a review
+
+- [x] 8.1 When a followed step ends: put the page back if another folder is chosen, for every step; send no options of this page; don't take over People Coverage from its own switch. After a refused Cull or People, show the results that are still there. Verified by the page checks of `tests/test_architecture.py`, and in the demo with two windows in a browser that a script controls. Nothing else protects this
+- [x] 8.2 Add a test that a step also ends as `failed` after something that isn't an `Exception`, and the rule about who writes `running` and `cancel`. Verify that each fails when the code is changed accordingly
+- [x] 8.3 Correct in `README.md` when People can run
+
 ## Workflow follow-up
 
-- Archive the change after it is merged, so that `step-control` becomes a spec and "God Mode ends in Finish" in `finish-step` is updated. The link `[one-way-to-start]` at the end of `ARCHITECTURE.md` then has to point to the archived design.
+- [ ] Archive the change, so that `step-control` becomes a spec and "God Mode ends in Finish" in `finish-step` is updated. Let the link `[one-way-to-start]` at the end of `ARCHITECTURE.md` point to the archived design

@@ -50,7 +50,7 @@ An export, the installation of the model for People and reading the dates of a f
 - **THEN** the download starts, and Cull goes on
 
 ### Requirement: The page follows the running step
-When the app refuses a start because a step runs, the page SHALL open that step, show its progress and its Stop button, and say why nothing was started. It SHALL show the results of the step when it ends, as if it had started the step itself.
+When the app refuses a start because a step runs, the page SHALL open that step, show its progress and its Stop button, and say why nothing was started. When the step ends, it SHALL show the results as the app has them, and SHALL NOT replace the app's options with its own for that. If the step ran for another folder than the one that is chosen on the page, it SHALL instead go back to what belongs to the chosen folder.
 
 #### Scenario: Reloaded page
 - **WHEN** Cull runs, the user reloads the page, chooses the folder and presses Start
@@ -63,7 +63,20 @@ When the app refuses a start because a step runs, the page SHALL open that step,
 
 #### Scenario: The running step ends
 - **WHEN** the page follows a step after a refusal, and the step ends
-- **THEN** the page shows its results and its final status, and the button says Start again
+- **THEN** the page shows its results and its final status, and the button no longer says Stop
+
+#### Scenario: The running step is for another folder
+- **WHEN** the user has chosen one folder and presses Start, while Cull, Dedup, Rank, Finish or People runs for another one
+- **THEN** the page names the other folder and follows the step
+- **AND** when it ends, the page shows nothing of the other folder as if it were of the chosen one
+
+#### Scenario: Other options
+- **WHEN** the app looks for improvements in a TOP 20 with suggestions for crops, and a reloaded page, with its options as at the start, follows the search until it ends
+- **THEN** the page shows the 20 photos with their suggestions, and an export from there exports these 20
+
+#### Scenario: Rank without People Coverage
+- **WHEN** the page follows a Rank that was started without People Coverage
+- **THEN** the People tab doesn't treat the folder as searched for faces, also if People Coverage is on in this page
 
 ### Requirement: How a step ended
 The progress of Cull, Dedup, Rank, Finish and People SHALL say in a field `outcome` how the step ended: `finished` when it ran to its end, `stopped` when it ended because of a request to stop, and `failed` when an error ended it. Before the step has run and while it runs, the field SHALL be `null`. The texts of the status SHALL stay as they are.

@@ -2025,6 +2025,7 @@ let alike=PEOPLE.alike, alikeTimer=null, peopleRequest=0, peopleShown=false;
 let peopleFolder=null;   // whose faces are all known, from People or from Rank
 let runFolder=null, runCoverage=false;   // of the step that runs: both can change meanwhile
 let culled=[], culledFolder=null;        // what Cull showed last, to go back to it
+let optionsSent=true;    // whether the app has the options of this page. Not after following a step of another one
 
 /* theme */
 const tt=document.getElementById('themeToggle');
@@ -2206,7 +2207,7 @@ let selectRequest=0, selecting=Promise.resolve(true);
 /* Sent with every request that needs it, because an earlier one can still be on its way. */
 const chosenOptions=()=>({weights,topn,people_coverage:peopleCoverage,suggest_crops:suggestCrops,suggest_brighter:suggestBrighter,alike});
 function selectAgain(){
-  clearTimeout(weightTimer);weightTimer=null;
+  clearTimeout(weightTimer);weightTimer=null;optionsSent=true;
   const n=++selectRequest;
   return selecting=fetch('/api/weights',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(chosenOptions())})
@@ -2362,7 +2363,10 @@ function activateStep(step){
   setupFilterBar();
   peopleShown=false;
   clearRanking();
-  if(photos.length){renderCullStep(photos);document.getElementById('sImages').textContent=photos.length;}
+  if(photos.length){
+    renderCullStep(photos);document.getElementById('sImages').textContent=photos.length;
+    [['sSharp','sharp'],['sSoft','soft'],['sBlurry','blurry']].forEach(([id,tier])=>{
+      document.getElementById(id).textContent=photos.filter(p=>p.tier===tier).length;});}
   if(step==='people'){if(folder&&folder===peopleFolder)loadPeople();else checkInstall();}
   // Other weights, the slider and the ignored people in People, and marks in Cull can have
   // changed the TOP N since it was last shown.
@@ -2494,30 +2498,38 @@ function startStep(step){
       pair:step==='cull'?'both':pairMode,
       ...selectedRange(),...chosenOptions()})})
     .then(r=>r.json().then(d=>({d,busy:r.status===409}))).then(({d,busy})=>{
-      if(busy){refuseStep(step,d.error+(d.folder===folder?'':'. Its folder: '+d.folder),before);joinStep(d.running,d.folder);return;}
+      if(busy){refuseStep(step,d.error+(d.folder===folder?'':'. Its folder: '+d.folder),before,d);return;}
       if(d.error){refuseStep(step,d.error,before);return;}
+      if(showsRanking(step))optionsSent=true;
       follow(step);});
 }
-function refuseStep(step,reason,before){   /* the run never started, so all results are as before */
+/* The run never started, so all results are as before. `busy` says which step runs instead. */
+function refuseStep(step,reason,before,busy){
   toast(reason,'bad');
   runningStep=null;[rankedFolder,culledFolder,peopleFolder]=before;setStartBtn(false);
-  if(showsRanking(step))activateStep(step);
-  else{
+  if(busy)joinStep(busy.running,busy.folder);
+  else if(showsRanking(step))activateStep(step);
+  else{                                    // not activateStep(), which resets the settings of the step
     document.getElementById('progressWrap').style.display='none';
     document.getElementById('gallery').innerHTML=emptyHTML(step);
-    if(step==='people')checkInstall();}
+    if(step==='cull'&&folder===culledFolder)renderCullStep(culled);
+    if(step==='people'){if(folder===peopleFolder)loadPeople();else checkInstall();}}
   if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
 }
-function follow(step){
+function follow(step,joined=false){
   if(['cull','dedup','rank'].includes(step))finishFilter.clear();          // the ranking is gone
-  setTimeout(()=>poll(step),200);
+  setTimeout(()=>poll(step,joined),200);
 }
 /* This step was running already, for the folder f: it was started before this page was loaded, or
-   in another window. Finish only runs for the folder that is ranked. */
+   in another window. So it has the options of that page, and this one doesn't send its own, as
+   activateStep() would for a folder that is ranked. Finish only runs for the folder that is
+   ranked. */
 function joinStep(step,f){
+  if(showsRanking(step))rankedFolder=null;
   activateStep(step);showRunning(step,f);
+  optionsSent=runCoverage=false;
   if(step==='finish')rankedFolder=f;
-  follow(step);
+  follow(step,true);
 }
 function doStart(){
   if(!folder){toast('Pick a folder first','bad');return;}
@@ -2576,7 +2588,7 @@ godBtn.onclick=()=>{
   if(godMode){ godAbort=true; doStop(); toast('Stopping God mode…','bad'); }
   else godRun();
 };
-function poll(step){
+function poll(step,joined){
   fetch('/api/progress/'+step).then(r=>r.json()).then(d=>{
     document.getElementById('progressFill').style.width=d.progress+'%';
     document.getElementById('progressText').textContent=d.status;
@@ -2588,11 +2600,11 @@ function poll(step){
     if('soft'in st)document.getElementById('sSoft').textContent=st.soft;
     if('groups'in st)document.getElementById('sGroups').textContent=st.groups;
     if('faces'in st)document.getElementById('sFaces').textContent=st.faces;
-    if(step==='people'){if(!d.running)loadPeople();}
+    if(step==='people'){if(!d.running&&!(joined&&folder!==runFolder))loadPeople();}
     else if(showsRanking(step))renderRanking(d);
     else if(step==='cull')renderCullStep(d.photos||[]);
     else renderGallery(d.photos||[]);
-    if(d.running)setTimeout(()=>poll(step),300);
+    if(d.running)setTimeout(()=>poll(step,joined),300);
     else{
       // Finished: keep the summary line visible (full bar + "Done in … · Sharp
       // N (x%) / Soft … / Blurry …") instead of hiding it.
@@ -2601,12 +2613,12 @@ function poll(step){
       if(step==='rank')rankedFolder=d.folder;
       if(step==='cull'){culledFolder=runFolder;culled=photos;}
       setStartBtn(false);
-      if(d.progress===100&&(step==='people'||step==='rank'&&runCoverage))peopleFolder=runFolder;
-      if(showsRanking(step)){
-        showExportControls();
-        if(folder!==runFolder&&!godMode)activateStep(step);    // another one was chosen meanwhile
-        else if(step==='finish')selectAgain();                 // for what was changed just now
-      }
+      if(d.progress===100&&(step==='people'||step==='rank'&&(runCoverage||d.coverage&&d.coverage.applied)))peopleFolder=runFolder;
+      if(showsRanking(step))showExportControls();
+      if(folder!==runFolder&&!godMode&&(joined||showsRanking(step))){      // another one is chosen
+        if(joined)for(const kind in st){const id='s'+kind[0].toUpperCase()+kind.slice(1);document.getElementById(id).textContent=0;}
+        activateStep(step);}
+      else if(step==='finish'&&optionsSent)selectAgain();      // for what was changed just now
       showUsedDates();
       // God mode: let the orchestrator advance to the next step, or stop.
       if(godResolve){const r=godResolve;godResolve=null;r(d);}}
@@ -3401,7 +3413,7 @@ exportBtn.onclick=()=>{
   exportBtn.disabled=true;
   // First what was changed just now, so that the export has the photos on the page.
   (weightTimer?selectAgain():selecting.then(ok=>ok||selectAgain())).then(ok=>ok?fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({profile,output,topn})}).then(r=>r.json()):null)
+    body:JSON.stringify({profile,output,...(optionsSent?{topn}:{})})}).then(r=>r.json()):null)   // else that of the app
     .catch(()=>({error:"The export couldn't be started. Is Photo Curator still running?"})).then(d=>{
       exportBtn.disabled=false;
       if(!d)return;                        // the reason was already shown

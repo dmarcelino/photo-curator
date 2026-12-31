@@ -190,7 +190,7 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 
 ## People
 
-The **People** tab shows who is in which photos of a folder. It is separate from the four steps: it can run at any time, looks at every readable photo in the [dates](#choosing-dates) of Cull, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank, Finish or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
+The **People** tab shows who is in which photos of a folder. It is separate from the four steps: it can run before or after any of them, but not while Cull, Dedup, Rank or Finish runs, and none of them starts while People runs. It looks at every readable photo in the [dates](#choosing-dates) of Cull, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank, Finish or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
 
 - **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window.
 - **In one photo** — people who were not recognised in another photo.

@@ -97,12 +97,13 @@ The refusal is the first thing under the lock, before the range and the options 
 
 ### 7. The page
 
-- **A refused start that names a running step** (`startStep`, `refuseStep`): the page does what `refuseStep` does for the step that was not started (the message, the results as before, God Mode told to stop), then `joinStep` follows the running one: `activateStep(d.running)`, then what `startStep` also does for a step that begins (`showRunning`: `runningStep`, `runFolder = d.folder`, the progress bar, the Stop button), and the existing `poll(d.running)`. The order matters, because `activateStep` hides the progress bar. If the folder is not the chosen one, the message names it. The page recognises the case by the status 409 of the answer.
-- The page's chosen folder is not changed. If it differs from `runFolder`, `poll` already handles that when the step ends.
-- `refuseStep` now also puts back what the page knows about the last Cull and People, not only the ranking. Else a Cull that was refused would look as if its results were gone.
+- **A refused start that names a running step** (`startStep`, `refuseStep`): the page does what `refuseStep` does for the step that was not started (the message, the results as before, God Mode told to stop), but instead of showing the refused step again, `joinStep` follows the running one: `activateStep(d.running)`, then what `startStep` also does for a step that begins (`showRunning`: `runningStep`, `runFolder = d.folder`, the progress bar, the Stop button), and the existing `poll(d.running)`. The order matters, because `activateStep` hides the progress bar. If the folder is not the chosen one, the message names it. The page recognises the case by the status 409 of the answer.
+- The page's chosen folder is not changed. If it differs from `runFolder` when the step ends, `poll` puts the page back with `activateStep`, as it did before only for Rank and Finish. It does that for every step that was followed, and also sets the numbers of that step back to 0. A Cull, Dedup or People that the page started itself still shows its results when another folder was chosen meanwhile, as before.
+- A page that follows a step doesn't send its own options (N, the weights, the switches), neither when it begins to follow nor when the step ends. The answers to `/api/progress` have the selection as the app holds it. Sending them would hide the suggestions that the search has just found, and select another TOP N. `optionsSent` says whether the app has the options of this page. If not, an export leaves out N, so that the app exports what it holds.
+- `refuseStep` now also puts back what the page knows about the last Cull and People, not only the ranking, and shows their results again. Else a Cull that was refused would look as if its results were gone.
 - If the running step is Finish, the page takes its folder as the ranked one, since a search only runs for that. So the TOP N and the export are there when it ends.
-- `runCoverage` can't be known after a reload. The page uses its own switch. The only effect is whether the People tab knows, without being opened again, that Rank has found the faces of the folder.
-- **`poll`** passes `d.outcome` to God Mode when the step ended. It changes nothing else.
+- `runCoverage` can't be known for a step that this page didn't start, so it is off then. Whether Rank has found the faces of the folder follows from its answer: then `coverage` says that it is applied.
+- **`poll`** passes `d.outcome` to God Mode when the step ended.
 - **`godRun`** goes on only if the step's outcome is `finished`. After `failed` it stops and says which step failed, with the status as the reason; the status also stays in the progress line. After `stopped` without the user having stopped God Mode itself, it says that the step was stopped. The message "God mode complete" only appears when every step finished. A stop by the God Mode button and a refused start behave as today.
 
 ### 8. Tests that call a step directly
@@ -116,6 +117,8 @@ Tests that mean "did it succeed" read `outcome`. Tests that check a text keep do
 ### 9. A rule that keeps it so
 
 `tests/test_architecture.py` gets a rule: in the page's Python, `threading.Thread(` appears only in the function that starts a step and in `api_dates`, `api_install_people` and `api_export`. A route that starts a thread of its own fails it, with a message that says where threads may start.
+
+A second rule looks at who writes `running` and `cancel`: for a step only `claim` and `_ending`, and `api_stop` for `cancel`. The functions of an export, the installation and reading dates have their own.
 
 ### Earlier decisions that this replaces
 
@@ -138,8 +141,8 @@ The index of decisions in `ARCHITECTURE.md` gets a line for this change that nam
 - **[A thread that never ends blocks every start]** → As today for the same step's results, but now for all steps. Stop still reaches it, and a restart clears it. Accepted: two steps on one session were worse.
 - **[A client that relied on 400 for Finish gets 409]** → The page is the only known client, and it only reads `error`. The two tests that expect 400 change.
 - **[Tests that reused an entry without emptying it]** → The helper of decision 8 empties it as the app does. The whole suite shows what else relied on the old order.
-- **[A followed step of another folder shows that folder's photos while the page has another one chosen]** → The message names the step and the folder, and when the step ends, `poll` already puts the page back to the chosen folder.
-- **[A page that joins a step has its own options]** → N, the weights and the switches of a reloaded page are the defaults, and the page sends them with its next request, for example when it opens Finish or when a search that it followed ends. Suggestions that were found then only show after they are switched on, without a new search. That is so for every reloaded page today; restoring the options is a separate change.
+- **[A followed step of another folder shows that folder's photos while the page has another one chosen]** → The message names the step and the folder, and when the step ends, `poll` puts the page back to the chosen folder.
+- **[A page that joins a step has its own options]** → N, the weights and the switches of a reloaded page are the defaults. While it follows a step and when the step ends, it shows what the app holds, although its own controls say something else. It sends its options with the next request that has them, for example when the user changes one or opens Rank or Finish. Suggestions that were found then only show after they are switched on, without a new search. That is so for every reloaded page today; restoring the options is a separate change.
 - **[While a model loads, the progress still has the last status]** → The results of the last run are still there too. It only shows on a page that joins in that moment, and ends when the step begins.
 - **[Following needs a press on Start]** → A reloaded page doesn't show a running step by itself. Accepted here; restoring a reloaded page is a separate change.
 
