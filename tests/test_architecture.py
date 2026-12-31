@@ -156,6 +156,32 @@ def test_the_guard_checks_every_request(app):
         f'all routes. Registered now: {listed(for_all_routes)}.')
 
 
+# What may start a thread in the page's Python: the start of every step, and what runs next to any
+# step.
+STARTS_STEPS = 'start_step'
+STARTS_THREADS = {STARTS_STEPS, 'api_dates', 'api_install_people', 'api_export'}
+
+
+def test_only_one_function_starts_steps():
+    packages = [file.parent for file in ROOT.glob('*/__init__.py') if file.parent.name != 'curator']
+    files = [*ROOT.glob('*.py'), *(file for package in packages for file in package.rglob('*.py'))]
+    starting = {getattr(node, 'name', f'line {node.lineno}') for file in files
+                for node in tree_of(file).body
+                if {name.lstrip('.') for name in calls(node)}
+                & {'Thread', 'Timer', 'ThreadPoolExecutor'}}
+    wrong = starting - STARTS_THREADS
+    assert not wrong, (
+        f'{listed(wrong)} starts a thread. In the page, only {listed(STARTS_THREADS)} may do that. '
+        f'A step is started by {STARTS_STEPS}(), for all steps in the same way: it refuses a second '
+        'one, keeps a Stop that comes early, and the step ends in _ending(). Add the step to '
+        'NEW_ENTRY and to _asked(), and let the route call it. Only for something that runs next '
+        'to any step, as an export does, add its function to STARTS_THREADS in '
+        'tests/test_architecture.py.')
+    assert starting == STARTS_THREADS, (
+        f'{listed(STARTS_THREADS - starting)} no longer starts a thread. If it was renamed or '
+        'removed, correct STARTS_THREADS in tests/test_architecture.py.')
+
+
 # --------------------------------------------------------------------------- #
 #  The core
 # --------------------------------------------------------------------------- #
