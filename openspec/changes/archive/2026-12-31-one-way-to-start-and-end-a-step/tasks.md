@@ -63,4 +63,4 @@ No test runs the page's script. A change of the page is therefore verified in tw
 
 ## Workflow follow-up
 
-- [ ] Archive the change, so that `step-control` becomes a spec and "God Mode ends in Finish" in `finish-step` is updated. Let the link `[one-way-to-start]` at the end of `ARCHITECTURE.md` point to the archived design
+- [x] Archive the change, so that `step-control` becomes a spec and "God Mode ends in Finish" in `finish-step` is updated. Let the link `[one-way-to-start]` at the end of `ARCHITECTURE.md` point to the archived design

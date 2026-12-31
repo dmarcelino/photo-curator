@@ -98,7 +98,7 @@ Two places are higher than one would expect:
 [finish-suggestion-filters]: openspec/changes/archive/2026-12-30-finish-suggestion-filters/design.md
 [ignore-people]: openspec/changes/archive/2026-12-29-ignore-people/design.md
 [include-small-models]: openspec/changes/archive/2026-12-30-include-small-models/design.md
-[one-way-to-start]: openspec/changes/one-way-to-start-and-end-a-step/design.md
+[one-way-to-start]: openspec/changes/archive/2026-12-31-one-way-to-start-and-end-a-step/design.md
 [parallel-analysis]: openspec/changes/archive/2026-12-28-parallel-analysis/design.md
 [people-coverage]: openspec/changes/archive/2026-12-28-people-coverage/design.md
 [read-only-originals]: openspec/changes/archive/2026-12-27-read-only-originals-and-export-profiles/design.md

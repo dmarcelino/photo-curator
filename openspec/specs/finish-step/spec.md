@@ -128,7 +128,7 @@ The app SHALL look for improvements only when the user starts this in Finish, or
 - **THEN** Finish offers no search, and the photos can be exported
 
 ### Requirement: God Mode ends in Finish
-After ranking, God Mode SHALL go on to Finish, and look for improvements there if any are switched on. It SHALL NOT accept an improvement or start an export.
+God Mode SHALL go on to the next step only after a step that finished. After a Rank that finished, it SHALL go on to Finish, and look for improvements there if any are switched on. After a step that failed, was stopped, or that the app refused to start, God Mode SHALL stop in that step and say which step it was and why. It SHALL NOT accept an improvement or start an export.
 
 #### Scenario: Without improvements
 - **WHEN** God Mode runs and no improvement is switched on
@@ -149,6 +149,23 @@ After ranking, God Mode SHALL go on to Finish, and look for improvements there i
 #### Scenario: Nothing to rank
 - **WHEN** Rank finds no photo that can be selected
 - **THEN** God Mode ends in Rank, which says so
+
+#### Scenario: A step fails
+- **WHEN** Dedup fails during God Mode, for example because a measurement can't be saved
+- **THEN** God Mode stops in Dedup, starts neither Rank nor the search, and says that Dedup failed and why
+- **AND** it doesn't say that God Mode is complete
+
+#### Scenario: The search fails
+- **WHEN** the search for improvements fails during God Mode
+- **THEN** God Mode says that Finish failed and why, and the TOP N can still be exported
+
+#### Scenario: Another step is running
+- **WHEN** the user starts God Mode on a reloaded page while a step that was started before still runs
+- **THEN** God Mode stops, and the page follows the running step
+
+#### Scenario: Nothing in the selected dates
+- **WHEN** God Mode runs with a range of dates in which no photo was taken
+- **THEN** every step finishes and says so, and God Mode ends in Rank as before
 
 ### Requirement: Remaining time of the search
 While it looks for improvements, the app SHALL say about how long this still takes. It SHALL estimate that from how many photos still have to be measured, including those that need another look for a kind of improvement, and from how long the last of them took. Photos with saved results SHALL NOT count for either. Before enough photos were measured to estimate it, the app SHALL give no remaining time.
