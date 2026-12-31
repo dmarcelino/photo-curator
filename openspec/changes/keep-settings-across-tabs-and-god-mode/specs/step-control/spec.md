@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A step runs with the settings that the user set
-A step that the page starts SHALL run with the settings that the user set on the page: for Cull the strictness, adaptive thresholds and quality rescue, and for Dedup the similarity threshold. Opening another step and coming back SHALL NOT change them, and the controls SHALL show them. God Mode SHALL run Cull and Dedup with them. A setting that the user never changed SHALL have its default. The settings SHALL last as long as the page is open.
+A step that the page starts SHALL run with the settings that the user set on the page: for Cull the strictness, adaptive thresholds and quality rescue, and for Dedup the similarity threshold. Opening another step and coming back SHALL NOT change them, and the controls SHALL show them. God Mode SHALL run Cull and Dedup with them. A setting that the user never changed SHALL have its default. The settings SHALL last until the page is loaded again, which SHALL bring back the defaults.
 
 #### Scenario: Change of tab
 - **WHEN** the user sets strictness 1.3 in Cull, opens Dedup, and opens Cull again
@@ -25,6 +25,10 @@ A step that the page starts SHALL run with the settings that the user set on the
 #### Scenario: Nothing was changed
 - **WHEN** the user starts God Mode without having changed a setting
 - **THEN** Cull runs with strictness 1.0, adaptive thresholds and quality rescue, and Dedup with similarity 0.80
+
+#### Scenario: Back in the browser's history
+- **WHEN** the user sets strictness 1.45 and switches quality rescue off in Cull, opens another address, and goes back, and the browser loads the page again
+- **THEN** Cull shows strictness 1.0 and quality rescue on, and a Cull that is started then runs with these values
 
 #### Scenario: Command line
 - **WHEN** the user set strictness 1.3 on the page, and `python -m curator run` processes a folder without `--strictness`

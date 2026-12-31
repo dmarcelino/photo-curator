@@ -20,7 +20,7 @@ No test runs the page's script. Its change is therefore verified in two ways, na
 
 ## 2. Change: the page keeps the four settings
 
-- [x] 2.1 Add the four variables to the script, without a typed default (design, decisions 1 and 2). Leave `settingsHTML` unchanged. Verify that `tests/test_cli.py::test_the_defaults_and_ranges_are_those_of_the_page` passes unchanged
+- [x] 2.1 Add the four variables to the script, without a typed default (design, decisions 1 and 2). Leave the defaults in `settingsHTML` unchanged. Verify that `tests/test_cli.py::test_the_defaults_and_ranges_are_those_of_the_page` passes unchanged
 - [x] 2.2 In `renderSettings`, after the panel of Cull or Dedup is drawn: give each variable of that step its control's value if it has none, and otherwise set the control and, for a slider, the label `optVal` from the variable (design, decision 2). Verified by hand in 2.5; nothing else protects this
 - [x] 2.3 Let the controls write their variables: `oninput` of `opt` for the strictness in Cull and the similarity in Dedup, and an `onchange` for `cAdaptive` and for `cRescue` (design, decision 3). Verified by hand in 2.5; nothing else protects this
 - [x] 2.4 Let `startStep` send the variables instead of reading the panel, with the same fields and the same values for the other steps as today (design, decision 4). Verify that `tests/test_architecture.py` passes: the script still parses, and its ids and addresses are known
@@ -34,6 +34,16 @@ No test runs the page's script. Its change is therefore verified in two ways, na
     - (f) pictures of both panels at the defaults are identical before and after the fix
     - Also: the settings stay after a start that is refused, with 409 because another window runs Cull, and with 400 (an answer that the script made up). The page reported no script error
 - [x] 2.6 Commit the fix alone. Verify that the commit touches only `photo_curator.py`
+- [x] 2.7 Keep the browser from restoring the four controls: `autocomplete="off"` on both sliders `opt`, on `cAdaptive` and on `cRescue` (design, decision 5), in a commit of its own. Verify by hand in the demo: set strictness 1.45 and quality rescue off in Cull, open `about:blank`, go back, and press Start: the request has what the panel and the label show. Then reload after the same settings: the panel and the request have the defaults
+  - Seen in Chromium, as its headless shell and as the full browser without a window, driven by a script that is not in the repository:
+
+    | Before going back | Cull's panel then, without the attribute | Sent | With the attribute: panel, label and request |
+    |---|---|---|---|
+    | Strictness 1.45, quality rescue off | 1.45 with the label 1.00, rescue off | `opt` 1, `rescue` true | the defaults |
+    | Adaptive thresholds off | off | `adaptive` true | the defaults |
+    | Similarity 0.65, Dedup open | strictness 0.65 with the label 1.00 | `opt` 1 | the defaults |
+    | Three weights 44, Rank open | strictness 1.60 with the label 1.00, adaptive thresholds off | `opt` 1, `adaptive` true | the defaults |
+  - A reload gave the defaults in the panel and in the request, before and after. The checks of 2.5 still hold, and the pictures of both panels are the same as before
 
 ## 3. Finish
 

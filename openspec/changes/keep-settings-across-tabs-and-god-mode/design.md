@@ -53,7 +53,19 @@ The `oninput` of `opt` also writes the variable of the open step (Cull: strictne
 
 The variables always have a value when they are needed: the page draws Cull's panel when it loads, and a Dedup can only be started from its open panel (Start) or right after `activateStep('dedup')` (God Mode). So `startStep` needs no value of its own for a variable that has none, which would be one more place for a default.
 
-### 5. No change in the app or the core
+### 5. The browser doesn't restore these controls
+
+After going back to a page or reloading it, a browser can put the values from before into the controls. It does so after the script has run, and without an `input` or `change` event. Then the panel would show values that the variables don't have, and Start would send others than those shown. Chromium does this after going back in the history. It pairs the values with the controls by their type and order, so a weight of Rank became the strictness of Cull.
+
+So the slider `opt` in both panels, `cAdaptive` and `cRescue` have `autocomplete="off"`. The browser then neither saves nor restores them, and a page that is loaded again, also by going back, starts with the defaults. It is behind `value="…"` and `checked`, because the test in decision 2 reads the attributes before it. A browser that keeps the whole page in memory while the user is away keeps the variables too, so there the user's values stay.
+
+That the attribute works was seen in Chromium. The public sources of Firefox and WebKit (Safari) also leave out a control with this attribute when they save the values; neither was tried.
+
+Alternatives, both on the event `pageshow`:
+- Take the controls into the variables again. Rejected: the restored value can be that of another control.
+- Draw the panel again. Rejected: it also runs when the page comes back from memory, where it would clear the line with the used dates and a date that is typed only in part.
+
+### 6. No change in the app or the core
 
 `_asked` in `photo_curator.py` reads `opt`, `adaptive` and `rescue` as before. `curator/` is not touched.
 
@@ -71,6 +83,7 @@ None. No archived change decided that the settings are reset, and the index of d
 - [No test runs the page's script, so nothing protects the fix from a later change] → It is verified by hand in the demo, and the tasks say exactly how. A browser test of the main path is planned as a separate change and can then cover it.
 - [The two sliders share the id `opt`, so the handler could write the wrong variable] → The handler decides by the open step, as the label already does, and the check by hand sets both values to something other than their defaults.
 - [The label `optVal` could show the default while the slider shows the user's value] → The label is written wherever the control is set (decision 2), and the check by hand looks at both.
+- [A new control could be restored by the browser in the same way] → A comment at `settingsHTML` says why the attribute is there.
 - [A page that joins a step which another window started shows its own values, not those the step runs with] → As today for every other setting; not part of this change.
 
 ## Migration Plan

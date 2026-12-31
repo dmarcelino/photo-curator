@@ -2153,15 +2153,17 @@ function showUsedDates(){
       :differs(used)?`⚠️ The dates were changed after ${name(step)} ran. ${here==='finish'?'Run Rank again':'Press Start'} to use the selected ones.`:'';
   }).catch(()=>{});
 }
-/* settings panels per step */
+/* Settings panels per step. After going back to the page or reloading it, a browser can put earlier
+   values into the controls without an event, even those of another control. `autocomplete="off"`
+   keeps it from doing so: what startStep() sends has to be what these controls show. */
 function settingsHTML(step){
   if(step==='cull') return `<div id="dateBox"></div><div class="wgroup"><label>Strictness <b id="optVal">1.00</b></label>
-      <input type="range" id="opt" min="0.6" max="1.6" step="0.05" value="1.0">
+      <input type="range" id="opt" min="0.6" max="1.6" step="0.05" value="1.0" autocomplete="off">
       <div class="slider-value">Lower = keep more · higher = stricter</div></div>
-      <label class="check"><input type="checkbox" id="cAdaptive" checked> Adaptive thresholds (per folder)</label>
-      <label class="check" style="margin-top:6px"><input type="checkbox" id="cRescue" checked> Quality rescue (protect soft but well-composed)</label>`;
+      <label class="check"><input type="checkbox" id="cAdaptive" checked autocomplete="off"> Adaptive thresholds (per folder)</label>
+      <label class="check" style="margin-top:6px"><input type="checkbox" id="cRescue" checked autocomplete="off"> Quality rescue (protect soft but well-composed)</label>`;
   if(step==='dedup') return `<div class="wgroup"><label>Similarity threshold</label>
-      <input type="range" id="opt" min="0.5" max="0.95" step="0.05" value="0.8">
+      <input type="range" id="opt" min="0.5" max="0.95" step="0.05" value="0.8" autocomplete="off">
       <div class="slider-value">Group when similarity ≥ <b id="optVal">0.80</b> · lower = more aggressive</div></div>
       <div class="wgroup" style="margin-top:10px"><label>RAW+JPG pairs (same frame)</label>
       <select id="pairMode">

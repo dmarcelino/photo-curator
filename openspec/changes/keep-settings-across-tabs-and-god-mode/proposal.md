@@ -18,7 +18,8 @@ In the demo, a browser showed the defect for each of the four settings, after a 
 - **The four settings stay as the user set them** when another step is opened and when the user comes back: strictness, adaptive thresholds and quality rescue in Cull, and the similarity threshold in Dedup. The controls show these values.
 - **God Mode runs Cull and Dedup with these values**, also when the user set the similarity in Dedup first and then started God Mode from another tab.
 - **A step started with Start** runs with what its panel shows, as today. The difference is that the panel now shows the user's values after a change of tab.
-- Not changed: the defaults (strictness 1.0, both switches on, similarity 0.80), the ranges, and what the panel looks like. The values still last only as long as the page is open: a reloaded page starts with the defaults, as today.
+- Not changed: the defaults (strictness 1.0, both switches on, similarity 0.80), the ranges, and what the panel looks like. The values still last only as long as the page is open: a page that is loaded again starts with the defaults.
+- **Going back to the page in the browser's history** shows the defaults too, when the browser loads the page again. Before, the browser could put earlier values into Cull's controls, also those of another control.
 - Not changed: what the page sends. `/api/run/<step>` gets the same fields as today, with the user's values in them.
 - The command line is not affected. `run` takes these four settings from its own options (`--strictness`, `--no-adaptive`, `--no-rescue`, `--similarity`) and never from the page.
 
@@ -33,7 +34,7 @@ None.
 
 ## Impact
 
-- **Code, the page's script** (the string `HTML` in `photo_curator.py`): `renderSettings` and `startStep`, four new variables, and a comment in `refuseStep`. `settingsHTML` keeps the literal defaults.
+- **Code, the page's script** (the string `HTML` in `photo_curator.py`): `renderSettings` and `startStep`, four new variables, and a comment in `refuseStep`. `settingsHTML` keeps the literal defaults, and its four controls get `autocomplete="off"`.
 - **Code, the page's Python and the core** (`curator/`): no change.
 - **API**: no change of a path, a method or a field.
 - **Both front ends**: with the same settings, the page and `run` select the same photos, as before. What changes is that God Mode on the page can now be compared with `run` for other values than the defaults, because it really uses them.
