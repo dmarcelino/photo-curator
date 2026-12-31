@@ -74,10 +74,11 @@ def shown(client, step):
 
 
 @pytest.fixture
-def held(monkeypatch):
+def held(monkeypatch, in_worker):
     """Let reading the second photo wait. Returns (it was reached, go on)."""
     reached, go_on, function = threading.Event(), threading.Event(), dates._read
 
+    @in_worker
     def wait(path):
         if path.name == 'dinner2.png' and not go_on.is_set():
             reached.set()

@@ -1,4 +1,5 @@
 import copy
+import functools
 import time
 
 import pytest
@@ -37,6 +38,27 @@ def client(app):
 def one_at_a_time(monkeypatch):
     """For tests that depend on which photo is being measured."""
     monkeypatch.setattr(workers, 'photos_at_once', lambda: 1)
+
+
+@pytest.fixture
+def in_worker():
+    """Wrap a function that a test puts in place of a reader or a model. The app takes any
+    exception in there for a photo that can't be read, also that of a failed assert. This
+    raises the first one again when the test ends, so the worker has to be done by then."""
+    raised = []
+
+    def wrap(function):
+        @functools.wraps(function)
+        def recording(*args, **options):
+            try:
+                return function(*args, **options)
+            except BaseException as error:
+                raised.append(error)
+                raise
+        return recording
+    yield wrap
+    if raised:
+        raise raised[0]
 
 
 @pytest.fixture

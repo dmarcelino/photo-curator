@@ -28,10 +28,11 @@ def folder(tmp_path, body_model):
 
 
 @pytest.fixture
-def held(monkeypatch, body_model):
+def held(monkeypatch, body_model, in_worker):
     """Let the model for bodies wait. Returns (it was reached, go on)."""
     reached, go_on, load = threading.Event(), threading.Event(), models.load
 
+    @in_worker
     def wait(bgr):
         reached.set()
         assert go_on.wait(30)
