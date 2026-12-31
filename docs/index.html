@@ -386,7 +386,7 @@ h1,h2,h3,p{margin:0}
       <p style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--acc);letter-spacing:0.08em;text-transform:uppercase;margin-bottom:14px">The pipeline</p>
       <h2 style="font-size:clamp(32px,4vw,52px);line-height:1.02;letter-spacing:-0.03em;font-weight:600;text-wrap:balance">Three steps to your best shots, and a fourth to export them.</h2>
     </div>
-    <p style="font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">A long shoot is mostly noise: near-identical frames, blurred misfires, a handful of keepers buried in the middle. Photo Curator does the first pass in seconds per hundred photos, and every decision stays reversible. Nothing is deleted or moved until you say so.</p>
+    <p style="font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">A long shoot is mostly noise: near-identical frames, blurred misfires, a handful of keepers buried in the middle. Photo Curator does the first pass in seconds per hundred photos, and every decision stays reversible. Nothing in your photo folder is ever deleted or moved.</p>
   </div>
 
   <div style="display:grid;gap:16px">
@@ -404,7 +404,7 @@ h1,h2,h3,p{margin:0}
             
               <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>One-click Sharp ⇄ Blurry override on any frame</span></li>
             
-              <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Adjustable strictness; blurry shots move only when you press the button</span></li>
+              <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Adjustable strictness; blurry shots are only labelled, never moved</span></li>
             
           </ul>
         </div>
@@ -516,7 +516,7 @@ h1,h2,h3,p{margin:0}
     <div>
       <p style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--acc);letter-spacing:0.08em;text-transform:uppercase;margin-bottom:14px">Private by architecture</p>
       <h2 style="font-size:clamp(32px,4vw,52px);line-height:1.02;letter-spacing:-0.03em;font-weight:600;text-wrap:balance">Your photos never leave your machine.</h2>
-      <p style="margin-top:18px;font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Not a policy, a design. There is no cloud and nothing to sign into. The app runs a small server bound to <code style="font-family:'JetBrains Mono',monospace;font-size:14px;color:var(--ink)">127.0.0.1</code> and opens a browser tab against it.</p>
+      <p style="margin-top:18px;font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Not a policy, a design. There is no cloud and nothing to sign into. The app runs a small server bound to <code style="font-family:'JetBrains Mono',monospace;font-size:14px;color:var(--ink)">127.0.0.1</code>, and you open it in your browser.</p>
     </div>
     <div style="display:grid;gap:12px">
       
@@ -558,11 +558,11 @@ h1,h2,h3,p{margin:0}
     <div style="margin-top:48px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;border:1px solid var(--line);border-radius:16px;background:var(--panel);overflow:hidden">
       <div style="padding:28px">
         <h3 style="font-size:20px;font-weight:600;letter-spacing:-0.01em">Run from source</h3>
-        <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">For developers, or anyone comfortable with Python. Get the source code from the repository that this page belongs to, with Code → Download ZIP on GitHub or with git clone; you install the libraries yourself. This version is a fork: the link “Original project” at the bottom of this page leads to a different version, not to this source code. Python 3.9+ · macOS / Windows / Linux · MIT licensed. RAW and HEIC need <code style="font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--ink)">pip install rawpy pillow-heif</code>.</p>
+        <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">For developers, or anyone comfortable with Python. Get the source code from the repository that this page belongs to, with Code → Download ZIP on GitHub or with git clone; you install the libraries yourself. This version is a fork: the link “Original project” at the bottom of this page leads to a different version, not to this source code. Tested with Python 3.9 and 3.11 · macOS / Windows / Linux · MIT licensed. RAW and HEIC need <code style="font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--ink)">pip install rawpy pillow-heif</code>.</p>
       </div>
-      <pre style="margin:0;padding:28px;background:var(--code);color:#e6e1da;font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.7;overflow:auto"># requires Python 3.9+
+      <pre style="margin:0;padding:28px;background:var(--code);color:#e6e1da;font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.7;overflow:auto"># tested with Python 3.9 and 3.11
 # run this in the folder with the source code
-pip install -r requirements.txt
+pip install -r requirements.txt -c packaging/constraints.txt
 python photo_curator.py</pre>
     </div>
     <p style="margin-top:24px;font-size:14px;color:var(--ink3);line-height:1.6;max-width:70ch">Photo Curator runs on port 5014 (“50mm f/1.4”) because macOS reserves port 5000 for AirPlay.</p>
