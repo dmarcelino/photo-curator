@@ -1,5 +1,6 @@
 # Everything needed to run the tests:
 #   pip install -r requirements-dev.txt -c packaging/constraints.txt
 #   pytest
+# The test of the page in a browser needs more: see requirements-browser.txt.
 -r requirements.txt
 pytest==8.4.2   # the last pytest for Python 3.9

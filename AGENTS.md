@@ -33,6 +33,7 @@ They need a `.venv` with `requirements.txt` installed, and those for the tests a
 ```sh
 # one test file, or without its name all tests (a few minutes)
 uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q tests/test_decide.py
+uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py  # in a browser: the file says how to install it
 # the linter
 uv run --no-project --with ruff==0.17.8 ruff check
 # the command line: lists the best photos of the folder PHOTOS
@@ -50,11 +51,10 @@ uv run --no-project --with ruff==0.17.8 ruff check
 
 ## Done means
 1. Tests for the changed part pass, then all tests and the linter.
-2. No test runs the page's script: they only check its syntax, addresses and ids. So try a change of the page in the demo, and say what you checked.
+2. After a change of the page, run `tests/browser_smoke.py`. It runs the page's script in Chromium: the settings and God Mode up to an accepted crop and the export, a second start, a step that fails, a start without an answer, and a lost connection. The normal tests don't include it and only check the script's syntax, addresses and ids. Try what it doesn't cover in the demo, and say what you checked.
 3. If behaviour changed, the spec in `openspec/specs/` says so. `README.md` and `SECURITY.md` change only if users or stored data are affected.
 4. Moving code, changing behaviour and adding something are separate commits.
 
 ## Documents
 - `ARCHITECTURE.md`: decisions that still hold, terms, the files of the page, how a step starts and ends, and the levels of `curator/`.
-- `openspec/specs/`: what the app does. `README.md`: the manual for users. `SECURITY.md`: threats, what is stored, and how to delete it.
-- `openspec/changes/archive/`: history. A later change may have replaced what an earlier one says.
+- `openspec/specs/`: what the app does. `README.md`: the manual for users. `SECURITY.md`: threats, what is stored, and how to delete it. `openspec/changes/archive/`: history. A later change may have replaced what an earlier one says.
