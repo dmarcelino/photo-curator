@@ -136,16 +136,17 @@ def snapshot(folder):
 
 def run_step(step, folder, **options):
     get(f'/api/run/{step}', {'folder': str(folder), **options})
-    return wait_for(step)
+    progress = wait_for(step)
+    assert progress['outcome'] == 'finished', f'{step}: {progress}'
+    return progress
 
 
-def wait_for(step, end='Done'):
+def wait_for(step):
     deadline = time.monotonic() + TIMEOUT
     while time.monotonic() < deadline:
         time.sleep(0.5)
         progress = json.loads(get(f'/api/progress/{step}'))
-        if not progress['running'] and progress['status'] != 'Idle':
-            assert progress['status'].startswith(end), f'{step}: {progress}'
+        if not progress['running']:
             return progress
     sys.exit(f'{step} did not finish: {progress["status"]}')
 
@@ -186,7 +187,8 @@ def check_people(photos):
     before = json.loads(get('/api/people/problem'))
     assert before['can_install'], f'People: {before}'
     get('/api/install/people', {})
-    wait_for('install', 'Installed')
+    installed = wait_for('install')
+    assert installed['status'] == 'Installed', installed
     after = json.loads(get('/api/people/problem'))
     assert after['problem'] is None, f'People: {after}'
     people = run_step('people', photos)
@@ -212,7 +214,9 @@ def check(folder, home, photos, output, install_people):
     assert not (home / 'data' / 'models').exists(), 'The app installed something by itself'
 
     get('/api/export', {'profile': 'whatsapp-hd', 'output': str(output), 'topn': 4})
-    result = wait_for('export')['result']
+    export = wait_for('export')
+    assert export['status'].startswith('Done'), export
+    result = export['result']
     assert result['exported'] == 4 and not result['failed'], f'Export: {result}'
     exported = sorted(Path(result['folder']).iterdir())
     expected = [f'{rank:03d}_{Path(name).stem}.jpg' for rank, name in enumerate(ranked, 1)]

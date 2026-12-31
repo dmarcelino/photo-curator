@@ -185,9 +185,10 @@ def _safe_image_path(raw):
 ALL_DATES = {'start': None, 'end': None}
 
 
-# The fields of a step that say whether it runs, and for which folder it was started. Only
-# starting and ending a step writes them, except that a request to stop sets `cancel`.
-NOT_RUNNING = {'running': False, 'cancel': False, 'started_for': None}
+# The fields of a step that say whether it runs, for which folder it was started, and how it
+# ended: `outcome` is 'finished', 'stopped' or 'failed'. Only starting and ending a step writes
+# them, except that a request to stop sets `cancel`.
+NOT_RUNNING = {'running': False, 'cancel': False, 'started_for': None, 'outcome': None}
 
 
 def _blank():
@@ -581,7 +582,7 @@ def claim(step, folder, prepare=lambda: None):
                 raise Refused(f'{other.capitalize()} is still running. Wait for it, or stop it '
                               'first', 409, running=other, folder=state[other]['started_for'])
         prepared, before = prepare(), {field: state[step][field] for field in NOT_RUNNING}
-        state[step].update(running=True, cancel=False, started_for=str(folder))
+        state[step].update(running=True, cancel=False, started_for=str(folder), outcome=None)
     return prepared, before
 
 
@@ -613,6 +614,7 @@ def start_step(step, folder, data):
             raise Refused(_people_refusal() if step != 'finish' else
                           ' '.join(suggestion_problems(*needed)) or f'{e}.')
         empty(step, folder, selected)
+        before['outcome'] = None             # it was about the results that are gone now
         threading.Thread(target=work, args=loaded, daemon=True).start()
     except BaseException:                    # or no step could be started any more
         with _run_lock:
@@ -654,17 +656,20 @@ def _asked(step, folder, data):
 
 @contextmanager
 def _ending(step):
-    """Around the work of a step: whatever ends it, it no longer runs afterwards. An error gets
-    into its status. After a Stop, the step has said itself how far it got."""
-    s = state[step]
+    """Around the work of a step: whatever ends it, it no longer runs afterwards, and `outcome`
+    says how it ended. An error gets into its status. After a Stop, the step has said itself how
+    far it got. A step that had nothing to do has finished, but that doesn't make it `complete`."""
+    s, outcome = state[step], 'failed'
     try:
         yield
+        outcome = 'finished'
     except Stopped:
-        pass
+        outcome = 'stopped'
     except Exception as e:
         logger.error(f"{step} failed: {e}", exc_info=True)
         s['status'] = f"Error: {e}"
     finally:
+        s['outcome'] = outcome               # first: who sees that it ended also sees how
         s['running'] = False
 
 
@@ -3707,7 +3712,9 @@ def api_progress(step):
         return jsonify({k: v for k, v in s.items() if k != 'cancel'})
     if step in STEPS:
         s = state[step]
-        answer = {'running': s['running'], 'progress': s['progress'], 'status': s['status']}
+        running = s['running']               # first: it can end while the rest is read
+        answer = {'running': running, 'progress': s['progress'], 'status': s['status'],
+                  'outcome': None if running else s['outcome']}
         if step == 'cull':
             answer.update(photos=s['photos'], range=s['range'],
                           stats={'images': len(s['photos']), 'sharp': s['sharp'],

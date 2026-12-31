@@ -17,8 +17,7 @@ def wait_until_done(client, step):
 
     def is_done():
         progress.update(client.get(f'/api/progress/{step}').json)
-        # Idle: the thread that does it has not begun yet.
-        return not progress['running'] and progress.get('status') != 'Idle'
+        return not progress['running']       # true from the answer to the request that starts it
     wait_until(is_done, progress)
     return progress
 

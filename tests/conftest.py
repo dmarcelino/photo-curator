@@ -141,7 +141,7 @@ def cull(app):
     def run(folder, strictness=1.0, adaptive=True, rescue=False):
         app.state['folder'] = str(folder)
         run_here('cull', folder, strictness, adaptive, rescue)
-        assert not app.state['cull']['status'].startswith('Error')
+        assert app.state['cull']['outcome'] in ('finished', 'stopped')
         return {p['name']: p['tier'] for p in app.state['cull']['photos']}
     return run
 
@@ -152,7 +152,7 @@ def dedup(app):
     def run(folder, threshold=0.8, **options):
         app.state['folder'] = str(folder)
         run_here('dedup', folder, threshold, **options)
-        assert not app.state['dedup']['status'].startswith('Error')
+        assert app.state['dedup']['outcome'] in ('finished', 'stopped')
         return [p.replace('\\', '/').rsplit('/', 1)[-1]
                 for p in app.state['dedup']['kept_paths']]
     return run
@@ -164,7 +164,7 @@ def rank(app):
     def run(folder, **options):
         app.state['folder'] = str(folder)
         run_here('rank', folder, **options)
-        assert not app.state['rank']['status'].startswith('Error')
+        assert app.state['rank']['outcome'] in ('finished', 'stopped')
         return [s.filename for s in app.state['rank']['scores']]
     return run
 
@@ -175,7 +175,7 @@ def finish(app):
     def run(finder, body_model=None, **options):
         run_here('finish', app.ranked_folder(), dict(app.state['rank']),
                  [p['name'] for p in app.build_topn()], finder, body_model, **options)
-        assert not app.state['finish']['status'].startswith('Error')
+        assert app.state['finish']['outcome'] in ('finished', 'stopped')
         return app.state['finish']['status']
     return run
 
@@ -214,7 +214,7 @@ def people(app):
         model = model or ColourModel()
         app.state['folder'] = str(folder)
         run_here('people', folder, faces.CURRENT, model)
-        assert not app.state['people']['status'].startswith('Error')
+        assert app.state['people']['outcome'] in ('finished', 'stopped')
         return {name: len(those) for name, (_, those) in app.state['people']['found'].items()}
     return run
 

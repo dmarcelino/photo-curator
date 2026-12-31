@@ -31,6 +31,10 @@ running: bool
 status: text
 """
 
+OUTCOME = """
+outcome: null or text
+"""
+
 RANGE = """
 range: object
 range.end: null or text
@@ -131,7 +135,7 @@ times[]: text
 total: number
 undated: number
 """,
-    '/api/progress/cull': STEP + RANGE + """
+    '/api/progress/cull': STEP + OUTCOME + RANGE + """
 photos: list
 photos[]: object
 photos[].badge: text
@@ -152,7 +156,7 @@ stats.images: number
 stats.sharp: number
 stats.soft: number
 """,
-    '/api/progress/dedup': STEP + RANGE + """
+    '/api/progress/dedup': STEP + OUTCOME + RANGE + """
 photos: list
 photos[]: object
 photos[].badge: text
@@ -166,12 +170,12 @@ photos[].thumb: text
 stats: object
 stats.groups: number
 """,
-    '/api/progress/rank': STEP + RANKING + """
+    '/api/progress/rank': STEP + OUTCOME + RANKING + """
 stats: object
 stats.images: number
 """,
-    '/api/progress/finish': STEP + RANKING,
-    '/api/progress/people': STEP + RANGE + """
+    '/api/progress/finish': STEP + OUTCOME + RANKING,
+    '/api/progress/people': STEP + OUTCOME + RANGE + """
 stats: object
 stats.faces: number
 stats.images: number
@@ -450,16 +454,16 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
                 client.post('/api/stop/rank')
             return read(path, *options)
         patch.setattr(images, 'imread_bgr', then_stop)
-        assert start(client, 'rank', folder)['status'].startswith('Stopped')
+        assert start(client, 'rank', folder)['outcome'] == 'stopped'
     choose(client, people_coverage=True)
     look()
 
-    # God Mode, with a range of dates.
+    # God Mode, with a range of dates, and People.
     options = {'people_coverage': True, 'suggest_crops': True, 'suggest_brighter': True,
                'topn': 5}
     start(client, 'cull', folder, start='2024-06-01', end='2024-06-01')
-    for step in ('dedup', 'rank', 'finish'):
-        assert start(client, step, folder, **options)['status'].startswith('Done')
+    for step in ('dedup', 'rank', 'finish', 'people'):
+        assert start(client, step, folder, **options)['outcome'] == 'finished'
     look()
 
     # What the user decides then.

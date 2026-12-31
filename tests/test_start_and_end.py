@@ -7,7 +7,7 @@ import pytest
 from fake_faces import face_photo
 from helpers import save, scene
 from page_helpers import start, wait_until_done
-from step_helpers import STEPS, KnownDefect, contract, prepare, session
+from step_helpers import STEPS, prepare, session
 
 from curator import models, workers
 from curator.models import ModelError
@@ -47,16 +47,74 @@ def test_a_step_that_fails(folder, client, fail, step):
     assert progress['status'] == 'Error: the disk is full'
 
 
-@pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(
-    'REF-007: only the text of the status says that a step failed'))
 @pytest.mark.parametrize('step', STEPS)
 def test_a_field_says_that_a_step_failed(folder, client, fail, step):
     prepare(client, step, folder)
     fail()
     progress = start(client, step, folder)
     assert progress['status'].startswith('Error')
-    with contract():
-        assert progress.get('outcome') == 'failed'
+    assert progress['outcome'] == 'failed'
+
+
+# -------------------------------------------------------------------------------- how it ended
+
+@pytest.mark.parametrize('step', STEPS)
+def test_a_step_that_ran_to_its_end(folder, client, threads, fail, monkeypatch, step):
+    """After one that failed, which must not be seen any more while the next one runs."""
+    prepare(client, step, folder)
+    assert client.get(f'/api/progress/{step}').json['outcome'] is None
+    for_each = workers.for_each
+    fail()
+    assert start(client, step, folder)['outcome'] == 'failed'
+    monkeypatch.setattr(workers, 'for_each', for_each)
+    threads.hold()
+    assert post(client, step, folder).json == {'ok': True}
+    progress = client.get(f'/api/progress/{step}').json
+    assert (progress['running'], progress['outcome']) == (True, None)
+    threads.release()
+    progress = wait_until_done(client, step)
+    assert progress['outcome'] == 'finished' and progress['status'].startswith('Done')
+
+
+@pytest.mark.parametrize('step', STEPS)
+def test_a_step_that_is_stopped_while_it_runs(folder, client, monkeypatch, step):
+    prepare(client, step, folder)
+    for_each = workers.for_each
+
+    def stop_first(*args, **options):
+        assert client.post(f'/api/stop/{step}').json == {'ok': True}
+        return for_each(*args, **options)
+    monkeypatch.setattr(workers, 'for_each', stop_first)
+    progress = start(client, step, folder)
+    assert progress['outcome'] == 'stopped' and progress['status'].startswith('Stopped')
+    monkeypatch.setattr(workers, 'for_each', for_each)
+    assert start(client, step, folder)['outcome'] == 'finished'      # the Stop was for the other
+
+
+def test_a_finished_cull_is_not_always_complete(folder, client, app):
+    """No photo was taken in these dates. Then Dedup uses the folder, not the empty list."""
+    nothing = {'start': '1990-01-01T00:00', 'end': '1990-01-02T00:00'}
+    progress = start(client, 'cull', folder, **nothing)
+    assert progress['outcome'] == 'finished' and not app.state['cull']['complete']
+    assert start(client, 'dedup', folder)['stats']['groups'] == 2
+
+
+def test_a_stopped_rank_can_be_complete(folder, client, app, monkeypatch):
+    """It is stopped while it scores the photos that are left out."""
+    save(folder / '3.png', scene(3, (400, 300)))
+    start(client, 'cull', folder)
+    for name in ('2.png', '3.png'):
+        client.post('/api/toggle-status', json={'path': str(folder / name), 'tier': 'blurry'})
+    whole = start(client, 'rank', folder)
+    say = app._say
+
+    def stop(s, text):
+        say(s, text)
+        s['cancel'] = s['cancel'] or 'also scoring' in text
+    monkeypatch.setattr(app, '_say', stop)
+    progress = start(client, 'rank', folder)
+    assert progress['outcome'] == 'stopped' and app.state['rank']['complete']
+    assert progress['photos'] == whole['photos'] and len(whole['photos']) == 1
 
 
 # ------------------------------------------------------------------------ Stop at the start
@@ -68,7 +126,8 @@ def test_stop_right_after_start(folder, client, threads, step):
     assert post(client, step, folder).json == {'ok': True}
     assert client.post(f'/api/stop/{step}').json == {'ok': True}
     threads.release()
-    assert wait_until_done(client, step)['status'].startswith('Stopped')
+    progress = wait_until_done(client, step)
+    assert progress['outcome'] == 'stopped' and progress['status'].startswith('Stopped')
 
 
 # --------------------------------------------------------------------------- a second start
@@ -129,7 +188,7 @@ def test_a_model_that_cannot_be_loaded(ranked, folder, client, app, monkeypatch,
     assert status == 500 or response.json['error']
     assert session(app) == before
     assert post(client, step, folder).json == {'ok': True}           # nothing blocks the next one
-    assert wait_until_done(client, step)['status'].startswith('Done')
+    assert wait_until_done(client, step)['outcome'] == 'finished'
 
 
 @pytest.mark.parametrize('step', WITH_MODEL)
@@ -153,7 +212,8 @@ def test_while_a_model_is_loaded(ranked, folder, tmp_path, client, app, monkeypa
     assert client.post(f'/api/run/{step}', json={
         'folder': str(folder), **WITH_MODEL[step]}).json == {'ok': True}
     assert seen == [(409, step, str(folder))]
-    assert wait_until_done(client, step)['status'].startswith('Stopped')
+    progress = wait_until_done(client, step)
+    assert progress['outcome'] == 'stopped' and progress['status'].startswith('Stopped')
 
 
 @pytest.mark.parametrize('step', STEPS)
@@ -164,8 +224,9 @@ def test_a_thread_that_cannot_be_started(folder, client, monkeypatch, step):
             raise RuntimeError("can't start new thread")
         patch.setattr(threading.Thread, 'start', broken)
         assert post(client, step, folder).status_code == 500
-    assert not client.get(f'/api/progress/{step}').json['running']
-    assert start(client, step, folder)['status'].startswith('Done')
+    progress = client.get(f'/api/progress/{step}').json
+    assert (progress['running'], progress['outcome']) == (False, None)
+    assert start(client, step, folder)['outcome'] == 'finished'
 
 
 # ------------------------------------------------------------------------ what runs next to a step

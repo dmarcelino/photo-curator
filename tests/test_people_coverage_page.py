@@ -167,7 +167,7 @@ def test_people_shows_the_same_and_decodes_nothing(folder, client, model, monkey
     people = client.get('/api/people').json['people']
     assert len(people) == page['coverage']['people'] == 4 and model.calls == 9
     monkeypatch.setattr(images, 'imread_bgr', None)
-    assert start(client, 'people', folder)['status'].startswith('Done')
+    assert start(client, 'people', folder)['outcome'] == 'finished'
     assert client.get('/api/people').json['people'] == people
 
 

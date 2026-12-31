@@ -222,7 +222,7 @@ def test_filter_and_pairs_apply_to_dedup_and_rank(tmp_path, dedup, rank, app):
 def test_a_full_run_the_way_the_page_does_it(folder, client, app):
     def run(step, **options):
         progress = start(client, step, folder, **options)
-        assert progress['status'].startswith(('Done', 'Error'))
+        assert progress['outcome'] == 'finished'
         return progress
 
     result = run('cull', opt=1.0, adaptive=True, rescue=False)
