@@ -160,7 +160,7 @@ Tested with **Python 3.9 and 3.11**. With 3.13 or newer, the command below may f
 pip install -r requirements.txt -c packaging/constraints.txt
 ```
 
-> RAW support comes from `rawpy` and HEIC support from `pillow-heif` (both in `requirements.txt`). Installing on an older setup? Run `pip install rawpy pillow-heif`. Without either one Photo Curator keeps working on the remaining formats and shows a notice in the sidebar.
+> RAW support comes from `rawpy` and HEIC support from `pillow-heif` (both in `requirements.txt`). If your setup is older and has no RAW or HEIC support, run the command above again. Without either one Photo Curator keeps working on the remaining formats and shows a notice in the sidebar.
 
 ## Run
 

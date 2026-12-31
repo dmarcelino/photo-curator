@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """
-Photo Curator v3 — full pipeline (Cull · Dedup · Rank · Finish)
+Photo Curator — full pipeline (Cull · Dedup · Rank · Finish)
 =============================================================================
-v3 combines v2's proven Cull and Dedup steps with the advanced, magazine-style
-Ranking Studio:
+The page, for the four steps:
 
   1 · CULL   contrast-normalized sharpness (haze/night/low-contrast shots are
              kept; only true blur is flagged). Per-photo Sharp/Blurry override.
@@ -126,14 +125,14 @@ if not HAS_RAWPY:
     logger.warning("=" * 64)
     logger.warning("rawpy is NOT installed — RAW files (CR2/CR3/NEF/ARW/DNG...)")
     logger.warning("will be IGNORED. Enable RAW support with:")
-    logger.warning("    pip install rawpy")
+    logger.warning("    pip install -r requirements.txt -c packaging/constraints.txt")
     logger.warning("then restart Photo Curator.")
     logger.warning("=" * 64)
 if not HAS_HEIF:
     logger.warning("=" * 64)
     logger.warning("pillow-heif is NOT installed — HEIC/HEIF files (iPhone")
     logger.warning("photos) will be IGNORED. Enable HEIC support with:")
-    logger.warning("    pip install pillow-heif")
+    logger.warning("    pip install -r requirements.txt -c packaging/constraints.txt")
     logger.warning("then restart Photo Curator.")
     logger.warning("=" * 64)
 

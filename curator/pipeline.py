@@ -1,9 +1,11 @@
-"""The three steps, Cull, Dedup and Rank, for one photo folder, and finding people,
-which the selection only uses with People Coverage.
+"""Cull, Dedup and Rank for one photo folder, finding people, which the selection only uses
+with People Coverage, and looking for crops and brighter versions of the selected photos.
 
-The page runs one step at a time and shows it live; the command line runs the
-three steps. Both get the same result, because everything is decided here and in
-decide.py. It doesn't depend on how many photos are measured at the same time either.
+The page runs one step at a time, with Analysis, and shows it live. The command line runs
+them all with run(). Both get the same result, because they use the same methods of Analysis
+and the same modules that decide: decide.py, coverage.py, people.py, crops.py and brighter.py,
+and dedup.py for the groups. It doesn't depend on how many photos are measured at the same
+time either.
 """
 
 from dataclasses import dataclass, field, replace
@@ -282,7 +284,7 @@ def with_everyone(scores, others, weights, top, groups, left_out, found, sharpne
 
 @dataclass
 class Result:
-    """The outcome of all three steps."""
+    """The outcome of run()."""
     decisions: list              # a decide.Decision for each photo, by name
     tiers: dict                  # {name: tier}
     marked: set                  # names of the photos whose tier was set by hand
@@ -329,8 +331,10 @@ def to_apply(photos, accepted):
 
 
 def run(store, folder, settings, watch, model=None, finder=None, body_model=None):
-    """All three steps, as God Mode runs them. `watch(step, done, total, photo)`
-    is called as in Analysis. People Coverage needs the loaded `model` of faces.CURRENT,
+    """Cull, Dedup and Rank, and then what the settings ask for: People Coverage, and looking
+    for crops and brighter versions of the selected photos. The page doesn't use this:
+    there, also God Mode starts one step after the other. `watch(step, done, total, photo)` is
+    called as in Analysis. People Coverage needs the loaded `model` of faces.CURRENT,
     suggestions for brighter versions that of faces.FINDER, and suggestions for crops also
     that of bodies.CURRENT."""
     def step(name):

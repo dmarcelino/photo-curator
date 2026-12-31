@@ -1,9 +1,9 @@
 """Faces in a photo, and the models that find them and tell them apart.
 
-The only module that knows the models. People and People Coverage use the entry CURRENT.
-Looking for crops only has to know where faces are, so it uses FINDER, which doesn't
-describe them. To use other models, add an entry and make it one of these: grouping, saved
-data and the page work with any entry.
+Only this module and bodies.py know how to use a model. People and People Coverage use the
+entry CURRENT. Looking for crops and for brighter versions only has to know where faces are,
+so it uses FINDER, which doesn't describe them. To use other models, add an entry and make it
+one of these: grouping, saved data and the page work with any entry.
 """
 
 import base64
