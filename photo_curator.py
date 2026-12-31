@@ -88,14 +88,17 @@ def _guard_request():
     computer, can make the browser fire requests at 127.0.0.1, but it cannot
     forge the Host header (the browser sets it from the rebound hostname) nor
     the Origin. We reject anything whose Host isn't our loopback address, or
-    whose Origin, if there is one, isn't at one of the same addresses."""
+    whose Origin, if there is one, isn't http:// and one of the same addresses.
+    One of them has no port, so a page on port 80 of this computer is accepted."""
     host = (request.host or '').lower()
     if host not in _ALLOWED_HOSTS:
         abort(403)
     origin = request.headers.get('Origin')
-    # Such as http://127.0.0.1:5014. It has no path, and `null` has no address.
-    if origin and origin.lower().partition('://')[2] not in _ALLOWED_HOSTS:
-        abort(403)
+    # Such as http://127.0.0.1:5014. It has no path, and `null` has neither scheme nor address.
+    if origin:
+        scheme, _, address = origin.lower().partition('://')
+        if scheme != 'http' or address not in _ALLOWED_HOSTS:
+            abort(403)
 
 
 @app.after_request

@@ -51,6 +51,10 @@ def test_host(client, app, host, status):
     ('http://localhost.evil.example', 403), ('http://localhost:{port}.evil.example', 403),
     ('http://localhost:{port}@evil.example', 403), ('http://[', 403), ('localhost:{port}', 403),
     ('null', 403),
+    # Another scheme is not the app's page, whatever comes after it. Without a port, as today.
+    ('https://localhost', 403), ('https://127.0.0.1:{port}', 403), ('file://127.0.0.1:{port}', 403),
+    ('custom-app://localhost', 403), ('://127.0.0.1:{port}', 403), (' http://127.0.0.1:{port}', 403),
+    ('http://127.0.0.1', 200), ('Http://LocalHost', 200),
 ])
 def test_origin(client, app, origin, status):
     before = app.state['topn']
