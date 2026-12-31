@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from helpers import raw_photo, save, scene, snapshot
+from helpers import raw_photo, save, scene, snapshot, the_entry
 from PIL import Image
 
 from curator import export as export_module
@@ -236,6 +236,18 @@ def test_failed_photos_are_named_and_the_rest_is_exported(folder, output, export
         {'name': 'raw.rw2', 'reason': 'the file is no longer there'},
         {'name': 'a.jpg', 'reason': 'the file is damaged or not a photo'}]
     assert files(result['folder']) == ['002_b.jpg']
+
+
+def test_the_log_says_where_an_export_failed(folder, output, monkeypatch, caplog):
+    def defect(*args, **options):
+        return {}['no such key']
+    monkeypatch.setattr(export_module, '_write_jpeg', defect)
+    result = export_photos([folder / 'a.jpg'], folder, output, PROFILES['whatsapp-hd'])
+    assert result.failed == [{'name': 'a.jpg', 'reason': "'no such key'"}]
+    entry = the_entry(caplog, 'curator.export')
+    assert entry.getMessage() == f"export failed for {folder / 'a.jpg'}: 'no such key'"
+    assert entry.levelname == 'WARNING' and entry.exc_info[0] is KeyError
+    assert 'in defect' in caplog.text
 
 
 def test_a_cut_off_photo_is_not_exported(folder, output, export):

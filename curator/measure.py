@@ -111,7 +111,7 @@ def measure(store, photo, step, version=None, function=None, or_saved=None):
         try:
             values, complete = function(photo.path)
         except Exception as e:       # one odd photo must not end the run
-            logger.warning(f'could not measure {photo.path}: {e}')
+            logger.warning(f'could not measure {photo.path}: {e}', exc_info=True)
             values, complete = None, False
         if not photo.is_unchanged():
             raise PhotoProblem(CHANGED)

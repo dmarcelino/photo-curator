@@ -96,7 +96,7 @@ def _taken(photo):
     try:
         taken = _read(photo.path)
     except Exception as e:           # one odd photo must not keep the others from being read
-        logger.debug(f'no date in {photo.path}: {e}')
+        logger.debug(f'no date in {photo.path}: {e}', exc_info=True)
         # Without an errno, it is damaged. LibRaw doesn't say whether it is that or the card.
         error = e if getattr(e, 'errno', None) is not None else None
         remember = error is None and type(e).__name__ != 'LibRawIOError'

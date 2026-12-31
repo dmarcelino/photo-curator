@@ -154,6 +154,12 @@ def wait_until(ready, about=None, seconds=60):
         time.sleep(0.01)
 
 
+def the_entry(caplog, module):
+    """The only entry of a module in the log."""
+    (entry,) = [r for r in caplog.records if r.name == module]
+    return entry
+
+
 def names(paths):
     return [os.path.basename(str(p)) for p in paths]
 

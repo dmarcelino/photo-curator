@@ -1,12 +1,13 @@
 """Reading photos: every format, rotation, sharpness and camera details."""
 
 import io
+import logging
 import os
 
 import cv2
 import numpy as np
 import pytest
-from helpers import RAW_SAMPLE, blurred, raw_photo, save, scene
+from helpers import RAW_SAMPLE, blurred, raw_photo, save, scene, the_entry
 from PIL import Image, ImageDraw
 from PIL.TiffImagePlugin import IFDRational
 
@@ -64,6 +65,16 @@ def test_raw_without_a_preview_is_developed(monkeypatch):
     # The same picture as the preview, not just any pixels.
     developed = np.asarray(img.resize((32, 32)))
     assert np.corrcoef(preview.ravel(), developed.ravel())[0, 1] > 0.8
+
+
+def test_the_log_says_that_a_preview_cannot_be_opened(monkeypatch, caplog):
+    """The photo is developed then, which takes much longer. No warning, or the command line
+    would say something new."""
+    monkeypatch.setattr(images, '_embedded_jpeg', lambda path: b'not a photo')
+    with caplog.at_level(logging.INFO, 'curator.images'):
+        assert images.open_image_pil(RAW_SAMPLE).format is None      # developed, not opened
+    entry = the_entry(caplog, 'curator.images')
+    assert entry.levelname == 'INFO' and str(RAW_SAMPLE) in entry.getMessage()
 
 
 @pytest.mark.parametrize('ext', ('jpg', 'png', 'heic', 'cr2'))
@@ -269,6 +280,18 @@ def test_the_modified_date_is_shown_when_there_is_no_other(tmp_path, app):
 
 def test_photos_without_camera_details(tmp_path, app):
     assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1))) == {}
+
+
+def test_the_log_says_where_reading_the_details_failed(tmp_path, client, app, monkeypatch, caplog):
+    """The page still gets what was read before."""
+    def defect(value):
+        return {}['no such key']
+    monkeypatch.setattr(app, '_ratio', defect)
+    path = save(tmp_path / 'a.jpg', scene(1), taken='2024:06:01 12:30:45')
+    assert served(client, app, path, '/api/exif').json == {'date': '2024-06-01', 'time': '12:30:45'}
+    entry = the_entry(caplog, 'photo_curator')
+    assert entry.levelname == 'WARNING' and entry.exc_info[0] is KeyError
+    assert str(path) in entry.getMessage()
 
 
 @pytest.mark.parametrize('seconds, text', [

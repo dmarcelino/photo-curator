@@ -7,7 +7,7 @@ import threading
 
 import pytest
 from fake_faces import face_photo
-from helpers import blurred, raw_photo, save, scene, snapshot, wait_until
+from helpers import blurred, raw_photo, save, scene, snapshot, the_entry, wait_until
 from page_helpers import names, start, wait_until_done
 
 import photo_curator
@@ -111,6 +111,16 @@ def test_a_folder_that_cannot_be_listed(folder, client, app, monkeypatch):
         raise PermissionError(13, 'Permission denied', folder)
     monkeypatch.setattr(app, 'list_images', refuse)
     assert 'Permission denied' in read_dates(client, folder)['error']
+
+
+def test_the_log_says_where_reading_the_dates_failed(folder, client, monkeypatch, caplog):
+    def defect(*args):
+        return {}['no such key']
+    monkeypatch.setattr(dates, 'read', defect)
+    assert read_dates(client, folder)['error'] == "The dates of the photos can't be read: 'no such key'"
+    entry = the_entry(caplog, 'photo_curator')
+    assert entry.getMessage() == "reading the dates failed: 'no such key'"
+    assert entry.levelname == 'WARNING' and entry.exc_info[0] is KeyError
 
 
 def test_the_progress_and_another_folder_meanwhile(folder, tmp_path, client, app, held,

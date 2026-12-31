@@ -236,8 +236,8 @@ def open_image_pil(path):
     if data is not None:
         try:
             return Image.open(io.BytesIO(data))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.info(f"raw preview can't be opened, so the photo is developed {path}: {e}")
     rgb = _demosaic_rgb(path)
     if rgb is None:
         raise OSError(f"could not decode RAW file {path}")

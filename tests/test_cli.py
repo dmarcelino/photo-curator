@@ -279,6 +279,19 @@ def test_messages_from_the_modules_are_escaped(command, capsys, monkeypatch):
     assert 'export failed for \\x1b[2J' in capsys.readouterr().err
 
 
+def test_an_error_has_no_traceback(folder, command, monkeypatch):
+    """The log of the page has it, but the command only prints the message."""
+    rank = measure._STEPS['rank']
+
+    def defect(path):
+        return {}['no such key'] if path.name == '2.jpg' else rank(path)
+    monkeypatch.setattr(logging.getLogger(), 'handlers', [])     # as in a new process
+    monkeypatch.setitem(measure._STEPS, 'rank', defect)
+    code, _, err = command('run', folder)
+    assert code == 3 and "Traceback" not in err and 'in defect' not in err
+    assert f"could not measure {folder / '2.jpg'}: 'no such key'" in err.splitlines()
+
+
 def test_photos_that_this_computer_cannot_read(folder, as_json, monkeypatch):
     monkeypatch.setattr(images, 'HAS_RAWPY', False)
     monkeypatch.setattr('curator.folders.IMG_EXTS', {'.jpg', '.png', '.heic'})

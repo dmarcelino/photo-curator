@@ -1,10 +1,11 @@
 """When photos were taken, the sessions they belong to, and ranges of dates."""
 
+import logging
 import os
 import time
 
 import pytest
-from helpers import RAW_SAMPLE, raw_photo, save, scene
+from helpers import RAW_SAMPLE, raw_photo, save, scene, the_entry
 from PIL import Image
 
 from curator import dates, images
@@ -69,6 +70,19 @@ def test_a_damaged_photo_does_not_keep_the_others_from_being_read(tmp_path):
     taken = read(tmp_path)
     assert taken.pop('a.jpg') == NOON
     assert len(taken) == 5 and set(taken.values()) == {None}
+
+
+def test_the_log_says_where_reading_a_date_failed(tmp_path, monkeypatch, caplog):
+    """Only in detail, because a photo without a date is nothing special."""
+    def defect(path):
+        return {}['no such key']
+    save(tmp_path / 'a.jpg', scene(1), taken=LUNCH)
+    monkeypatch.setattr(dates, '_read', defect)
+    with caplog.at_level(logging.DEBUG, 'curator.dates'):
+        assert read(tmp_path) == {'a.jpg': None}
+    entry = the_entry(caplog, 'curator.dates')
+    assert entry.levelname == 'DEBUG' and entry.exc_info[0] is KeyError
+    assert entry.getMessage() == f"no date in {tmp_path / 'a.jpg'}: 'no such key'"
 
 
 def test_a_photo_out_of_reach_is_tried_again(tmp_path):

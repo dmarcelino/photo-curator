@@ -358,7 +358,7 @@ def export_photos(paths, photo_folder, output, profile,
                                                   crops.get(str(source)),
                                                   brighter.get(str(source)))
             except Exception as e:        # each image library raises its own kinds
-                logger.warning(f'export failed for {source}: {e}')
+                logger.warning(f'export failed for {source}: {e}', exc_info=True)
                 if not folder.is_dir():
                     gone.set()
                     results[rank] = 'the export folder is no longer there', []

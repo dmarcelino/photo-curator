@@ -536,7 +536,7 @@ def run_dates(s, folder):
     except Stopped:
         pass
     except Exception as e:
-        logger.warning(f"reading the dates failed: {e}")
+        logger.warning(f"reading the dates failed: {e}", exc_info=True)
         s['error'] = f"The dates of the photos can't be read: {getattr(e, 'strerror', None) or e}"
     finally:
         s['running'] = False
@@ -3649,8 +3649,8 @@ def extract_exif(path):
                 lon = _gps_to_deg(g.get('GPSLongitude'), g.get('GPSLongitudeRef'))
                 if lat is not None and lon is not None:
                     out['lat'] = lat; out['lon'] = lon
-    except Exception:
-        pass
+    except Exception as e:           # each image library raises its own kinds
+        logger.warning(f"reading the details failed {path}: {e}", exc_info=True)
     return out
 
 
