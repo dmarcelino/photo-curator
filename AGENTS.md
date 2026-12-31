@@ -45,7 +45,6 @@ uv run --no-project --with ruff==0.17.8 ruff check
 - Cull and Dedup measure sharpness differently on purpose.
 - All steps start in `start_step()` and end in `_ending()`. But each one checks `cancel` and sets `complete` itself: if you fix a bug there in one, check the others.
 - A new data format upgrades the saved data as soon as the app opens it. Set `PHOTOCURATOR_DATA` on such a branch, or your real data is upgraded.
-- A bundle only gets the kinds of file that `copy_app()` in `packaging/build.py` copies. The test suite doesn't notice a missing one.
 
 ## Done means
 1. Tests for the changed part pass, then all tests and the linter.

@@ -3,7 +3,7 @@
 
     python packaging/build.py {mac,windows,linux,source} [--version 7.0] [--out dist]
 
-The version defaults to the one in the app's <title>; an explicit --version
+The version defaults to __version__ in curator/__init__.py; an explicit --version
 (e.g. a release tag) must agree with it. Needs Python 3.11+ with pip, and
 internet access. Any target builds on any OS, but only the matching OS can run
 the result: see smoke_test.py.
@@ -11,6 +11,7 @@ the result: see smoke_test.py.
 
 import argparse
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -23,6 +24,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / 'packaging'
+
+# What the app consists of, next to the Python files in the root.
+PACKAGES = ('curator',)
+NOT_COPIED = ('__pycache__', '.DS_Store', 'Thumbs.db')
+TEXT = ('.py', '.txt')                                     # gets the same line endings everywhere
 
 # Self-contained CPython for the Windows and Linux bundles. To update, change
 # all of these together; the digests are listed on the GitHub release page.
@@ -67,10 +73,10 @@ BUNDLES = {
 
 
 def resolve_version(requested):
-    source = (ROOT / 'photo_curator.py').read_text(encoding='utf-8')
-    match = re.search(r'<title>Photo Curator v(\d+(?:\.\d+)*)</title>', source)
+    source = (ROOT / 'curator' / '__init__.py').read_text(encoding='utf-8')
+    match = re.search(r"^__version__ = '(\d+(?:\.\d+)*)'$", source, re.M)
     if not match:
-        sys.exit('No version found in the <title> of photo_curator.py')
+        sys.exit('No __version__ found in curator/__init__.py')
     app = match.group(1)
     if not requested:
         return app
@@ -78,7 +84,7 @@ def resolve_version(requested):
     if not re.fullmatch(r'\d+(\.\d+)*(-[A-Za-z0-9.]+)?', version):
         sys.exit(f'Not a version: {requested!r} (expected something like v7.0 or v7.1-rc1)')
     if version.split('-')[0] != app:
-        sys.exit(f'Version {requested} does not match photo_curator.py, which says v{app}')
+        sys.exit(f'Version {requested} does not match curator/__init__.py, which says v{app}')
     return version
 
 
@@ -88,7 +94,8 @@ def write_text(source, dest, version=None, newline='\n'):
     if version:
         text = text.replace('@VERSION@', version)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(text, encoding='utf-8', newline=newline)
+    with dest.open('w', encoding='utf-8', newline=newline) as out:
+        out.write(text)
 
 
 def write_readme(source, dest, version, newline='\n'):
@@ -100,12 +107,20 @@ def write_readme(source, dest, version, newline='\n'):
 
 
 def copy_app(dest):
-    included = ROOT / 'curator' / 'included'
-    for source in sorted([*ROOT.glob('*.py'), *(ROOT / 'curator').glob('*.py'),
-                          *included.glob('LICENSE-*.txt')]):
-        write_text(source, dest / source.relative_to(ROOT))
-    for source in sorted(included.glob('*.onnx')):         # exactly as they are
-        shutil.copyfile(source, dest / source.relative_to(ROOT))
+    """The start file, and the packages with everything in them. A test compares the result with
+    what git tracks."""
+    sources = list(ROOT.glob('*.py'))
+    for package in PACKAGES:
+        for folder, folders, names in os.walk(ROOT / package):
+            folders[:] = [name for name in folders if name not in NOT_COPIED]
+            sources += [Path(folder, name) for name in names if name not in NOT_COPIED]
+    for source in sorted(sources):
+        target = dest / source.relative_to(ROOT)
+        if source.suffix in TEXT:
+            write_text(source, target)
+        else:                                              # such as a model: exactly as it is
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
 
 
 def install_libs(dest, bundle):

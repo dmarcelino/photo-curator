@@ -6,6 +6,7 @@ An import that makes a circle can keep the app from starting. Then conftest.py f
 test runs. With `--noconftest`, the tests in this file still say which import is wrong."""
 
 import ast
+import importlib.util
 import os
 import re
 import shutil
@@ -464,6 +465,42 @@ def test_every_id_in_the_script_exists(page):
         'in querySelector(), closest() and matches(). It finds an id in the markup, in markup '
         'that the script makes, as id="…", and where the script sets it, as .id=\'…\'. If the '
         'script makes the element in another way, add that to `exist` in this test.')
+
+
+# --------------------------------------------------------------------------- #
+#  The bundles
+# --------------------------------------------------------------------------- #
+def test_a_bundle_gets_every_file_of_the_app(tmp_path):
+    if not (ROOT / '.git').exists() or not shutil.which('git'):
+        pytest.skip('This is not a git checkout, or git is missing, so there is no list of the '
+                    "app's files to compare with")
+    # Also new files that are not added yet, but none that git ignores.
+    listing = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others',
+                              '--exclude-standard'], cwd=ROOT, check=True, stdout=subprocess.PIPE)
+    tracked = set(listing.stdout.decode('utf-8').split('\0')) - {''}
+    # The app is every Python file in the root, and every folder there that is a package.
+    packages = {name.split('/')[0] for name in tracked if re.fullmatch(r'[^/]+/__init__\.py', name)}
+    of_the_app = {name for name in tracked
+                  if name.split('/')[0] in packages or re.fullmatch(r'[^/]+\.py', name)}
+    assert {'photo_curator.py', 'curator/store.py'} <= of_the_app, listed(of_the_app)
+
+    spec = importlib.util.spec_from_file_location('build', ROOT / 'packaging' / 'build.py')
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    build.copy_app(tmp_path)
+    copied = {file.relative_to(tmp_path).as_posix() for file in tmp_path.rglob('*')
+              if file.is_file()}
+    assert copied == of_the_app, (
+        f"Missing in the bundles: {listed(of_the_app - copied)}. In them, but not one of the app's "
+        f'files: {listed(copied - of_the_app)}. copy_app() in packaging/build.py copies the '
+        'packages in PACKAGES, without the names in NOT_COPIED. Add a new package to PACKAGES. If '
+        'a file is not part of the app, move it out of the package.')
+
+    def content(file):                       # a checkout on Windows can have other line endings
+        data = file.read_bytes()
+        return data.replace(b'\r\n', b'\n') if file.suffix in build.TEXT else data
+    changed = {name for name in copied if content(tmp_path / name) != content(ROOT / name)}
+    assert not changed, f'copy_app() in packaging/build.py changes {listed(changed)}.'
 
 
 # --------------------------------------------------------------------------- #
