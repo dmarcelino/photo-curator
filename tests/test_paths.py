@@ -206,3 +206,75 @@ def test_a_program_that_ends(tmp_path, how):
             process.kill()
     assert [p.name for p in temp.iterdir()] == [NAME]
     assert snapshot(target) == before
+
+
+@with_permissions
+@pytest.mark.parametrize('first', ['SIGTERM', 'SIGHUP', 'SIGINT'])
+@pytest.mark.parametrize('second', ['SIGTERM', 'SIGHUP', 'SIGINT'])
+def test_a_second_signal_while_the_folder_is_removed(tmp_path, first, second):
+    """The launcher for Linux sends two. The program sends itself the second one here, so that it
+    comes when the first file is about to be deleted."""
+    assert end_of(tmp_path, f"""
+(folder / 'face.jpg').write_bytes(b'face')
+unlink = os.unlink
+
+def second_signal_then(*args, **options):
+    os.unlink = unlink
+    os.kill(os.getpid(), signal.{second})
+    unlink(*args, **options)
+os.unlink = second_signal_then
+os.kill(os.getpid(), signal.{first})
+time.sleep(60)
+""") == ([NAME], '')
+
+
+@with_permissions
+def test_a_thread_that_still_writes(tmp_path):
+    """The threads that answer requests don't end before the folder is removed."""
+    assert end_of(tmp_path, """
+begun = threading.Event()
+
+def write():
+    for n in itertools.count():
+        try:
+            (paths.face_folder() / f'{n}.jpg').write_bytes(b'face')
+            (paths.cache_folder() / f'{n}.jpg').write_bytes(b'photo')
+        except OSError:
+            pass
+        if n == 200:
+            begun.set()
+for _ in range(4):
+    threading.Thread(target=write, daemon=True).start()
+begun.wait(30)
+os.kill(os.getpid(), signal.SIGTERM)
+time.sleep(60)
+""") == ([NAME], '')
+
+
+def end_of(tmp_path, program):
+    """Run a program that uses a new folder. Returns what is left in the temporary folder, and
+    what the program says at its end."""
+    temp = tmp_path / 'temp'
+    temp.mkdir()
+    (temp / NAME).write_text('a file')
+    begin = ('import itertools, os, signal, sys, threading, time\n'
+             'from curator import paths\n'
+             'paths.prepare_cache_folder()\n'
+             'folder = paths.face_folder()\n'
+             'folder.mkdir()\n'
+             'print("begins", file=sys.stderr, flush=True)\n')
+    ended = subprocess.run([sys.executable, '-c', begin + program], cwd=ROOT, text=True, timeout=50,
+                           env={**os.environ, 'TMPDIR': str(temp)}, capture_output=True)
+    said = ended.stderr.partition('begins\n')[2]
+    return sorted(p.name for p in temp.iterdir()), '' if 'KeyboardInterrupt' in said else said
+
+
+@with_permissions
+def test_the_log_names_a_folder_that_stays(temp, instead, at_the_end, monkeypatch, caplog):
+    monkeypatch.setattr(paths.shutil, 'rmtree', lambda *_, **__: None)
+    caplog.clear()
+    (remove,) = at_the_end
+    remove()
+    (left,) = [p for p in temp.iterdir() if p.is_dir()]
+    (entry,) = caplog.records
+    assert entry.levelname == 'WARNING' and str(left) in entry.getMessage()

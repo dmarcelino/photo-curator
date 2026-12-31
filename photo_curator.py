@@ -1531,7 +1531,9 @@ def _face_file(path, number, size):
         bgr = images.imread_bgr(path, reduced=False)
         if bgr is None:
             return None
-        paths.face_folder().mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Not with its parents: a cache folder that is gone was removed when the app ended, or by
+        # the system, and a new one would not be private.
+        paths.face_folder().mkdir(mode=0o700, exist_ok=True)
         for n, face in enumerate(those):
             left, top, side = _around(face.box, bgr.shape[1], bgr.shape[0])
             square = Image.fromarray(bgr[top:top + side, left:left + side, ::-1])

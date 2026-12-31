@@ -230,6 +230,14 @@ def test_thumbnails(folder, client, app, model, monkeypatch):
         assert paths.face_folder().stat().st_mode & 0o777 == 0o700
 
 
+def test_a_cache_folder_that_is_gone_does_not_come_back(folder, client, model):
+    """It was removed because the app ends. A new one would stay, and others could open it."""
+    run(client, folder)
+    thumb = client.get('/api/people').json['people'][0][0]['thumb']
+    paths.cache_folder().rmdir()
+    assert client.get(thumb).status_code == 404 and not paths.cache_folder().exists()
+
+
 def test_a_rotated_photo_and_a_face_at_the_edge(tmp_path, client, model):
     """Stored lying on its side, with the face in a corner."""
     img = scene(1, (400, 300)).convert('L').convert('RGB')

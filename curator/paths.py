@@ -13,12 +13,17 @@ import signal
 import stat
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 # The cache folder of this run, if the usual one can't be used.
 _instead = None
+
+# The launchers send the first one, and closing the window of a terminal the second one, which
+# Windows doesn't have.
+_ENDING = [getattr(signal, name) for name in ('SIGTERM', 'SIGHUP') if hasattr(signal, name)]
 
 
 def default_data_folder(system=sys.platform, env=os.environ, home=None):
@@ -76,20 +81,44 @@ def _make_private(folder):
 def _remove_at_the_end(folder):
     """Remove a folder that was just made, with all that is in it by then."""
     made = os.lstat(folder)
+    away = folder.with_name(f'{folder.name}_{uuid.uuid4().hex}')
+
+    def is_here(place):                      # and not what someone else gave this name since
+        try:
+            return os.path.samestat(made, os.lstat(place))
+        except OSError:                      # missing
+            return False
 
     def remove():
-        try:
-            still_there = os.path.samestat(made, os.lstat(folder))
-        except OSError:                      # already removed
+        _ignore(signal.SIGINT, *_ENDING)     # they would end this in the middle
+        if not is_here(folder):
             return
-        if still_there:                      # and not what someone else gave this name since
-            shutil.rmtree(folder, ignore_errors=True)
+        # Threads that answer requests can still write. Under another name, they don't find it.
+        try:
+            os.rename(folder, away)
+            place = away
+        except OSError:
+            place = folder
+        if is_here(place):
+            shutil.rmtree(place, ignore_errors=True)
+        if is_here(place):
+            logger.warning(f"{place} couldn't be deleted. It can have thumbnails of photos and "
+                           'faces in it: delete it yourself')
     atexit.register(remove)
-    # Without this, a program that gets one of these signals ends at once. The launchers send the
-    # first one, and closing the window of a terminal the second one.
-    for number in (signal.SIGTERM, signal.SIGHUP):
+    # Without this, a program that gets one of these signals ends at once.
+    for number in _ENDING:
         if signal.getsignal(number) == signal.SIG_DFL:       # and not ignored, as with nohup
-            signal.signal(number, lambda *_: sys.exit())
+            signal.signal(number, _end)
+
+
+def _end(*_):
+    _ignore(*_ENDING)                        # the launcher for Linux sends two
+    sys.exit()
+
+
+def _ignore(*numbers):
+    for number in numbers:
+        signal.signal(number, signal.SIG_IGN)
 
 
 def face_folder():
