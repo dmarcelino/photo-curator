@@ -114,6 +114,10 @@ def test_a_path_that_no_file_can_have(client, folder):
     assert statuses(client, f'{folder}/a\0.jpg') == {404}
 
 
+def test_a_name_longer_than_any_file_can_have(client, folder):
+    assert statuses(client, folder / f'{"a" * 5000}.jpg') == {404}
+
+
 def test_a_card_that_was_removed(client, app, folder):
     """The folder is still chosen, but nothing in it is there any more."""
     (folder / 'mine.jpg').unlink()
@@ -135,7 +139,8 @@ def test_a_defect_is_not_taken_for_a_wrong_path(client, folder, monkeypatch):
 # What can be in the file if another program wrote it, or if it was damaged.
 @pytest.mark.parametrize('content', [
     b'', b'no JSON', b'["cut off', b'\xff\xfe\x00', b'null', b'5', b'"/text"', b'{"a": 1}',
-    b'[null, 5, ["x"], {"y": 1}]', b'["with a \\u0000 in it"]'])
+    b'[null, 5, ["x"], {"y": 1}]', b'["with a \\u0000 in it"]',
+    pytest.param(b'[' * 100_000, id='nested too deeply')])
 def test_a_damaged_list_of_recent_folders(client, app, folder, outside, monkeypatch, content):
     monkeypatch.setattr(app, 'detect_sd_cards', lambda: [])
     paths.recents_file().write_bytes(content)

@@ -164,10 +164,10 @@ def _safe_image_path(raw):
         return None
     try:
         real = os.path.realpath(raw)
-    except (OSError, ValueError):            # ValueError: no file can have such a path
-        return None
-    p = Path(real)
-    if not p.is_file() or p.suffix.lower() not in IMG_EXTS:
+        p = Path(real)
+        if not p.is_file() or p.suffix.lower() not in IMG_EXTS:
+            return None
+    except (OSError, ValueError):            # no file can have such a path, or such a long name
         return None
     roots = _allowed_roots()
     if not roots:
@@ -339,7 +339,7 @@ def load_recents():
     or has something else in it."""
     try:
         recents = json.loads(paths.recents_file().read_text())
-    except (OSError, ValueError):            # ValueError: not JSON, or not even text
+    except (OSError, ValueError, RecursionError):      # not JSON, not even text, or nested too deeply
         return []
     return [r for r in recents if isinstance(r, str)] if isinstance(recents, list) else []
 
