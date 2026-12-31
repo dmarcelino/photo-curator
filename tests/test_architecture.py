@@ -1,11 +1,16 @@
 """The rules that keep the code in order. They read the imports and calls in the source, so
-they don't notice what is imported or called by a name made at run time.
+they don't notice what is imported or called by a name made at run time. The checks of the page
+look at what the app sends to the browser.
 
 An import that makes a circle can keep the app from starting. Then conftest.py fails, and no
 test runs. With `--noconftest`, the tests in this file still say which import is wrong."""
 
 import ast
+import os
 import re
+import shutil
+import subprocess
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -169,6 +174,155 @@ def test_a_deciding_module_reads_nothing(module):
         f'once, but calls {listed(wrong)}. It may calculate with its arguments, and open no file '
         'and no database. Measure in curator/measure.py, faces.py or bodies.py, and pass the '
         'values.')
+
+
+# --------------------------------------------------------------------------- #
+#  The page
+# --------------------------------------------------------------------------- #
+class Page(HTMLParser):
+    """The page as the browser gets it: `ids` and `steps` of the markup, and its `scripts`."""
+
+    def __init__(self, client):
+        super().__init__()
+        self.ids, self.steps, self.scripts = set(), set(), []
+        self._client, self._in_script = client, False
+        self.feed(client.get('/').get_data(as_text=True))
+        self.script = '\n'.join(self.scripts)
+
+    def handle_starttag(self, tag, attributes):
+        attributes = dict(attributes)
+        self.ids.add(attributes.get('id'))
+        self.steps.add(attributes.get('data-step'))
+        self._in_script = tag == 'script'
+        if self._in_script:
+            self.scripts.append('')
+        if self._in_script and 'src' in attributes:
+            response = self._client.get(attributes['src'])
+            assert response.status_code == 200, f"The page's script {attributes['src']} is missing."
+            self.handle_data(response.get_data(as_text=True))
+
+    def handle_endtag(self, tag):
+        self._in_script = False
+
+    def handle_data(self, data):              # can get a script in several parts
+        if self._in_script:
+            self.scripts[-1] += data
+
+    def values(self, variable):
+        """What a variable can be in the script, where an id or an address is made with it."""
+        script = self.script
+        if variable in ('step', 'runningStep'):
+            return self.steps - {None}
+        if variable == 'kind':                    # of a suggestion
+            return set(re.findall(r"\b(?:check|changed)\('(\w+)'", script))
+        if variable == 'k':                       # of a weight
+            lists = re.findall(r'\bconst CATS=\[(\[.*?\])\];', script)
+        elif variable == 'id':
+            lists = re.findall(r'\[((?:\[[^][]*\],?)+)\]\.forEach\(\(\[id\b', script)
+        else:
+            return set()
+        found = {first for those in lists for first in re.findall(r"\['([\w-]+)'", those)}
+        if variable == 'id':                      # also given to a function: `show=(id,text)=>`
+            for function in re.findall(r'\b(\w+)=\(?id\b[^=]*=>', script):
+                found |= self.given_to(function)
+        return found
+
+    def given_to(self, function):
+        return set(re.findall(rf"\b{function}\('([\w-]+)'", self.script))
+
+    def each(self, template):
+        """All that a template such as `w_${k}` can be. Nothing if its variable is unknown."""
+        variable = re.search(r'\$\{(\w+)\}', template)
+        if not variable:
+            return {template}
+        return {text for value in self.values(variable[1])
+                for text in self.each(template.replace(variable[0], value))}
+
+
+@pytest.fixture
+def page(client):
+    return Page(client)
+
+
+def test_the_script_parses(page, tmp_path):
+    node = shutil.which('node')
+    if not node:
+        # GitHub sets CI. There, a skipped check would look like a passed one.
+        assert not os.environ.get('CI'), ('Node is missing, which checks the syntax of the '
+                                          "page's script. The workflow has to install it.")
+        pytest.skip('Node is not installed, so the syntax of the script is not checked')
+    assert page.scripts
+    for script in page.scripts:
+        file = tmp_path / 'page.cjs'              # .js could also be read as a module
+        file.write_text(script, encoding='utf-8')
+        result = subprocess.run([node, '--check', str(file)], capture_output=True, text=True,
+                                encoding='utf-8')
+        assert result.returncode == 0, (
+            "The page's script has a syntax error, so nothing on the page would work. The number "
+            f'after page.cjs is the line in the script:\n{result.stderr}')
+
+
+def test_every_address_in_the_script_is_a_route(app, page):
+    # '/api/exif?path='+…, '/api/run/'+step, `/api/${kind}/problems`
+    literal = re.compile(r"""(['"`])(/\w(?:[\w/-]|\$\{\w+\})*)(\?[^'"`]*)?\1(?:\s*\+\s*(\w+))?""")
+    found = [(m[2], m[4] if m[4] and not m[3] else None) for m in literal.finditer(page.script)]
+    templates = {path + (f'${{{variable}}}' if variable else '') for path, variable in found}
+    count = sum(path.startswith('/api/') for path, _ in found)
+    assert count == page.script.count('/api/') > 0, (
+        'The script has an address that this test can\'t read. It can read a text in quotes, with '
+        "a query or one variable at the end, such as '/api/run/'+step, and a template with "
+        f'variables, such as `/api/${{kind}}/problems`. It read {listed(templates)}.')
+
+    unknown = {template for template in templates if not page.each(template)}
+    assert not unknown, (
+        f'What are the variables in {listed(unknown)}? Page.values() in '
+        'tests/test_architecture.py has to say what they can be.')
+
+    routes, wrong = app.app.url_map.bind('localhost'), set()
+    for address in {address for template in templates for address in page.each(template)}:
+        methods = routes.allowed_methods(address)
+        # A route such as /api/progress/<step> takes any word, but the app knows only some.
+        if not methods or not set(routes.match(address, methods[0])[1].values()) <= set(app.state):
+            wrong.add(address)
+    allowed = {str(rule) for rule in app.app.url_map.iter_rules()}
+    assert not wrong, (
+        f"The page's script uses {listed(wrong)}, which the app doesn't have. Allowed are the "
+        f'routes {listed(allowed)}, where <step> is one of {listed(app.state)}. Correct the '
+        'address in the script, or add the route.')
+
+
+def test_every_id_in_the_script_exists(page):
+    script = page.script
+    # getElementById('gallery'), getElementById('w_'+k), getElementById(id)
+    part = r"(?:'[\w-]+'|\w+)"
+    arguments = re.findall(rf'\bgetElementById\(({part}(?:\+{part})*)\)', script)
+    assert len(arguments) == script.count('getElementById(') > 0, (
+        "The script uses getElementById() in a way that this test can't read. It can read texts "
+        "in single quotes and variables, joined by +, such as getElementById('w_'+k).")
+    templates = {''.join(part.strip("'") if part.startswith("'") else f'${{{part}}}'
+                         for part in argument.split('+')) for argument in arguments}
+    selectors = re.findall(r"""\b(?:querySelector(?:All)?|closest|matches)\((['"`])(.*?)\1""",
+                           script)
+    templates.update(name for _, selector in selectors
+                     for name in re.findall(r'#([\w-]+)', selector))
+    templates.update(re.findall(r"\.id===?'([\w-]+)'", script))       # event.target.id
+
+    unknown = {template for template in templates if not page.each(template)}
+    assert not unknown, (
+        f'What are the variables in the ids {listed(unknown)}? Page.values() in '
+        'tests/test_architecture.py has to say what they can be.')
+
+    # The script makes some elements itself: `<input id="topn">`, `<b id="wv_${k}">`.
+    exist = page.ids | {name for template in re.findall(r'\bid="([^"]+)"', script)
+                        if template != '${id}' for name in page.each(template)}
+    # And with a function that gets the id: slider=(id,label)=>`<input id="${id}">`.
+    for function in re.findall(r'\b(\w+)=\(?id\b[^=]*=>`[^`]*\bid="\$\{id\}"', script):
+        exist |= page.given_to(function)
+    missing = {name for template in templates for name in page.each(template)} - exist
+    assert not missing, (
+        f"The page's script looks for elements with the ids {listed(missing)}, which don't exist. "
+        'An id has to be in the markup, or in markup that the script makes, as id="…". Correct '
+        'the id, or remove what uses it.')
 
 
 # --------------------------------------------------------------------------- #
