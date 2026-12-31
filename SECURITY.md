@@ -24,7 +24,8 @@ The app reads and serves image files from a folder you select, and writes export
 to another folder you select.
 The realistic threats for a localhost tool are therefore:
 
-1. **A malicious web page reaching the local server.** Any site you visit can
+1. **A malicious web page reaching the local server.** Any site you visit, and
+   any page that another program serves on your computer, can
    make your browser send requests to `http://127.0.0.1:5014`. Via a
    DNS-rebinding attack a remote site can even make those requests appear
    same-origin. If the server served arbitrary files, such a page could read
@@ -46,7 +47,7 @@ server hardening (the app is single-user and loopback-only).
 
 | Threat | Mitigation |
 |--------|------------|
-| Malicious page / DNS rebinding (1) | Every request is rejected unless its `Host` header is a loopback address (`127.0.0.1`/`localhost`), and any cross-site `Origin` is rejected (HTTP 403). A rebound attacker domain fails the `Host` check. |
+| Malicious page / DNS rebinding (1) | Every request is rejected (HTTP 403) unless its `Host` header is the app's own address: `127.0.0.1` or `localhost`, with the app's port or without a port. If it has an `Origin` header, that has to name one of the same addresses, so requests from other websites and from a page on another port of your computer are rejected too. A rebound attacker domain fails the `Host` check. |
 | Path traversal / arbitrary read (2) | The page can only ask for crops and brighter versions of photos in the ranked folder, and only for those that the app suggested or you accepted. The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
 | Network exposure (3) | The server binds explicitly to `127.0.0.1`, never `0.0.0.0`. It is unreachable from the network. |
 | Dependency vulnerabilities (4) | Dependencies are pinned to exact versions in `requirements.txt`. Scan them with `pip-audit -r requirements.txt`. |

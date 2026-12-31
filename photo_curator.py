@@ -73,8 +73,9 @@ app = Flask(__name__)
 # Default to 5014 ('50mm f/1.4'). Override with PHOTOCURATOR_PORT if needed.
 PORT = int(os.environ.get('PHOTOCURATOR_PORT', '5014'))
 
-# Host headers we accept. A DNS-rebinding attacker's page reaches us with the
-# attacker's domain in the Host header, not one of these, so it's rejected.
+# Addresses we accept in the headers Host and Origin. A DNS-rebinding attacker's
+# page reaches us with the attacker's domain in the Host header, not one of these,
+# so it's rejected.
 _ALLOWED_HOSTS = {f'127.0.0.1:{PORT}', f'localhost:{PORT}',
                   '127.0.0.1', 'localhost'}
 
@@ -83,19 +84,18 @@ _ALLOWED_HOSTS = {f'127.0.0.1:{PORT}', f'localhost:{PORT}',
 def _guard_request():
     """Block requests forged by a malicious web page (DNS rebinding / CSRF).
 
-    A page on some other site can make the browser fire requests at
-    127.0.0.1, but it cannot forge the Host header (the browser sets it from
-    the rebound hostname) nor send a same-origin Origin. We reject anything
-    whose Host isn't our loopback address, or whose Origin/Referer points at
-    a different site."""
+    A page on some other site, or one that another program serves on this
+    computer, can make the browser fire requests at 127.0.0.1, but it cannot
+    forge the Host header (the browser sets it from the rebound hostname) nor
+    the Origin. We reject anything whose Host isn't our loopback address, or
+    whose Origin, if there is one, isn't at one of the same addresses."""
     host = (request.host or '').lower()
     if host not in _ALLOWED_HOSTS:
         abort(403)
     origin = request.headers.get('Origin')
-    if origin:
-        from urllib.parse import urlparse
-        if urlparse(origin).hostname not in ('127.0.0.1', 'localhost'):
-            abort(403)
+    # Such as http://127.0.0.1:5014. It has no path, and `null` has no address.
+    if origin and origin.lower().partition('://')[2] not in _ALLOWED_HOSTS:
+        abort(403)
 
 
 @app.after_request

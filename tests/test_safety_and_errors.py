@@ -89,15 +89,12 @@ def test_a_mark_during_the_last_refresh_of_cull(folder, client, monkeypatch):
 
 # -------------------------------------------------------------------- from another program
 
-@pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(
-    'REF-009: only the name of the host in Origin is compared, not its port'))
 @pytest.mark.parametrize('host', ['127.0.0.1', 'localhost'])
 def test_an_origin_on_another_port_is_refused(client, app, host):
     before = app.state['topn']
     response = client.post('/api/weights', json={'topn': before + 1},
                            headers={'Origin': f'http://{host}:{app.PORT + 1}'})
-    with contract():
-        assert (response.status_code, app.state['topn']) == (403, before)
+    assert (response.status_code, app.state['topn']) == (403, before)
 
 
 @pytest.mark.parametrize('origin', ['http://127.0.0.1:{port}', 'http://localhost:{port}',

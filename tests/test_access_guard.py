@@ -40,12 +40,17 @@ def test_host(client, app, host, status):
 
 
 @pytest.mark.parametrize('origin, status', [
-    ('http://127.0.0.1:5014', 200), ('http://localhost:5014', 200),
-    ('https://evil.example', 403), ('http://localhost.evil.example', 403), ('null', 403),
+    ('http://127.0.0.1:{port}', 200), ('http://localhost:{port}', 200),
+    ('HTTP://LOCALHOST:{port}', 200), ('http://localhost:80', 403),
+    ('https://evil.example', 403), ('https://evil.example:{port}', 403),
+    ('http://localhost.evil.example', 403), ('http://localhost:{port}.evil.example', 403),
+    ('http://localhost:{port}@evil.example', 403), ('http://[', 403), ('localhost:{port}', 403),
+    ('null', 403),
 ])
 def test_origin(client, app, origin, status):
     before = app.state['topn']
-    response = client.post('/api/weights', json={'topn': before + 1}, headers={'Origin': origin})
+    response = client.post('/api/weights', json={'topn': before + 1},
+                           headers={'Origin': origin.format(port=app.PORT)})
     assert response.status_code == status
     assert app.state['topn'] == before + (status == 200)
 
