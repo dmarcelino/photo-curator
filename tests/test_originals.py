@@ -10,7 +10,7 @@ import pytest
 from fake_faces import BodyModel, a_face
 from helpers import OLD_SIG_CACHE, blurred, raw_photo, save, scene, snapshot
 
-from curator import cli, export as exporting, faces, images
+from curator import cli, export as exporting, faces, images, paths
 from curator.ranking import AdvancedPhotoAnalyzer
 
 
@@ -352,7 +352,7 @@ def test_a_failed_command(folder, output, monkeypatch):
 def home(folder, app, monkeypatch):
     """A home folder with the app's settings in it, and photos in a subfolder."""
     home = folder.parent
-    monkeypatch.setattr(app, 'RECENTS_FILE', home / '.photo_curator_recents.json')
+    monkeypatch.setattr(paths, 'recents_file', lambda: home / '.photo_curator_recents.json')
     save(home / 'loose.jpg', scene(4))
     return home
 
@@ -369,11 +369,11 @@ def test_a_folder_with_the_apps_settings_is_refused(home, client, app, step):
 
 
 def test_a_folder_with_the_cache_is_refused(app, folder, tmp_path):
-    assert app.folder_problem(str(app.THUMB_DIR))
-    assert app.folder_problem(str(app.THUMB_DIR.parent))
+    assert app.folder_problem(str(paths.cache_folder()))
+    assert app.folder_problem(str(paths.cache_folder().parent))
     link = tmp_path / 'link'
     try:
-        link.symlink_to(app.THUMB_DIR.parent)
+        link.symlink_to(paths.cache_folder().parent)
     except OSError:
         pass          # this system does not allow creating symlinks
     else:

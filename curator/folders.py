@@ -1,17 +1,11 @@
 """Finding the photos in a folder, and which folders can't be used."""
 
 import shutil
-import tempfile
 from collections import defaultdict
 from pathlib import Path
 
 from . import paths
 from .images import HAS_HEIF, HAS_RAWPY, HEIF_EXTS, RAW_EXTS, is_heif, is_raw
-
-# Where the page keeps its own files.
-RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
-THUMB_DIR = Path(tempfile.gettempdir()) / 'photocurator_thumbs'
-FACE_DIR = THUMB_DIR / 'faces'       # on their own, so that they can be deleted
 
 IMG_EXTS = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}
 if HAS_RAWPY:
@@ -84,7 +78,7 @@ def list_images(folder):
                   and not f.name.startswith('.'))
 
 
-def folder_problem(folder, cache=THUMB_DIR, recents=RECENTS_FILE):
+def folder_problem(folder):
     """Why this folder can't be used as a photo folder, or None. The app would
     write into it if its own cache, settings or data were in there."""
     if not folder:
@@ -94,7 +88,8 @@ def folder_problem(folder, cache=THUMB_DIR, recents=RECENTS_FILE):
         return (f'Photo Curator keeps its own data in {data}, which is in this folder, and it '
                 'never writes to a photo folder. Please choose a more specific folder, or '
                 'another data folder with PHOTOCURATOR_DATA.')
-    if paths.is_inside(cache, folder) or paths.is_inside(recents, folder):
+    if (paths.is_inside(paths.cache_folder(), folder)
+            or paths.is_inside(paths.recents_file(), folder)):
         return ('Photo Curator keeps its own settings or cache in this folder, and it '
                 'never writes to a photo folder. Please choose a more specific folder.')
     return None
@@ -102,7 +97,7 @@ def folder_problem(folder, cache=THUMB_DIR, recents=RECENTS_FILE):
 
 def delete_face_thumbnails():
     """Returns whether there were any."""
-    if not FACE_DIR.exists():
+    if not paths.face_folder().exists():
         return False
-    shutil.rmtree(FACE_DIR)
+    shutil.rmtree(paths.face_folder())
     return True

@@ -6,6 +6,8 @@ import re
 import pytest
 from helpers import save, scene
 
+from curator import paths
+
 FILE_ROUTES = ('/api/image', '/api/thumb', '/api/exif')
 
 
@@ -53,7 +55,7 @@ def test_photos_in_the_chosen_folder_are_served(client, folder):
 
 
 def test_photos_in_a_recent_folder_are_served(client, app, folder, outside):
-    app.RECENTS_FILE.write_text(json.dumps([str(outside.parent)]))
+    paths.recents_file().write_text(json.dumps([str(outside.parent)]))
     assert statuses(client, outside) == {200}
 
 

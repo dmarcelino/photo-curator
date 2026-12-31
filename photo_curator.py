@@ -46,13 +46,12 @@ from urllib.parse import quote
 from flask import Flask, render_template_string, request, jsonify, send_file, abort
 from PIL import Image, ImageOps
 
-from curator import bodies, coverage, dates, decide, faces, folders, images, models
+from curator import (bodies, coverage, dates, decide, export, faces, folders, images, models,
+                     paths)
 from curator.brighter import a_little
 from curator.decide import CATEGORIES, weighted_overall
-from curator.export import (PROFILES, dated_name, downloads_folder, export_photos,
-                            output_problem, write_preview)
-from curator.folders import (IMG_EXTS, RECENTS_FILE, THUMB_DIR, fmt_of, ftype_label,
-                             list_images)
+from curator.export import PROFILES, dated_name, export_photos, output_problem, write_preview
+from curator.folders import IMG_EXTS, fmt_of, folder_problem, ftype_label, list_images
 from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview,
                             open_image_pil)
 from curator.measure import CHANGED
@@ -123,7 +122,7 @@ if not HAS_HEIF:
     logger.warning("    pip install pillow-heif")
     logger.warning("then restart Photo Curator.")
     logger.warning("=" * 64)
-THUMB_DIR.mkdir(parents=True, exist_ok=True)
+paths.cache_folder().mkdir(parents=True, exist_ok=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -240,11 +239,6 @@ state = {
 # --------------------------------------------------------------------------- #
 #  Helpers
 # --------------------------------------------------------------------------- #
-def folder_problem(folder):
-    """Why this folder can't be used as a photo folder, or None."""
-    return folders.folder_problem(folder, THUMB_DIR, RECENTS_FILE)
-
-
 def _thumb_cache_path(image_path):
     p = Path(image_path)
     try:
@@ -254,7 +248,7 @@ def _thumb_cache_path(image_path):
     # The trailing version tag invalidates old cached thumbnails when the
     # thumbnail logic changes (v2 = EXIF orientation applied).
     key = hashlib.md5(f"{image_path}:{mtime}:v2".encode()).hexdigest()
-    return THUMB_DIR / f"{key}.jpg"
+    return paths.cache_folder() / f"{key}.jpg"
 
 
 def _write_whole(out, write):
@@ -296,8 +290,8 @@ def thumb_url(image_path):
 
 def load_recents():
     try:
-        if RECENTS_FILE.exists():
-            return json.loads(RECENTS_FILE.read_text())
+        if paths.recents_file().exists():
+            return json.loads(paths.recents_file().read_text())
     except Exception:
         pass
     return []
@@ -307,7 +301,7 @@ def save_recent(folder):
     recents = [r for r in load_recents() if r != folder]
     recents.insert(0, folder)
     try:
-        RECENTS_FILE.write_text(json.dumps(recents[:8]))
+        paths.recents_file().write_text(json.dumps(recents[:8]))
     except Exception as e:
         logger.warning(f"save recents fail: {e}")
 
@@ -1426,7 +1420,7 @@ def _face_file(path, number, size):
         return None
     key = hashlib.md5(f'{path}:{photo.mtime}:{faces.CURRENT.step}:'
                       f'{faces.CURRENT.version}'.encode()).hexdigest()
-    out = folders.FACE_DIR / f'{key}_{number}.jpg'
+    out = paths.face_folder() / f'{key}_{number}.jpg'
     if out.exists():
         return out
     try:
@@ -1436,12 +1430,12 @@ def _face_file(path, number, size):
         bgr = images.imread_bgr(path, reduced=False)
         if bgr is None:
             return None
-        folders.FACE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        paths.face_folder().mkdir(mode=0o700, parents=True, exist_ok=True)
         for n, face in enumerate(those):
             left, top, side = _around(face.box, bgr.shape[1], bgr.shape[0])
             square = Image.fromarray(bgr[top:top + side, left:left + side, ::-1])
             square.thumbnail((size, size), Image.Resampling.LANCZOS)
-            square.save(folders.FACE_DIR / f'{key}_{n}.jpg', format='JPEG', quality=85)
+            square.save(paths.face_folder() / f'{key}_{n}.jpg', format='JPEG', quality=85)
         return out
     except OSError as e:
         logger.warning(f"face thumb fail {path}: {e}")
@@ -1516,7 +1510,7 @@ def crop_file(photo, box, how=None, size=1600):
     """A small JPEG of a part of a photo, brighter if there is a Brighter, or None."""
     key = hashlib.md5(f'{photo.path}:{photo.mtime}:{box}:{size}:crop-v2'
                       f'{how or ""}'.encode()).hexdigest()
-    out = THUMB_DIR / f'{key}_crop.jpg'
+    out = paths.cache_folder() / f'{key}_crop.jpg'
     try:
         if not photo.is_unchanged():
             return None
@@ -3334,7 +3328,8 @@ fetch('/api/progress/export').then(r=>r.json()).then(d=>{if(d.running)followExpo
 def index():
     entry = faces.CURRENT
     return render_template_string(
-        HTML, profiles=[asdict(p) for p in PROFILES.values()], downloads=downloads_folder().name,
+        HTML, profiles=[asdict(p) for p in PROFILES.values()],
+        downloads=export.downloads_folder().name,
         people={'alike': entry.alike, 'min': entry.alike_range[0], 'max': entry.alike_range[1],
                 'smallest': entry.smallest})
 
@@ -3389,7 +3384,7 @@ def _view_file(image_path):
     try:
         mtime = os.path.getmtime(image_path)
         key = hashlib.md5(f"{image_path}:{mtime}:view-v1:{VIEW_SIZE}".encode()).hexdigest()
-        out = THUMB_DIR / f"{key}_view.jpg"
+        out = paths.cache_folder() / f"{key}_view.jpg"
         if not out.exists():
             _write_whole(out, lambda part: write_preview(image_path, part, None, VIEW_SIZE))
         return out
@@ -4050,7 +4045,7 @@ def api_export():
         return jsonify({'error': 'Rank a folder first'}), 400
     output, name = str(data.get('output') or '').strip(), None
     if not output:
-        output, name = str(downloads_folder()), dated_name()
+        output, name = str(export.downloads_folder()), dated_name()
     problem = output_problem(output, folder)
     if problem:
         return jsonify({'error': problem, 'missing': not Path(output).is_dir()}), 400

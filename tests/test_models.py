@@ -19,7 +19,7 @@ import pytest
 from fake_faces import a_face, body_entry, finder_entry
 from helpers import save, scene
 
-from curator import bodies, cli, faces, folders, models, store
+from curator import bodies, cli, faces, folders, models, paths, store
 from curator.brighter import Brighter
 from curator.faces import Entry, ModelFile
 from curator.paths import data_folder
@@ -679,8 +679,8 @@ def used(tmp_path, installed, cull, client, monkeypatch):
                 saved.save_measurement(photo, 'faces:other', version, found)
                 pieces += [f['vector'][start:start + 24].encode()
                            for f in found for start in (0, 200, 600)]
-    folders.FACE_DIR.mkdir()
-    (folders.FACE_DIR / 'face.jpg').write_bytes(b'a face')
+    paths.face_folder().mkdir()
+    (paths.face_folder() / 'face.jpg').write_bytes(b'a face')
     return folder, pieces
 
 
@@ -694,12 +694,12 @@ def saved_rows():
 def test_remove(used, command, app):
     _, pieces = used
     (models.models_folder() / 'finder.onnx.part').write_bytes(b'left by a killed installation')
-    thumbs, before = app.THUMB_DIR / 'thumb.jpg', saved_rows()
+    thumbs, before = paths.cache_folder() / 'thumb.jpg', saved_rows()
     thumbs.write_bytes(b'a photo')
     assert in_data_folder(pieces[-1]) and len(before[0]) == 1 and len(before[2]) == 12
     code, text = command('models', 'remove', 'people')
     assert code == 0 and 'the model files, the face data, the face thumbnails' in text
-    assert not models.models_folder().exists() and not folders.FACE_DIR.exists()
+    assert not models.models_folder().exists() and not paths.face_folder().exists()
     assert [p for p in pieces if in_data_folder(p)] == []
     assert saved_rows() == before and thumbs.exists()
     code, text = command('models', 'remove', 'people')
@@ -836,7 +836,7 @@ def test_removing_what_crops_measured(with_older_files, command, included):
     assert rows('measurement', "step LIKE 'bodies%'") == [] and len(rows('crop')) == 1
     assert len(rows('brighter')) == 1
     assert rows('measurement', "step LIKE 'faces%'") == face_data and face_data
-    assert saved_rows()[:2] == before[:2] and len(before[0]) == 1 and folders.FACE_DIR.exists()
+    assert saved_rows()[:2] == before[:2] and len(before[0]) == 1 and paths.face_folder().exists()
     assert {p.name: p.read_bytes() for p in included.iterdir()} == PART_OF_APP
     code, text = command('models', 'remove', 'crops')
     assert code == 0 and 'nothing to delete' in text

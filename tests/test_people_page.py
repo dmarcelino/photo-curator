@@ -14,7 +14,7 @@ from fake_faces import PEOPLE, ColourModel, entry, face_photo, finder_entry
 from helpers import blurred, save, scene
 from PIL import Image, ImageDraw
 
-from curator import faces, folders, images, models, store as saved_data
+from curator import faces, images, models, paths, store as saved_data
 from curator.paths import data_folder
 from curator.pipeline import Analysis, Settings
 from curator.store import Store, StoreError, open_store
@@ -232,10 +232,10 @@ def test_thumbnails(folder, client, app, model, monkeypatch):
         for face in person:
             assert is_mostly(thumbnail(client, face['thumb']), who)
     assert len(decoded) == 3                 # once per photo with faces
-    assert len(list(folders.FACE_DIR.iterdir())) == 5
-    assert folders.FACE_DIR.parent == app.THUMB_DIR
+    assert len(list(paths.face_folder().iterdir())) == 5
+    assert paths.face_folder().parent == paths.cache_folder()
     if os.name != 'nt':
-        assert folders.FACE_DIR.stat().st_mode & 0o777 == 0o700
+        assert paths.face_folder().stat().st_mode & 0o777 == 0o700
 
 
 def test_a_rotated_photo_and_a_face_at_the_edge(tmp_path, client, model):
@@ -457,15 +457,15 @@ def test_deleting_face_data(folder, client, app, cull, model):
     run(client, folder)
     red, *_ = client.get('/api/people').json['people']
     ignore(client, *red)
-    assert client.get(red[0]['thumb']).status_code == 200 and list(folders.FACE_DIR.iterdir())
+    assert client.get(red[0]['thumb']).status_code == 200 and list(paths.face_folder().iterdir())
     assert saved('ignored_face') and len(saved('measurement')) > len(measured)
 
     assert delete(client).json == {'deleted': True, 'damaged': []}
-    assert saved('ignored_face') == [] and not folders.FACE_DIR.exists()
+    assert saved('ignored_face') == [] and not paths.face_folder().exists()
     assert saved('measurement') == measured and saved('mark') == marks
     # Nor is anything left in the running app.
     assert client.get('/api/people').json == {'people': [], 'ignored': [], 'partly': [], 'small': []}
-    assert client.get(red[0]['thumb']).status_code == 404 and not folders.FACE_DIR.exists()
+    assert client.get(red[0]['thumb']).status_code == 404 and not paths.face_folder().exists()
     assert ignore(client, *red).status_code == 404 and saved('ignored_face') == []
     assert client.get('/api/progress/people').json['stats'] == {'images': 0, 'faces': 0}
 
@@ -537,7 +537,7 @@ def test_face_data_that_cannot_be_deleted(folder, client, model, monkeypatch):
     response = delete(client)
     assert response.status_code == 500 and 'Another program is using' in response.json['error']
     # The rest is gone.
-    assert not folders.FACE_DIR.exists() and client.get('/api/people').json['people'] == []
+    assert not paths.face_folder().exists() and client.get('/api/people').json['people'] == []
 
 
 def test_a_damaged_file_can_still_have_face_data(folder, client, model):
@@ -566,4 +566,4 @@ def test_a_thumbnail_that_is_being_made_does_not_come_back(folder, client, model
     go_on.set()
     for thread in threads:
         thread.join(30)
-    assert not folders.FACE_DIR.exists() and client.get(thumb).status_code == 404
+    assert not paths.face_folder().exists() and client.get(thumb).status_code == 404

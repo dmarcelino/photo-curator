@@ -14,7 +14,7 @@ from PIL import Image
 
 from curator import export as export_module
 from curator import workers
-from curator.export import PROFILES, export_photos, output_problem
+from curator.export import PROFILES, downloads_folder, export_photos, output_problem
 from curator.folders import list_images
 from curator.pipeline import to_apply
 from curator.ranking import PhotoScoreV3
@@ -186,7 +186,7 @@ def test_whatever_has_the_folders_name_stays(folder, output, export):
 def test_without_an_output_folder(folder, app, client, export, monkeypatch, chosen):
     """Straight into a folder with today's date in the downloads."""
     monkeypatch.setattr(app, 'dated_name', lambda: '2026-12-29_Photo_Curator_Photos')
-    downloads = app.downloads_folder()
+    downloads = export_module.downloads_folder()
     (downloads / 'other.txt').write_text('stays')
     first = export(chosen or '')
     assert first['folder'] == str(downloads / '2026-12-29_Photo_Curator_Photos')
@@ -203,7 +203,7 @@ def test_the_date_in_the_name():
     ('Christmas', 'never writes there'), ('missing', 'does not exist')])
 def test_downloads_that_cannot_be_used(folder, client, app, monkeypatch, where, reason):
     """They are the photo folder, or there are none."""
-    monkeypatch.setattr(app, 'downloads_folder', lambda: folder.parent / where)
+    monkeypatch.setattr(export_module, 'downloads_folder', lambda: folder.parent / where)
     before = snapshot(folder.parent)
     response = client.post('/api/export', json={'profile': 'whatsapp-hd', 'topn': 2})
     assert response.status_code == 400 and reason in response.json['error']
@@ -212,16 +212,17 @@ def test_downloads_that_cannot_be_used(folder, client, app, monkeypatch, where, 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Windows has it in the registry')
 def test_where_the_downloads_are(tmp_path, monkeypatch):
+    """The real function: this file imported it before the fixture `app` replaced it."""
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
     monkeypatch.delenv('XDG_CONFIG_HOME', raising=False)
     monkeypatch.setattr(export_module.sys, 'platform', 'linux')
-    assert export_module.downloads_folder() == tmp_path / 'Downloads'
+    assert downloads_folder() == tmp_path / 'Downloads'
     (tmp_path / '.config').mkdir()
     (tmp_path / '.config' / 'user-dirs.dirs').write_text(
         '# a comment\nXDG_DOWNLOAD_DIR="$HOME/Transferências"\n', encoding='utf-8')
-    assert export_module.downloads_folder() == tmp_path / 'Transferências'
+    assert downloads_folder() == tmp_path / 'Transferências'
     monkeypatch.setattr(export_module.sys, 'platform', 'darwin')
-    assert export_module.downloads_folder() == tmp_path / 'Downloads'
+    assert downloads_folder() == tmp_path / 'Downloads'
 
 
 # ------------------------------------------------------------------------ failures

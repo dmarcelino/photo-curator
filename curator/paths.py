@@ -1,7 +1,13 @@
-"""The app's own places, and whether a path lies in a folder. Imports nothing from the app."""
+"""The app's own places, and whether a path lies in a folder. Imports nothing from the app.
+
+The places are functions, so that nothing is fixed when a module is imported. Call them
+through this module, as in `paths.cache_folder()`: then the tests can redirect them here for
+every module at once.
+"""
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -20,6 +26,21 @@ def data_folder():
     if chosen:
         return Path(os.path.abspath(os.path.expanduser(chosen)))
     return default_data_folder()
+
+
+def cache_folder():
+    """For thumbnails and previews, which are quick to make again."""
+    return Path(tempfile.gettempdir()) / 'photocurator_thumbs'
+
+
+def face_folder():
+    """For thumbnails of faces: on their own, so that they can be deleted."""
+    return cache_folder() / 'faces'
+
+
+def recents_file():
+    """The list of recent folders on the page."""
+    return Path.home() / '.photo_curator_recents.json'
 
 
 def is_inside(path, folder):

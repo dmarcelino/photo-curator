@@ -6,7 +6,7 @@ import pytest
 from fake_faces import BodyModel, ColourModel, body_entry, entry, finder_entry
 
 import photo_curator
-from curator import bodies, crops, faces, folders, models, workers
+from curator import bodies, crops, export as export_module, faces, models, paths, workers
 
 _INITIAL_STATE = copy.deepcopy(photo_curator.state)
 
@@ -18,11 +18,10 @@ def app(tmp_path_factory, monkeypatch):
     thumbs = private / 'thumbs'
     thumbs.mkdir()
     monkeypatch.setenv('PHOTOCURATOR_DATA', str(private / 'data'))
-    monkeypatch.setattr(photo_curator, 'RECENTS_FILE', private / 'recents.json')
-    monkeypatch.setattr(photo_curator, 'THUMB_DIR', thumbs)
-    monkeypatch.setattr(folders, 'FACE_DIR', thumbs / 'faces')
+    monkeypatch.setattr(paths, 'recents_file', lambda: private / 'recents.json')
+    monkeypatch.setattr(paths, 'cache_folder', lambda: thumbs)       # face_folder() is in it
     (private / 'Downloads').mkdir()
-    monkeypatch.setattr(photo_curator, 'downloads_folder', lambda: private / 'Downloads')
+    monkeypatch.setattr(export_module, 'downloads_folder', lambda: private / 'Downloads')
     monkeypatch.setattr(photo_curator, 'state', copy.deepcopy(_INITIAL_STATE))
     return photo_curator
 

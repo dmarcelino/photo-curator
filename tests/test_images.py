@@ -10,7 +10,7 @@ from helpers import RAW_SAMPLE, blurred, raw_photo, save, scene
 from PIL import Image, ImageDraw
 from PIL.TiffImagePlugin import IFDRational
 
-from curator import images
+from curator import images, paths
 from curator.decide import classify_sharpness
 from curator.sharpness import region_sharpness, sharpness_score
 
@@ -125,12 +125,12 @@ def test_no_half_written_picture_is_left_behind(tmp_path, client, app, monkeypat
         with open(file, 'wb') as f:
             f.write(b'half')
         raise OSError('No space left on device')
-    before = set(app.THUMB_DIR.iterdir())
+    before = set(paths.cache_folder().iterdir())
     with monkeypatch.context() as m:
         m.setattr(Image.Image, 'save', disk_full)
         app.state['folder'] = str(path.parent)
         client.get(route, query_string={'path': str(path)})
-    assert set(app.THUMB_DIR.iterdir()) == before
+    assert set(paths.cache_folder().iterdir()) == before
     assert Image.open(io.BytesIO(served(client, app, path, route).data)).format == 'JPEG'
 
 

@@ -13,7 +13,7 @@ from helpers import save, scene
 from PIL import Image
 
 import photo_curator as app
-from curator import bodies, cli, crops, faces, models, store
+from curator import bodies, cli, crops, faces, models, paths, store
 from curator.export import PROFILES, convert
 from curator.folders import list_images
 from curator.store import StoreError, open_store
@@ -325,7 +325,7 @@ def test_the_cache_keeps_only_what_was_asked_for(folder, client):
     answer = god_mode(client, folder, suggest_crops=True)
     first = photo(answer, 'far1.png')['crops'][0]['image']
     image(client, first)
-    assert len(list(app.THUMB_DIR.glob('*_crop.jpg'))) == 1
+    assert len(list(paths.cache_folder().glob('*_crop.jpg'))) == 1
     urls = [c['image'] for p in answer['photos'] for c in p.get('crops', [])]
     assert len(set(urls)) == len(urls)
 
@@ -378,7 +378,7 @@ def test_no_request_gets_half_of_a_preview(folder, client, monkeypatch):
     monkeypatch.setattr(app, 'write_preview', slowly)
     first = client.get(url).data
     assert Image.open(io.BytesIO(first)).size == Image.open(io.BytesIO(other[0])).size
-    assert not list(app.THUMB_DIR.glob('*.part'))
+    assert not list(paths.cache_folder().glob('*.part'))
 
 
 def test_the_whole_photo_in_the_comparison(folder, client):
