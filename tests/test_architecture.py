@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+import curator
+
 ROOT = Path(__file__).resolve().parent.parent
 CORE = {file.stem: file for file in (ROOT / 'curator').glob('*.py')}
 
@@ -653,3 +655,64 @@ def test_the_linter_has_one_version():
     assert all(versions.values()) and len(set(sum(versions.values(), []))) == 1, (
         f'{places[0]} and {places[1]} have to name the same version of the linter, as '
         f'ruff==<version>. They name: {versions}.')
+
+
+# Where a file says which version this is. tests/test_cli.py checks the title of the page. Not here:
+# what an earlier version brought, such as "What's new in v7.0", and what the build fills in.
+VERSION_PLACES = {
+    'README.md': r'^\*\*v([\w.-]+)\*\* ·',
+    'docs/index.html': r'^ *Photo Curator <span [^>]*>v([\w.-]+)</span>',
+    'packaging/mac/READ ME.txt': r'\APHOTO CURATOR v([\w.-]+) ',
+    'web/templates/page.html': r'<div class="brand">[^<]*<small>v([\w.-]+)</small>',
+}
+
+
+@pytest.mark.parametrize('place', VERSION_PLACES)
+def test_every_place_names_the_same_version(place):
+    text = (ROOT / place).read_text(encoding='utf-8')
+    found = re.findall(VERSION_PLACES[place], text, re.M)
+    assert found, (
+        f'This test no longer finds the version in {place}. If the file still says it, correct the '
+        'pattern in VERSION_PLACES in tests/test_architecture.py. If not, remove its line there.')
+    assert set(found) == {curator.__version__}, (
+        f'{place} says v{", v".join(found)}, but curator/__init__.py says v{curator.__version__}. '
+        f'Write v{curator.__version__} in {place}, or correct __version__ if that is wrong.')
+
+
+ARCHIVE = re.compile(r'\.(?:zip|7z|rar|tar(?:\.\w+)?|tgz|tbz2?|txz|gz|bz2|xz|zst|whl|dmg|iso)$', re.I)
+LARGE = 1_000_000                                 # bytes
+# Larger files that belong in the repository, and why.
+LARGE_FILES = {
+    'curator/included/object_detection_nanodet_2022nov.onnx': 'the model that finds bodies',
+    'tests/data/panasonic-lx7.rw2': 'the RAW photo that the tests and the smoke test read',
+    'docs/assets/cull.gif': 'shows Cull on the website',
+    'docs/assets/dedup.gif': 'shows Dedup on the website',
+    'docs/assets/rank.gif': 'shows Rank on the website',
+}
+
+
+def test_git_tracks_no_archive_and_no_other_large_file():
+    """Whatever was committed once stays in the history, and everyone who clones downloads it."""
+    if not (ROOT / '.git').exists() or not shutil.which('git'):
+        pytest.skip('This is not a git checkout, or git is missing, so there is no list of the '
+                    'files in the repository')
+    listing = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, check=True,
+                             stdout=subprocess.PIPE)
+    tracked = set(listing.stdout.decode('utf-8').split('\0')) - {''}
+    archives = {name for name in tracked if ARCHIVE.search(name)}
+    assert not archives, (
+        f'Git tracks the archives {listed(archives)}. Take them out with `git rm --cached`, before '
+        'they are pushed. A bundle is attached to a release, and packaging/build.py makes it.')
+
+    sizes = {name: (ROOT / name).lstat().st_size for name in tracked
+             if os.path.lexists(ROOT / name)}              # not if it was just deleted
+    large = {name for name, size in sizes.items() if size > LARGE}
+    new = {f'{name} ({sizes[name]:,} bytes)' for name in large - set(LARGE_FILES)}
+    assert not new, (
+        f'Git tracks files of more than {LARGE:,} bytes: {listed(new)}. Make them smaller, or take '
+        'them out with `git rm --cached`, before they are pushed. If one has to be in the '
+        'repository, add it to LARGE_FILES in tests/test_architecture.py, with the reason.')
+    unneeded = set(LARGE_FILES) - large
+    assert not unneeded, (
+        f'{listed(unneeded)} is no longer tracked or no longer large. Remove it from LARGE_FILES '
+        'in tests/test_architecture.py.')
