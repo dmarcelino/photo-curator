@@ -6,6 +6,7 @@ import threading
 import pytest
 from fake_faces import BodyModel, ColourModel, body_entry, entry, finder_entry
 from page_helpers import wait_for_export
+from step_helpers import run_here
 
 import photo_curator
 from curator import (bodies, cli, crops, export as export_module, faces, models, paths,
@@ -139,7 +140,7 @@ def cull(app):
     """Run Cull on a folder, the way the page does with its default settings."""
     def run(folder, strictness=1.0, adaptive=True, rescue=False):
         app.state['folder'] = str(folder)
-        app.run_cull(str(folder), strictness, adaptive, rescue)
+        run_here('cull', folder, strictness, adaptive, rescue)
         assert not app.state['cull']['status'].startswith('Error')
         return {p['name']: p['tier'] for p in app.state['cull']['photos']}
     return run
@@ -150,7 +151,7 @@ def dedup(app):
     """Run Dedup on a folder and return the names of the photos it keeps."""
     def run(folder, threshold=0.8, **options):
         app.state['folder'] = str(folder)
-        app.run_dedup(str(folder), threshold, **options)
+        run_here('dedup', folder, threshold, **options)
         assert not app.state['dedup']['status'].startswith('Error')
         return [p.replace('\\', '/').rsplit('/', 1)[-1]
                 for p in app.state['dedup']['kept_paths']]
@@ -162,8 +163,7 @@ def rank(app):
     """Run Rank on a folder and return the names of the photos it scores."""
     def run(folder, **options):
         app.state['folder'] = str(folder)
-        app.state['rank']['cancel'] = False          # as api_run() does
-        app.run_rank(str(folder), **options)
+        run_here('rank', folder, **options)
         assert not app.state['rank']['status'].startswith('Error')
         return [s.filename for s in app.state['rank']['scores']]
     return run
@@ -173,8 +173,8 @@ def rank(app):
 def finish(app):
     """Look for improvements in the TOP N of what `rank` ranked, with fake models."""
     def run(finder, body_model=None, **options):
-        app.run_finish(dict(app.state['rank']), [p['name'] for p in app.build_topn()],
-                       finder, body_model, **options)
+        run_here('finish', app.ranked_folder(), dict(app.state['rank']),
+                 [p['name'] for p in app.build_topn()], finder, body_model, **options)
         assert not app.state['finish']['status'].startswith('Error')
         return app.state['finish']['status']
     return run
@@ -213,7 +213,7 @@ def people(app):
     def run(folder, model=None):
         model = model or ColourModel()
         app.state['folder'] = str(folder)
-        app.run_people(str(folder), faces.CURRENT, model)
+        run_here('people', folder, faces.CURRENT, model)
         assert not app.state['people']['status'].startswith('Error')
         return {name: len(those) for name, (_, those) in app.state['people']['found'].items()}
     return run

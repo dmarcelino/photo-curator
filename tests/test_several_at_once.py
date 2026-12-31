@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene, snapshot
+from step_helpers import run_here
 
 from curator import cli, images, measure, pipeline, workers
 from curator.paths import data_folder
@@ -236,7 +237,7 @@ def test_a_failure_to_save(small, cull, app, monkeypatch, at_once, no_worker_lef
         save_measurement(self, photo, step, version, values)
     monkeypatch.setattr(Store, 'save_measurement', fail)
     at_once(count)
-    app.run_cull(str(small), 1.0, True, False)
+    run_here('cull', small, 1.0, True, False)
     assert app.state['cull']['status'] == 'Error: the disk is full at 05.jpg'
     assert not app.state['cull']['running']
     assert saved_steps('cull') == {f'0{i}.jpg' for i in range(5)}

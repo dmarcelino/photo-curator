@@ -16,6 +16,16 @@ def prepare(client, step, folder):
         start(client, 'rank', folder, suggest_brighter=True)
 
 
+def run_here(step, folder, *how, **options):
+    """Run a step in the thread of the test, as the app does in one of its own. `how` and
+    `options` are what its function gets after the folder; run_finish() gets no folder."""
+    if step == 'rank':
+        photo_curator.state[step]['cancel'] = False                  # as api_run() does
+    if step != 'finish':
+        how = (str(folder), *how)
+    getattr(photo_curator, f'run_{step}')(*how, **options)
+
+
 def session(app):
     """All that the app remembers, to compare it with later: the state, whose dictionaries,
     lists and sets are copied, and the recent folders."""

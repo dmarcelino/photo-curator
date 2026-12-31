@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from fake_faces import BodyModel, a_face
 from helpers import OLD_SIG_CACHE, blurred, raw_photo, save, scene, snapshot
+from step_helpers import run_here
 
 from curator import cli, export as exporting, faces, images, paths
 from curator.ranking import AdvancedPhotoAnalyzer
@@ -112,7 +113,7 @@ def test_ignoring_people_changes_nothing_and_exports_no_faces(folder, output, cu
     those = [a_face('someone', (0.1, 0.1, 0.3, 0.8)), a_face('stranger', (0.6, 0.1, 0.3, 0.8))]
     cull(folder), dedup(folder)
     app.state['people_coverage'] = True
-    app.run_people(str(folder), faces.CURRENT, lambda bgr: those)
+    run_here('people', folder, faces.CURRENT, lambda bgr: those)
     ignored = client.get('/api/people').json['people'][1]
     assert client.post('/api/people/ignore', json={
         'faces': [{'path': f['path'], 'number': f['number']} for f in ignored],

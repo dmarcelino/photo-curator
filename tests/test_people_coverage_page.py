@@ -8,6 +8,7 @@ import pytest
 from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene
 from page_helpers import choose, names, start, up_to_rank, wait_until_done
+from step_helpers import run_here
 
 from curator import cli, faces, images, models
 
@@ -129,7 +130,7 @@ def test_a_stopped_run(folder, client, app, model, calls, one_at_a_time):
         app.state['rank']['cancel'] = model.calls == calls
         return find(model, bgr)
     app.state.update(people_coverage=True)
-    app.run_rank(str(folder), model=stop)
+    run_here('rank', folder, model=stop)
     page = client.get('/api/progress/rank').json
     assert page['status'].startswith('Stopped') and 'not applied' in page['status']
     assert page['photos'] == standard['photos'] and not page['coverage']['applied']
