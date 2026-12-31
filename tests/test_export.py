@@ -402,11 +402,12 @@ def test_the_folder_disappears_while_several_are_in_progress(many, output, monke
 # ------------------------------------------------------------------ over the server
 
 @pytest.fixture
-def paused(monkeypatch, one_at_a_time):
+def paused(monkeypatch, one_at_a_time, in_worker):
     """Exports wait before their second photo until `paused.set()`."""
     go, waiting, seen = threading.Event(), threading.Event(), []
     write = export_module._write_jpeg
 
+    @in_worker
     def wrapper(*args):
         seen.append(args)
         if len(seen) == 2:

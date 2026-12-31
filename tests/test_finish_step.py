@@ -398,10 +398,11 @@ def test_while_the_search_is_running(folder, client, held, body_model):
     assert body_model.calls == 2
 
 
-def test_while_rank_is_running(folder, client, monkeypatch, body_model):
+def test_while_rank_is_running(folder, client, monkeypatch, body_model, in_worker):
     up_to_rank(client, folder)
     go_on, run = threading.Event(), app.run_rank
 
+    @in_worker
     def late(*options):
         assert go_on.wait(30)
         run(*options)

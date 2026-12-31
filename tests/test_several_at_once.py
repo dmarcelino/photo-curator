@@ -100,10 +100,11 @@ def test_no_more_photos_are_taken_on_than_allowed(small, monkeypatch, count, mos
 # ---------------------------------------------------------------- in their order
 
 @pytest.mark.parametrize('step', ['cull', 'dedup', 'rank'])
-def test_a_later_photo_is_ready_first(small, monkeypatch, step):
+def test_a_later_photo_is_ready_first(small, monkeypatch, in_worker, step):
     """The first photo is only ready after all others that were taken on with it."""
     function, done, others_done = measure._STEPS[step], [], threading.Event()
 
+    @in_worker
     def first_is_last(path):
         if path.name == '00.jpg':
             assert others_done.wait(30)

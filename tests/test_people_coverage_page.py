@@ -165,11 +165,13 @@ def test_a_stopped_run(folder, client, app, model, calls, one_at_a_time):
     assert model.calls == 9 and done == calls + 1 and page['coverage']['applied']
 
 
-def test_the_standard_selection_is_shown_meanwhile(folder, client, app, model, monkeypatch):
+def test_the_standard_selection_is_shown_meanwhile(folder, client, app, model, monkeypatch,
+                                                   in_worker):
     standard = god_mode(client, folder, topn=4)
     reached, go_on = threading.Event(), threading.Event()
     find = type(model).__call__
 
+    @in_worker
     def wait(bgr):
         reached.set()
         assert go_on.wait(30)

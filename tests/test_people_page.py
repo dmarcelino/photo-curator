@@ -547,11 +547,13 @@ def test_a_damaged_file_can_still_have_face_data(folder, client, model):
     assert delete(client).json == {'deleted': True, 'damaged': [str(damaged)]} and damaged.exists()
 
 
-def test_a_thumbnail_that_is_being_made_does_not_come_back(folder, client, model, monkeypatch):
+def test_a_thumbnail_that_is_being_made_does_not_come_back(folder, client, model, monkeypatch,
+                                                           in_worker):
     run(client, folder)
     thumb = client.get('/api/people').json['people'][0][0]['thumb']
     decoding, go_on, read = threading.Event(), threading.Event(), images.imread_bgr
 
+    @in_worker
     def slowly(*args, **options):
         decoding.set()
         assert go_on.wait(30)
