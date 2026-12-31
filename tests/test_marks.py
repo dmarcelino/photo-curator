@@ -5,6 +5,7 @@ import shutil
 
 import pytest
 from helpers import blurred, save, scene, snapshot
+from page_helpers import whole_page
 
 from curator import images, store
 
@@ -161,5 +162,5 @@ def test_the_operations_that_moved_files_are_gone(folder, cull, client, route):
     before = snapshot(folder)
     assert client.post(route, json={'step': 'dedup', 'enabled': True}).status_code == 404
     assert snapshot(folder) == before
-    page = client.get('/').get_data(as_text=True)
+    page = whole_page(client)
     assert route not in page and 'Blurred/' not in page and 'Duplicates/' not in page

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from helpers import raw_photo, save, scene, snapshot, the_entry
+from page_helpers import whole_page
 from PIL import Image
 
 from curator import export as export_module
@@ -537,7 +538,7 @@ def test_phone_backgrounds_are_gone(folder, client):
     for route in ('/api/toggle-phonebg', '/api/export-phonebg'):
         assert client.post(route, json={'path': str(folder / 'a.jpg')}).status_code == 404
     assert snapshot(folder) == before
-    page = client.get('/').get_data(as_text=True).lower()
+    page = whole_page(client).lower()
     assert not any(word in page for word in ('phone bg', 'phonebg', 'pbg', 'wallpaper'))
 
 

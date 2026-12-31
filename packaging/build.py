@@ -26,9 +26,9 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / 'packaging'
 
 # What the app consists of, next to the Python files in the root.
-PACKAGES = ('curator',)
+PACKAGES = ('curator', 'web')
 NOT_COPIED = ('__pycache__', '.DS_Store', 'Thumbs.db')
-TEXT = ('.py', '.txt')                                     # gets the same line endings everywhere
+TEXT = ('.py', '.txt', '.html', '.css', '.js')             # get the same line endings everywhere
 
 # Self-contained CPython for the Windows and Linux bundles. To update, change
 # all of these together; the digests are listed on the GitHub release page.

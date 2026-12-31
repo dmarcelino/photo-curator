@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from helpers import save, scene
-from page_helpers import start
+from page_helpers import start, whole_page
 
 from curator import paths
 
@@ -225,7 +225,7 @@ def test_the_security_policy_allows_only_the_app_itself(client):
 
 
 def test_the_page_contains_no_external_url(client):
-    page = client.get('/').get_data(as_text=True)
+    page = whole_page(client)
     assert re.findall(r'(?:https?|wss?):|["\'(`]//', page) == []
 
 

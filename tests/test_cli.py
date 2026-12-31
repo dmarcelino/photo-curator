@@ -17,7 +17,6 @@ import pytest
 from helpers import blurred, raw_photo, save, scene, selected, wait_until
 
 import curator
-import photo_curator
 from curator import cli, export, images, measure, store
 from curator.paths import data_folder
 from curator.pipeline import DEFAULT_WEIGHTS, Settings
@@ -110,7 +109,8 @@ def test_marks_from_the_page_count(folder, cull, client, as_json):
 
 
 def test_the_defaults_and_ranges_are_those_of_the_page():
-    html = Path(photo_curator.__file__).read_text(encoding='utf-8')
+    html = ''.join((ROOT / 'web' / file).read_text(encoding='utf-8')
+                   for file in ('templates/page.html', 'static/page.js'))
     (strictness, similarity) = re.findall(
         r'id="opt" min="([\d.]+)" max="([\d.]+)" step="[\d.]+" value="([\d.]+)"', html)
     (top,) = re.findall(r'id="topn" min="(\d+)" max="(\d+)" value="(\d+)"', html)

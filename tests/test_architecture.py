@@ -135,7 +135,8 @@ def listed(names):
 def test_only_models_uses_the_network():
     packages = [file.parent for file in ROOT.glob('*/__init__.py')]
     files = [*ROOT.glob('*.py'), *(file for package in packages for file in package.rglob('*.py'))]
-    expected = {ROOT / 'photo_curator.py', ROOT / 'curator' / 'models.py'}
+    expected = {ROOT / 'photo_curator.py', ROOT / 'web' / '__init__.py',
+                ROOT / 'curator' / 'models.py'}
     assert expected <= set(files), (
         f'Not found: {listed(str(file.relative_to(ROOT)) for file in expected - set(files))}. '
         'This test has to look at the page and at the one module that may use the network. If one '
@@ -223,7 +224,7 @@ def test_only_starting_and_ending_a_step_writes(field):
 @pytest.mark.parametrize('module', sorted(CORE))
 def test_the_core_imports_neither_flask_nor_the_page(module):
     """test_package.py looks at what is loaded. This also sees an import inside a function."""
-    wrong = {name for name in imports(CORE[module]) if is_part_of(name, ('flask', 'photo_curator'))}
+    wrong = {name for name in imports(CORE[module]) if is_part_of(name, ('flask', 'photo_curator', 'web'))}
     assert not wrong, (
         f'curator/{module}.py imports {listed(wrong)}. The command line shares curator/, so it '
         'must work without Flask and the page. Pass what is needed as an argument, or move the '
@@ -303,8 +304,8 @@ def without_comments(script):
 
 
 class Page(HTMLParser):
-    """The page as the browser gets it: `ids` and `steps` of the markup, its `scripts`, and all of
-    them as one `script` without comments."""
+    """The page as the browser gets it: `ids` and `steps` of the markup, its `scripts` in their
+    order, also those in files, and all of them as one `script` without comments."""
 
     def __init__(self, client):
         super().__init__()
@@ -321,9 +322,15 @@ class Page(HTMLParser):
         if self._in_script:
             self.scripts.append('')
         if self._in_script and 'src' in attributes:
-            response = self._client.get(attributes['src'])
-            assert response.status_code == 200, f"The page's script {attributes['src']} is missing."
-            self.handle_data(response.get_data(as_text=True))
+            self.handle_data(self.text_of(attributes['src']))
+        if tag == 'link':
+            self.text_of(attributes['href'])
+
+    def text_of(self, address):
+        response = self._client.get(address)
+        assert response.status_code == 200, f'The page refers to {address}, which is missing.'
+        # A checkout on Windows can have other line endings.
+        return response.get_data(as_text=True).replace('\r\n', '\n')
 
     def handle_endtag(self, tag):
         self._in_script = False
@@ -385,14 +392,16 @@ def test_the_script_parses(page):
         'The page has no script, so there is nothing to check. Page in tests/test_architecture.py '
         'finds what is in <script>, and the files that <script src="…"> names. If the page gets '
         'its script in another way, add that there.')
-    # Limits: each script is checked on its own, and as CommonJS, where `return` outside of a
-    # function is allowed. Not as a file, because Node's message would have its full path.
-    for script in page.scripts:
+    # All together too: the browser refuses a script that declares a `const` of an earlier one.
+    # Limit: they are checked as CommonJS, where `return` outside of a function is allowed. Not as
+    # files, because Node's message would have their full path.
+    for script in [*page.scripts, '\n'.join(page.scripts)]:
         result = subprocess.run([node, '--check', '--input-type=commonjs', '-'], input=script,
                                 capture_output=True, text=True, encoding='utf-8')
         assert result.returncode == 0, (
             "The page's script has a syntax error, so nothing on the page would work. The number "
-            f'after [stdin] is the line in the script:\n{result.stderr}')
+            f'after [stdin] is the line in the script, or in all of them one after another if each '
+            f'is right on its own:\n{result.stderr}')
 
 
 def test_every_address_in_the_script_is_a_route(app, page):
@@ -482,7 +491,8 @@ def test_a_bundle_gets_every_file_of_the_app(tmp_path):
     packages = {name.split('/')[0] for name in tracked if re.fullmatch(r'[^/]+/__init__\.py', name)}
     of_the_app = {name for name in tracked
                   if name.split('/')[0] in packages or re.fullmatch(r'[^/]+\.py', name)}
-    assert {'photo_curator.py', 'curator/store.py'} <= of_the_app, listed(of_the_app)
+    assert {'photo_curator.py', 'curator/store.py', 'web/static/page.js'} <= of_the_app, (
+        listed(of_the_app))
 
     spec = importlib.util.spec_from_file_location('build', ROOT / 'packaging' / 'build.py')
     build = importlib.util.module_from_spec(spec)

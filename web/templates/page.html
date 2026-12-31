@@ -1,0 +1,120 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo Curator v8.0</title>
+<link rel="stylesheet" href="/static/page.css"></head><body>
+<div class="top">
+  <div class="brand">🎞️ Photo Curator <small>v8.0</small></div>
+  <div class="steps">
+    <button class="step active" data-step="cull" aria-current="step">1 · Cull</button>
+    <button class="step" data-step="dedup">2 · Dedup</button>
+    <button class="step" data-step="rank">3 · Rank</button>
+    <button class="step" data-step="finish">4 · Finish</button>
+    <button class="step" data-step="people">People</button>
+  </div>
+  <div class="top-right">
+    <button class="theme" id="themeToggle">🌙</button>
+  </div>
+</div>
+<div class="viewport">
+  <div class="sidebar">
+    <div class="sidebar-scroll">
+      <div class="sidebar-title">📁 Folder</div>
+      <div class="folder-row">
+        <input type="text" id="folderInput" placeholder="/path/to/photos">
+        <button class="btn" id="browseBtn">Browse…</button>
+      </div>
+      <div id="shortcuts"></div>
+
+      <div class="sidebar-title" style="margin-top:6px" id="settingsTitle">⚙️ Settings</div>
+      <div id="settingsPanel"></div>
+
+      <div id="exportPanel" style="display:none">
+        <div class="sidebar-title" style="margin-bottom:4px">⬇ Export</div>
+        <div class="panel-box">
+          <div class="wgroup"><label for="exportProfile">Profile</label>
+            <select id="exportProfile"></select>
+            <div class="slider-value" id="exportDescription"></div>
+            <div class="notice" id="exportWarning"></div>
+            <div class="notice" id="exportCrops" role="status"></div>
+            <div class="notice" id="exportLight" role="status"></div></div>
+          <div class="wgroup"><label for="exportOutput">Output folder</label>
+            <div class="folder-row">
+              <input type="text" id="exportOutput" placeholder="Downloads" aria-describedby="exportWhere">
+              <button class="btn" id="exportBrowse">Browse…</button></div>
+            <div class="slider-value" id="exportWhere" style="overflow-wrap:anywhere"></div></div>
+          <div id="exportResult"></div>
+        </div>
+      </div>
+
+      <div class="panel-box">
+        <div class="stat-row" data-steps="cull dedup rank people"><span>Images</span><span class="v" id="sImages">0</span></div>
+        <div class="stat-row" data-steps="cull"><span>Sharp</span><span class="v" id="sSharp">0</span></div>
+        <div class="stat-row" data-steps="cull"><span>Soft (recoverable)</span><span class="v" id="sSoft" style="color:var(--warn)">0</span></div>
+        <div class="stat-row" data-steps="cull"><span>Blurry</span><span class="v" id="sBlurry">0</span></div>
+        <div class="stat-row" data-steps="dedup"><span>Unique (dedup)</span><span class="v" id="sGroups">0</span></div>
+        <div class="stat-row" data-steps="people"><span>Faces</span><span class="v" id="sFaces">0</span></div>
+        <div class="stat-row" data-steps="people"><span>People</span><span class="v" id="sPeople">0</span></div>
+        <div class="stat-row" data-steps="cull dedup rank finish"><span>Showing</span><span class="v" id="sShowing">0</span></div>
+        <div id="removedBox" style="display:none">Removed <b id="removedN">0</b><span id="takenOut"></span> · <a id="restoreAll">restore all</a></div>
+      </div>
+    </div>
+
+    <!-- Pinned action footer: always visible regardless of scroll / window height -->
+    <div class="sidebar-actions">
+      <div id="exportProgress" style="display:none">
+        <div class="progress-bar"><div class="progress-fill" id="exportFill"></div></div>
+        <div class="progress-text" id="exportStatus"></div></div>
+      <button class="btn" id="exportBtn" style="display:none"></button>
+      <button class="btn" id="startBtn">🚀 Start</button>
+      <button class="btn god" id="godBtn" title="Run Cull → Dedup → Rank automatically, and go on to Finish">⚡ God Mode · Run All</button>
+    </div>
+  </div>
+  <div class="main">
+    <div class="progress-wrap" id="progressWrap">
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+      <div class="progress-text" id="progressText">…</div>
+    </div>
+    <div class="filter-bar" id="filterBar" role="group" aria-label="Which photos to show" style="display:none"></div>
+    <div class="pager" id="pager" style="display:none"></div>
+    <div class="notice" id="datesChanged" role="status"></div>
+    <div class="notice" id="cullChanged" role="status"></div>
+    <div class="appear" id="appear" role="status" style="display:none"></div>
+    <div class="crop-line" id="cropLine" hidden><span id="cropText" role="status"></span><span id="lightText" role="status"></span><span id="notSearched" role="status"></span>
+      <button class="chip" id="cropReview">Review</button></div>
+    <div class="gallery" id="gallery"><div class="empty"><div class="icon">🎞️</div><div>Pick a folder, then Start</div></div></div>
+  </div>
+</div>
+
+<div class="lightbox" id="lightbox">
+  <div class="lb-bar">
+    <div><div id="lbName">—</div><div style="font-size:12px;opacity:.7" id="lbCount"></div></div>
+    <div class="lb-actions">
+      <button class="lb-btn toggle" id="lbToggle" style="display:none">→ Blurry</button>
+      <button class="lb-btn restore" id="lbRestore" style="display:none">↺ Restore all</button>
+      <button class="lb-btn remove" id="lbRemove" style="display:none">✕ Remove</button>
+      <button class="lb-close" id="lbClose">✕</button>
+    </div>
+  </div>
+  <button class="lb-nav lb-prev" id="lbPrev">‹</button>
+  <div class="lb-whole" id="lbWhole"></div>
+  <div class="lb-parts" id="lbParts" role="group" aria-label="What to compare" hidden><button data-part="crop">Crop</button><button data-part="light">Brightness</button></div>
+  <div class="lb-compare" id="lbCompare" role="group" aria-label="The whole photo and its crops" hidden></div>
+  <div class="lb-light" id="lbLight" role="group" aria-label="The photo and its brighter versions" hidden>
+    <div class="lb-stage" id="lbStage" tabindex="0" role="img"></div>
+    <div class="lb-shown" id="lbShown" role="status"></div>
+    <div class="lb-versions" id="lbVersions" role="group" aria-label="Which version to show"></div>
+    <div class="lb-decide"><button id="lbUse"></button><button id="lbKeep"></button></div>
+    <div class="lb-hold" id="lbHold"></div>
+  </div>
+  <button class="lb-nav lb-next" id="lbNext">›</button>
+  <div class="lb-side" id="lbSide"></div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+const PEOPLE={{ people|tojson }};
+const PROFILES={{ profiles|tojson }};
+const DOWNLOADS={{ downloads|tojson }};
+</script>
+<script src="/static/page.js"></script></body></html>

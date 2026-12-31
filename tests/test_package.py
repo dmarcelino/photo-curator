@@ -14,7 +14,7 @@ MODULES = sorted(p.stem for p in (ROOT / 'curator').glob('*.py') if not p.stem.s
 def test_no_module_needs_flask_or_the_page(module):
     name = f'curator.{module}'.rstrip('.')
     code = (f'import sys, {name}\n'
-            'print(sorted({"flask", "photo_curator"} & set(sys.modules)))')
+            'print(sorted({"flask", "photo_curator", "web"} & set(sys.modules)))')
     result = subprocess.run([sys.executable, '-c', code], cwd=ROOT, check=True,
                             capture_output=True, text=True)
     assert result.stdout.strip() == '[]'

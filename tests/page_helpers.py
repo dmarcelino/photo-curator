@@ -2,12 +2,27 @@
 reading the answers."""
 
 import io
+import re
 
 from helpers import wait_until
 from PIL import Image
 
 import photo_curator
 from curator import store
+
+
+def whole_page(client):
+    """The text of all that the browser loads for the page: the markup, then the styles and the
+    scripts that it refers to."""
+    page = client.get('/').get_data(as_text=True)
+    files = re.findall(r'<(?:link|script)\b[^>]*\b(?:href|src)="([^"]+)"', page)
+    assert {file.rsplit('.')[-1] for file in files} == {'css', 'js'}, files
+    texts = [page]
+    for file in files:
+        response = client.get(file)
+        assert response.status_code == 200, file
+        texts.append(response.get_data(as_text=True))
+    return '\n'.join(texts)
 
 
 def wait_until_done(client, step):
