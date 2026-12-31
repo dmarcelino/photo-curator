@@ -21,8 +21,6 @@ def folder(tmp_path):
 
 # ------------------------------------------------------------------- requests at the same time
 
-@pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(
-    'REF-009: the output folder is checked against a folder that is read before the photos'))
 def test_an_export_while_another_folder_is_ranked(folder, tmp_path, client, app, monkeypatch,
                                                   in_worker):
     other = tmp_path / 'other'
@@ -50,10 +48,10 @@ def test_an_export_while_another_folder_is_ranked(folder, tmp_path, client, app,
     if response.status_code == 200:
         wait_for_export(client)
     exported = [p.name for p in output.rglob('*') if p.is_file()]
-    # It can export the photos that were ranked first, or refuse, but not write the others into
-    # their own folder.
-    with contract():
-        assert not [name for name in exported if name.endswith('theirs.jpg')]
+    # It exports the photos that were ranked first, and doesn't write the others into their own
+    # folder.
+    assert not [name for name in exported if name.endswith('theirs.jpg')]
+    assert sorted(name[4:] for name in exported) == ['a.jpg', 'b.jpg', 'c.jpg']
 
 
 @pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(

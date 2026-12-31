@@ -4110,7 +4110,14 @@ def api_export():
         topn = 0
     if topn < 1:
         return jsonify({'error': 'The number of photos must be at least 1'}), 400
-    folder = state['rank']['src_folder']   # state['folder'] follows Browse
+    # Together, or a Rank of another folder that starts now could write that one's photos into
+    # the folder that they are in: the output is checked against the folder that is read here.
+    with _ranking_lock:
+        ranked = state['rank']
+        folder = ranked['src_folder']      # state['folder'] follows Browse
+        paths = [item['path'] for item in build_topn(topn=topn)]
+        crops = to_apply(ranked['photos'], ranked['crops'])
+        light = to_apply(ranked['photos'], ranked['brighter'])
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'Rank a folder first'}), 400
     output, name = str(data.get('output') or '').strip(), None
@@ -4119,11 +4126,6 @@ def api_export():
     problem = output_problem(output, folder)
     if problem:
         return jsonify({'error': problem, 'missing': not Path(output).is_dir()}), 400
-    with _ranking_lock:
-        paths = [item['path'] for item in build_topn(topn=topn)]
-        ranked = state['rank']
-        crops = to_apply(ranked['photos'], ranked['crops'])
-        light = to_apply(ranked['photos'], ranked['brighter'])
     if not paths:
         return jsonify({'error': 'There are no ranked photos to export'}), 400
     s = state['export']
