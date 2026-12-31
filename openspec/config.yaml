@@ -3,6 +3,7 @@ schema: spec-driven
 # Given to whoever writes any artifact of a change. Only constraints that the code doesn't show.
 context: |
   Read AGENTS.md and ARCHITECTURE.md first. Archived designs can be outdated: ARCHITECTURE.md says which decisions still hold.
+  The front end is in two places: the page's markup, styles and script in web/templates/page.html, web/static/page.css and web/static/page.js, and its Python in photo_curator.py. "The page" is what the user sees in the browser.
   The app runs on Python 3.9 and later, on macOS, Windows and Linux.
   It works offline; only installing a model needs the network. A new runtime dependency needs a reason, and its size in every bundle.
   The photo folder is read-only: nothing creates, changes, moves or deletes a file in it.

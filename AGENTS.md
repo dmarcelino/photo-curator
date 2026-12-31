@@ -11,7 +11,9 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
 - Never apply a suggestion, such as a crop or a brighter version, that the user has not accepted.
 
 ## Map
-- `photo_curator.py`: the whole front end, called "the page". Flask routes, what the app remembers while it runs (`state`), the functions that run a step in a thread (`run_…`), thumbnails, and the markup, styles and script in the string `HTML`.
+- The front end, for what the user sees in the browser, called "the page":
+  - `web/`: its markup in `web/templates/page.html`, its styles in `web/static/page.css`, its script in `web/static/page.js`.
+  - `photo_curator.py`: its Python, and the file that starts it. Flask routes, what the app remembers while it runs (`state`), the functions that run a step in a thread (`run_…`), and thumbnails.
 - `curator/`: the core. Knows neither Flask nor the page. Its levels are in `ARCHITECTURE.md`.
   - Steps and settings: `pipeline.py`. The command line: `cli.py`.
   - Deciding: `decide.py` (sharp, soft or blurry; the selection), `coverage.py`, `people.py`, `crops.py`, `brighter.py`.
@@ -53,6 +55,6 @@ uv run --no-project --with ruff==0.17.8 ruff check
 4. Moving code, changing behaviour and adding something are separate commits.
 
 ## Documents
-- `ARCHITECTURE.md`: decisions that still hold, terms, how a step starts and ends, and the levels of `curator/`.
+- `ARCHITECTURE.md`: decisions that still hold, terms, the files of the page, how a step starts and ends, and the levels of `curator/`.
 - `openspec/specs/`: what the app does. `README.md`: the manual for users. `SECURITY.md`: threats, what is stored, and how to delete it.
 - `openspec/changes/archive/`: history. A later change may have replaced what an earlier one says.

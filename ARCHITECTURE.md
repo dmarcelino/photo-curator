@@ -1,6 +1,6 @@
 # Architecture
 
-Why the code is as it is, what its words mean, how a step of the page starts and ends, and how `curator/` is layered. Where things go is in [AGENTS.md](AGENTS.md), and what the app does is in [openspec/specs](openspec/specs).
+Why the code is as it is, what its words mean, how the files of the page work together, how a step of the page starts and ends, and how `curator/` is layered. Where things go is in [AGENTS.md](AGENTS.md), and what the app does is in [openspec/specs](openspec/specs).
 
 ## Decisions that still hold
 
@@ -51,6 +51,15 @@ Each links to the archived design with the reasons. Those designs are history: w
 - **Tier**: `sharp`, `soft` or `blurry`, from Cull or set by hand. A blurry photo can't be in the standard selection.
 - **TOP N**: the selected photos, best first, at most N. The setting is `top` in `Settings` and `topn` on the page.
 
+## The files of the page
+
+What the browser gets is in `web/`, as plain files without a build step:
+- `web/templates/page.html` is the markup, and the only file that Flask fills in. A small script in it passes the values from the server, such as the export profiles, as constants.
+- `web/static/page.css` has the styles.
+- `web/static/page.js` is the script. It uses those constants, and its first run reads elements of the page. So it is loaded after both, at the end of the page, as a classic script without `defer`, `async` or `type="module"`.
+
+The routes and the rest of the front end's Python are in `photo_curator.py`. The request guard and the security headers apply to these files as to every answer. `copy_app()` in `packaging/build.py` puts all of `web/` and `curator/` in the bundles.
+
 ## Starting and ending a step
 
 This is about the page. The command line has no session and doesn't use any of it. The steps are the keys of `NEW_ENTRY` in `photo_curator.py`, which has a function for each that returns its complete entry in `state`. No field of an entry is added later.
@@ -90,7 +99,7 @@ Two places are higher than one would expect:
 - `decide` is above `folders`, because it takes the rules for file types from there. It opens nothing.
 - `store` and `export` need `brighter`, for the values of an accepted version and for the correction.
 
-`photo_curator.py` is above all of them, and nothing in `curator/` imports it.
+`photo_curator.py` and `web/` are above all of them, and nothing in `curator/` imports them.
 
 [add-finish-step]: openspec/changes/archive/2026-12-29-add-finish-step/design.md
 [brighten-dark-faces]: openspec/changes/archive/2026-12-30-brighten-dark-faces/design.md

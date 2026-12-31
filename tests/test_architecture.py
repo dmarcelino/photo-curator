@@ -548,7 +548,7 @@ NOT_TRACKED = {'.env.local', '.venv'}
 
 
 def test_every_path_in_agents_md_exists():
-    """A path has a slash, begins with a dot or ends like a file: not `HTML`, `run_…`, `PHOTOS`."""
+    """A path has a slash, begins with a dot or ends like a file: not `state`, `run_…`, `PHOTOS`."""
     text = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
     commands = ' '.join(re.findall(r'^```\w*\n(.*?)^```', text, re.M | re.S))
     prose = re.sub(r'^```.*?^```', '', text, flags=re.M | re.S)
@@ -556,7 +556,7 @@ def test_every_path_in_agents_md_exists():
     named = {code for code in re.findall(r'`([^`\n]+)`', prose)
              if re.fullmatch(rf'{file}|[\w.-]+/[\w./-]*|\.[\w.-]+', code)}
     named |= {word for word in commands.split() if re.fullmatch(file, word)}
-    expected = {'photo_curator.py', 'curator/', 'pipeline.py', '.env.local'}
+    expected = {'photo_curator.py', 'curator/', 'web/static/page.js', 'pipeline.py', '.env.local'}
     assert expected <= named, (
         f'This test no longer finds {listed(expected - named)} in AGENTS.md. If AGENTS.md is '
         'right not to name it any more, choose another path for `expected`: one of each kind. If '
