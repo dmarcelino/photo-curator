@@ -7,22 +7,16 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import test_people_run
 from fake_faces import body_entry, dark_photo, distant_photo, face_photo
-from helpers import save, scene
+from helpers import save, scene, selected
+from page_helpers import brighter_marks, crop_marks, names, start, up_to_rank
 from PIL import Image
-from test_brighter_page import marks as brighter_marks
-from test_crops_page import marks as crop_marks
-from test_people_coverage_page import god_mode as up_to_rank, names, start
-from test_people_run import selected
 
 from curator import bodies, cli, faces, images, measure, models
 from curator.brighter import Brighter
 from curator.folders import list_images
 from curator.paths import data_folder
 from curator.store import open_store
-
-command = test_people_run.command            # the fixture
 
 
 @pytest.fixture

@@ -5,26 +5,20 @@ import threading
 import time
 
 import pytest
-from fake_faces import distant_photo
+from fake_faces import distant_photo, distant_photos
 from helpers import save, scene
+from page_helpers import choose, crop_marks as marks, names, photo, start, up_to_rank
 
 import photo_curator as app
 from curator import bodies, faces, images, models
 from curator.measure import CHANGED
 from curator.pipeline import Analysis, Settings
 from curator.store import open_store
-from test_crops_page import marks, photo
-from test_people_coverage_page import choose, god_mode as up_to_rank, names, start
 
 
 @pytest.fixture
 def folder(tmp_path, body_model):
-    folder = tmp_path / 'photos'
-    distant_photo(folder / 'far1.png', 'red', seed=1)
-    distant_photo(folder / 'far2.png', 'red', 'green', seed=2)
-    distant_photo(folder / 'near.png', 'blue', seed=3, size=(700, 300), start=300)
-    save(folder / 'view.png', scene(10, (400, 300)).convert('L'))
-    return folder
+    return distant_photos(tmp_path / 'photos')
 
 
 @pytest.fixture

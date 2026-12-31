@@ -3,13 +3,14 @@
 import io
 import json
 import shutil
-import time
 from pathlib import Path
 
 import numpy as np
 import pytest
-from fake_faces import distant_photo
-from helpers import save, scene
+from fake_faces import distant_photos
+from helpers import display_p3_profile, save, scene
+from page_helpers import (accept_crop as accept, choose, crop_marks as marks, god_mode, image,
+                          names, photo, restart, start, wait_for_export)
 from PIL import Image
 
 import photo_curator as app
@@ -17,52 +18,11 @@ from curator import bodies, cli, crops, faces, models, paths, store
 from curator.export import PROFILES, convert
 from curator.folders import list_images
 from curator.store import StoreError, open_store
-from test_convert import display_p3_profile
-from test_people_coverage_page import choose, god_mode as up_to_rank, names, start
 
 
 @pytest.fixture
 def folder(tmp_path, body_model):
-    folder = tmp_path / 'photos'
-    distant_photo(folder / 'far1.png', 'red', seed=1)
-    distant_photo(folder / 'far2.png', 'red', 'green', seed=2)
-    distant_photo(folder / 'near.png', 'blue', seed=3, size=(700, 300), start=300)
-    save(folder / 'view.png', scene(10, (400, 300)).convert('L'))
-    return folder
-
-
-def god_mode(client, folder, **options):
-    """All steps like God Mode runs them. Finish only looks for crops if they are switched on."""
-    ranked = up_to_rank(client, folder, **options)
-    return start(client, 'finish', folder) if options.get('suggest_crops') else ranked
-
-
-def photo(answer, name):
-    (found,) = [p for p in answer['photos'] if p['name'] == name]
-    return found
-
-
-def marks(answer):
-    """{name: whether it is cropped} of the photos with any crop."""
-    return {p['name']: p['cropped'] for p in answer['photos'] if 'crops' in p}
-
-
-def accept(client, folder, name, kind='same', status=200):
-    response = client.post('/api/crop', json={'path': str(folder / name), 'kind': kind})
-    assert response.status_code == status
-    return response.json
-
-
-def image(client, url):
-    response = client.get(url)
-    assert response.status_code == 200 and response.mimetype == 'image/jpeg'
-    return Image.open(io.BytesIO(response.data))
-
-
-def restart():
-    app.state['rank'].update(scores=[], left_out=[], photos={}, crops={},
-                             search=app._no_search())
-    store._checked.clear()
+    return distant_photos(tmp_path / 'photos')
 
 
 # ------------------------------------------------------------------------- the switch
@@ -222,15 +182,6 @@ def test_the_page_shows_what_is_exported(folder, client, tmp_path):
         result = wait_for_export(client)
         (file,) = Path(result['folder']).glob('*far1.jpg')
         assert Image.open(file).size == expected.size
-
-
-def wait_for_export(client):
-    for _ in range(2000):
-        progress = client.get('/api/progress/export').json
-        if not progress['running'] and progress.get('result'):
-            return progress['result']
-        time.sleep(0.01)
-    pytest.fail('the export did not finish')
 
 
 def test_accepted_crops_after_a_restart_without_the_switch(folder, client, monkeypatch):

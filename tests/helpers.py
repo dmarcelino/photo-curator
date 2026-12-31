@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageCms, ImageDraw, ImageFilter, PngImagePlugin
 
 RAW_SAMPLE = Path(__file__).parent / 'data' / 'panasonic-lx7.rw2'
 OLD_SIG_CACHE = '.dedup_sig_cache.json'   # earlier versions left this in the photo folder
@@ -76,6 +76,56 @@ def save(path, img, taken=None, exif=None):
     return path
 
 
+def srgb_profile():
+    return ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
+
+
+def display_p3_profile():
+    """An sRGB profile with the primaries of Display P3. Both use the same curve."""
+    icc = bytearray(srgb_profile())
+    primaries = {b'rXYZ': (0.51512, 0.24120, -0.00105), b'gXYZ': (0.29198, 0.69225, 0.04189),
+                 b'bXYZ': (0.15710, 0.06657, 0.78407)}
+    for i in range(int.from_bytes(icc[128:132], 'big')):
+        entry = 132 + 12 * i
+        tag, offset = bytes(icc[entry:entry + 4]), int.from_bytes(icc[entry + 4:entry + 8], 'big')
+        if tag in primaries:
+            icc[offset + 8:offset + 20] = b''.join(
+                round(v * 65536).to_bytes(4, 'big', signed=True) for v in primaries[tag])
+    return bytes(icc)
+
+
+def private_exif():
+    exif = Image.Exif()
+    exif[0x010E], exif[0x010F] = 'SECRET-description', 'SECRET-camera'
+    exif.get_ifd(0x8769)[0xA434] = 'SECRET-lens'
+    exif.get_ifd(0x8825).update({1: 'N', 2: (51.0, 1.0, 2.0), 0x1D: 'SECRET-gps'})
+    return exif
+
+
+def private_photo(path):
+    """A photo with a marker text in every kind of metadata its format has."""
+    xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/">SECRET-xmp</x:xmpmeta>'
+    options = {'exif': private_exif()}
+    if path.suffix == '.jpg':
+        options.update(comment=b'SECRET-comment', xmp=xmp, icc_profile=srgb_profile())
+    elif path.suffix == '.png':
+        text = PngImagePlugin.PngInfo()
+        text.add_text('Comment', 'SECRET-comment')
+        text.add_itxt('XML:com.adobe.xmp', xmp.decode())
+        options['pnginfo'] = text
+    elif path.suffix == '.webp':
+        options['xmp'] = xmp
+    scene(1, (200, 150)).save(path, **options)
+    if path.suffix == '.jpg':       # Pillow can't write IPTC, so add it by hand
+        iptc = b'\x1c\x02\x78' + (11).to_bytes(2, 'big') + b'SECRET-iptc'
+        block = (b'Photoshop 3.0\x008BIM\x04\x04\x00\x00' + len(iptc).to_bytes(4, 'big')
+                 + iptc + b'\x00' * (len(iptc) % 2))
+        data = path.read_bytes()
+        path.write_bytes(data[:2] + b'\xff\xed' + (len(block) + 2).to_bytes(2, 'big')
+                         + block + data[2:])
+    return path
+
+
 def raw_photo(path):
     """Put a copy of the real RAW sample at `path`."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -96,3 +146,9 @@ def snapshot(folder):
 
 def names(paths):
     return [os.path.basename(str(p)) for p in paths]
+
+
+def selected(document):
+    """The names in the TOP N of what `run --json` wrote, best first."""
+    return [p['name'] for p in sorted((p for p in document['photos'] if p['rank']),
+                                      key=lambda p: p['rank'])]

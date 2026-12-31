@@ -1,7 +1,6 @@
 """A run with People Coverage on the command line, with a fake model."""
 
 import json
-import logging
 import os
 import re
 import shlex
@@ -10,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fake_faces import ColourModel, a_face, face_photo
-from helpers import blurred, save, scene
+from helpers import blurred, save, scene, selected
 
 from curator import cli, decide, faces, images, measure, models
 from curator.paths import data_folder
@@ -31,24 +30,6 @@ def folder(tmp_path):
     face_photo(folder / 'both.png', 'green', 'blue', seed=4, blurred=['blue'])
     save(folder / 'blurry.png', blurred(scene(5).convert('L')))
     return folder
-
-
-@pytest.fixture
-def command(capsys):
-    """Run a command with --json. Returns the exit code, the document and the messages."""
-    def call(*args):
-        capsys.readouterr()
-        code = cli.main(['run', *map(str, args), '--json'])
-        out, err = capsys.readouterr()
-        return code, json.loads(out) if out else None, err
-    yield call
-    logging.getLogger().handlers[:] = [
-        h for h in logging.getLogger().handlers if not isinstance(h.formatter, cli._Printable)]
-
-
-def selected(document):
-    return [p['name'] for p in sorted((p for p in document['photos'] if p['rank']),
-                                      key=lambda p: p['rank'])]
 
 
 def process(folder, model=None, watch=lambda *progress: None, **settings):

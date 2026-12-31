@@ -9,11 +9,11 @@ import time
 import pytest
 from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene, snapshot
+from page_helpers import names, start
 
 import photo_curator
 from curator import cli, dates, images
 from curator.paths import data_folder
-from test_people_coverage_page import names, start
 
 ALL = {'start': None, 'end': None}
 LUNCH = {'start': None, 'end': '2024-06-01T15:10'}

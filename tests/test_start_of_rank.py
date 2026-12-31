@@ -4,11 +4,16 @@ import threading
 import time
 
 import pytest
+from fake_faces import distant_photos
+from page_helpers import accept_crop, choose, god_mode, names
 from PIL import Image
 
 from curator import models
-from test_crops_page import accept, folder, god_mode
-from test_people_coverage_page import choose, names
+
+
+@pytest.fixture
+def folder(tmp_path, body_model):
+    return distant_photos(tmp_path / 'photos')
 
 
 @pytest.fixture
@@ -44,7 +49,7 @@ def rank_starts_after(app, monkeypatch):
 @pytest.fixture
 def ranked(folder, client):
     answer = god_mode(client, folder, people_coverage=True, suggest_crops=True)
-    accept(client, folder, 'far1.png')
+    accept_crop(client, folder, 'far1.png')
     return answer
 
 

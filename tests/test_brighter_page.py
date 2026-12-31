@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 from fake_faces import dark_photo, face_photo
 from helpers import scene, save
+from page_helpers import (brighter_marks as marks, choose, crop_marks, names, photo, restart,
+                          start, up_to_rank, wait_for_export)
 from PIL import Image
-from test_crops_page import marks as crop_marks, photo, restart, wait_for_export
-from test_people_coverage_page import choose, god_mode as up_to_rank, names, start
 
 import photo_curator as app
 from curator import bodies, brighter, cli, faces, models, store
@@ -34,11 +34,6 @@ def god_mode(client, folder, **options):
     ranked = up_to_rank(client, folder, **options)
     on = options['suggest_brighter'] or options.get('suggest_crops')
     return start(client, 'finish', folder) if on else ranked
-
-
-def marks(answer):
-    """{name: whether it is brightened} of the photos with a brighter version."""
-    return {p['name']: p['brighter']['accepted'] for p in answer['photos'] if 'brighter' in p}
 
 
 def accept(client, folder, name, kind='full', status=200):

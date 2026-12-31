@@ -1,11 +1,14 @@
 import functools
+import json
+import logging
 import time
 
 import pytest
 from fake_faces import BodyModel, ColourModel, body_entry, entry, finder_entry
 
 import photo_curator
-from curator import bodies, crops, export as export_module, faces, models, paths, workers
+from curator import (bodies, cli, crops, export as export_module, faces, models, paths,
+                     workers)
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -46,6 +49,19 @@ def client(app):
     client = app.app.test_client()
     client.environ_base['HTTP_HOST'] = f'127.0.0.1:{app.PORT}'
     return client
+
+
+@pytest.fixture
+def command(capsys):
+    """Run a command with --json. Returns the exit code, the document and the messages."""
+    def call(*args):
+        capsys.readouterr()
+        code = cli.main(['run', *map(str, args), '--json'])
+        out, err = capsys.readouterr()
+        return code, json.loads(out) if out else None, err
+    yield call
+    logging.getLogger().handlers[:] = [
+        h for h in logging.getLogger().handlers if not isinstance(h.formatter, cli._Printable)]
 
 
 @pytest.fixture

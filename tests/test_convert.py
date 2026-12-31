@@ -4,15 +4,16 @@ import io
 
 import numpy as np
 import pytest
-from helpers import RAW_SAMPLE, raw_photo, save, scene
-from PIL import Image, ImageCms, ImageDraw, ImageOps, PngImagePlugin
+from fake_raw import ORANGE, FakeRaw
+from helpers import (RAW_SAMPLE, display_p3_profile, private_photo, raw_photo, save, scene,
+                     srgb_profile)
+from PIL import Image, ImageCms, ImageDraw, ImageOps
 
 from curator import export as export_module
 from curator import crops, images
 from curator.export import NOTE_BAD_PROFILE, NOTE_DEVELOPED, PROFILES, convert
 
 WHATSAPP = PROFILES['whatsapp-hd']
-ORANGE = (230, 120, 20)
 
 
 def close(rgb, expected, tolerance=3):
@@ -24,24 +25,6 @@ def exported(path, tmp_path):
     dest = tmp_path / 'exported.jpg'
     notes = export_module._write_jpeg(path, dest, WHATSAPP)
     return Image.open(dest), notes
-
-
-def srgb_profile():
-    return ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
-
-
-def display_p3_profile():
-    """An sRGB profile with the primaries of Display P3. Both use the same curve."""
-    icc = bytearray(srgb_profile())
-    primaries = {b'rXYZ': (0.51512, 0.24120, -0.00105), b'gXYZ': (0.29198, 0.69225, 0.04189),
-                 b'bXYZ': (0.15710, 0.06657, 0.78407)}
-    for i in range(int.from_bytes(icc[128:132], 'big')):
-        entry = 132 + 12 * i
-        tag, offset = bytes(icc[entry:entry + 4]), int.from_bytes(icc[entry + 4:entry + 8], 'big')
-        if tag in primaries:
-            icc[offset + 8:offset + 20] = b''.join(
-                round(v * 65536).to_bytes(4, 'big', signed=True) for v in primaries[tag])
-    return bytes(icc)
 
 
 # ------------------------------------------------------------------ size and kind
@@ -231,38 +214,6 @@ def test_16_bit_greyscale_with_transparency(tmp_path):
 
 # ----------------------------------------------------------------------- metadata
 
-def private_exif():
-    exif = Image.Exif()
-    exif[0x010E], exif[0x010F] = 'SECRET-description', 'SECRET-camera'
-    exif.get_ifd(0x8769)[0xA434] = 'SECRET-lens'
-    exif.get_ifd(0x8825).update({1: 'N', 2: (51.0, 1.0, 2.0), 0x1D: 'SECRET-gps'})
-    return exif
-
-
-def private_photo(path):
-    """A photo with a marker text in every kind of metadata its format has."""
-    xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/">SECRET-xmp</x:xmpmeta>'
-    options = {'exif': private_exif()}
-    if path.suffix == '.jpg':
-        options.update(comment=b'SECRET-comment', xmp=xmp, icc_profile=srgb_profile())
-    elif path.suffix == '.png':
-        text = PngImagePlugin.PngInfo()
-        text.add_text('Comment', 'SECRET-comment')
-        text.add_itxt('XML:com.adobe.xmp', xmp.decode())
-        options['pnginfo'] = text
-    elif path.suffix == '.webp':
-        options['xmp'] = xmp
-    scene(1, (200, 150)).save(path, **options)
-    if path.suffix == '.jpg':       # Pillow can't write IPTC, so add it by hand
-        iptc = b'\x1c\x02\x78' + (11).to_bytes(2, 'big') + b'SECRET-iptc'
-        block = (b'Photoshop 3.0\x008BIM\x04\x04\x00\x00' + len(iptc).to_bytes(4, 'big')
-                 + iptc + b'\x00' * (len(iptc) % 2))
-        data = path.read_bytes()
-        path.write_bytes(data[:2] + b'\xff\xed' + (len(block) + 2).to_bytes(2, 'big')
-                         + block + data[2:])
-    return path
-
-
 @pytest.mark.parametrize('ext, markers', [
     ('jpg', ('description', 'camera', 'lens', 'gps', 'xmp', 'iptc', 'comment')),
     ('png', ('description', 'camera', 'lens', 'gps', 'xmp', 'comment')),
@@ -288,34 +239,6 @@ def test_raw_metadata_is_not_exported(tmp_path):
 
 
 # ---------------------------------------------------------------------------- RAW
-
-class FakeRaw:
-    """An open 24-megapixel RAW file with the given preview."""
-    def __init__(self, preview, flip=0, exif=None, sensor=(6016, 4016)):
-        self.sizes = type('Sizes', (), {'width': sensor[0], 'height': sensor[1], 'flip': flip})
-        self.preview, self.exif = preview, exif
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
-
-    def extract_thumb(self):
-        if self.preview is None:
-            raise images.rawpy.LibRawNoThumbnailError(b'no thumbnail')
-        jpeg = io.BytesIO()
-        self.preview.save(jpeg, 'JPEG', quality=95, **({'exif': self.exif} if self.exif else {}))
-        return type('Thumb', (), {'format': images.rawpy.ThumbFormat.JPEG,
-                                  'data': jpeg.getvalue()})
-
-    def postprocess(self, **options):
-        assert not options.get('half_size')
-        shape = (self.sizes.height, self.sizes.width)
-        if self.sizes.flip & 4:
-            shape = shape[::-1]
-        return np.full((*shape, 3), ORANGE, dtype=np.uint8)
-
 
 @pytest.fixture
 def raw_file(tmp_path, monkeypatch):
