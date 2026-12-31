@@ -473,7 +473,7 @@ Photo Curator keeps what it measured, the tiers you set by hand and a record of 
 - If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.
 - To use another folder, set the environment variable `PHOTOCURATOR_DATA` before you start Photo Curator. It must be on a local disk, not on a network drive, and outside your photo folder.
 
-Thumbnails, also of faces, and previews are in your system's temporary folder, because they are quick to make again. The list of recent folders is in `.photo_curator_recents.json` in your home folder.
+Thumbnails, also of faces, and previews are in your system's temporary folder, because they are quick to make again. On macOS and Linux, only your user account can open their folder. The list of recent folders is in `.photo_curator_recents.json` in your home folder.
 
 ## Platform notes
 

@@ -5,10 +5,20 @@ through this module, as in `paths.cache_folder()`: then the tests can redirect t
 every module at once.
 """
 
+import atexit
+import logging
 import os
+import shutil
+import signal
+import stat
 import sys
 import tempfile
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+# The cache folder of this run, if the usual one can't be used.
+_instead = None
 
 
 def default_data_folder(system=sys.platform, env=os.environ, home=None):
@@ -30,12 +40,56 @@ def data_folder():
 
 def cache_folder():
     """For thumbnails and previews, which are quick to make again."""
-    return Path(tempfile.gettempdir()) / 'photocurator_thumbs'
+    return _instead or Path(tempfile.gettempdir()) / 'photocurator_thumbs'
 
 
 def prepare_cache_folder():
-    """Only the page calls this, when it starts."""
-    cache_folder().mkdir(parents=True, exist_ok=True)
+    """Create the cache folder, and let only the user open it, also if it exists already. If that
+    isn't possible, cache_folder() is a new one from now on, which is removed when the app ends.
+    Only the page calls this, when it starts."""
+    global _instead
+    folder = cache_folder()
+    if not hasattr(os, 'getuid'):
+        # Windows: the folder is in the user's profile, which other users can't open, and
+        # chmod() can do little.
+        folder.mkdir(parents=True, exist_ok=True)
+        return
+    try:
+        _make_private(folder)
+    except OSError as e:
+        _instead = Path(tempfile.mkdtemp(prefix=f'{folder.name}_'))      # is private
+        _remove_at_the_end(_instead)
+        logger.warning(f"{folder} can't be used for thumbnails: {e.strerror or e}. Until Photo "
+                       f'Curator ends, they are in {_instead}')
+
+
+def _make_private(folder):
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = os.lstat(folder)                  # doesn't follow a link, as chmod() would
+    if not stat.S_ISDIR(info.st_mode):
+        raise OSError('it is a link')
+    if info.st_uid != os.getuid():
+        raise OSError('it belongs to another user')
+    os.chmod(folder, 0o700)                  # mkdir() leaves an existing one as it is
+
+
+def _remove_at_the_end(folder):
+    """Remove a folder that was just made, with all that is in it by then."""
+    made = os.lstat(folder)
+
+    def remove():
+        try:
+            still_there = os.path.samestat(made, os.lstat(folder))
+        except OSError:                      # already removed
+            return
+        if still_there:                      # and not what someone else gave this name since
+            shutil.rmtree(folder, ignore_errors=True)
+    atexit.register(remove)
+    # Without this, a program that gets one of these signals ends at once. The launchers send the
+    # first one, and closing the window of a terminal the second one.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) == signal.SIG_DFL:       # and not ignored, as with nohup
+            signal.signal(number, lambda *_: sys.exit())
 
 
 def face_folder():

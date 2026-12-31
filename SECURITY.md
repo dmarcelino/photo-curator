@@ -69,6 +69,17 @@ On macOS and Linux, the data folder is created so that only your user account
 can open it. On Windows, it is in your user profile, which other users can't
 open. The data is not encrypted.
 
+The folder for thumbnails and previews is private in the same way: on macOS and
+Linux, the page lets only your user account open it, each time it starts, also if
+the folder exists already. If it can't, for example because another user of the
+computer has made a folder with that name, it leaves that one alone and says so in
+its log. It then uses a new private folder until it ends, `photocurator_thumbs_`
+with random characters after it, and deletes that one when you quit. If it is
+killed or crashes, the folder stays until you or the system delete it. On Windows,
+the app doesn't change who can open the folder. There, the temporary folder is
+normally in your user profile, and the permissions that the app could set have
+little effect.
+
 To delete any of it, quit the app and delete the folder or file. Nothing of it
 is needed to open your photos or exports.
 
@@ -109,6 +120,11 @@ Neither can reach these copies:
   with `photo-curator-damaged`. The page and the command list them. Delete them
   yourself if you don't need them.
 - Backups of your computer, such as Time Machine.
+
+If the page couldn't use the usual folder for thumbnails, it has a
+[folder of its own](#what-the-app-stores) while it runs. **Delete face data…** deletes the
+thumbnails of faces in it, but the command doesn't know it. If that folder was left
+after a crash, neither can reach it: delete it yourself.
 
 ### Body data
 

@@ -1,0 +1,208 @@
+"""The cache folder: private to the user, and a new one if the usual one can't be."""
+
+import atexit
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+from helpers import save, scene, snapshot
+
+from curator import paths
+from curator.folders import folder_problem
+
+ROOT = Path(__file__).resolve().parent.parent
+THE_REAL_ONE = paths.cache_folder            # before conftest.py puts another one in its place
+NAME = 'photocurator_thumbs'
+
+with_permissions = pytest.mark.skipif(
+    not hasattr(os, 'getuid'), reason='this system has no user ids and no permissions like these')
+
+
+def mode(path):
+    return os.lstat(path).st_mode & 0o777
+
+
+@pytest.fixture
+def at_the_end(monkeypatch):
+    """What the app would do when it ends, in place of doing that when the tests end."""
+    todo = []
+    monkeypatch.setattr(atexit, 'register', todo.append)
+    monkeypatch.setattr(signal, 'signal', lambda *_: None)
+    return todo
+
+
+@pytest.fixture
+def temp(tmp_path, monkeypatch, at_the_end):
+    """An empty folder in place of the system's temporary folder, and the real cache_folder()."""
+    temp = tmp_path / 'temp'
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(temp))
+    monkeypatch.setattr(paths, 'cache_folder', THE_REAL_ONE)
+    monkeypatch.setattr(paths, '_instead', None, raising=False)
+    assert paths.cache_folder() == temp / NAME
+    return temp
+
+
+def new_one(temp, caplog):
+    """The folder that is used in place of the usual one. Checks what holds for each."""
+    paths.prepare_cache_folder()
+    folder = paths.cache_folder()
+    assert folder != temp / NAME and folder.parent == temp and folder.is_dir()
+    assert mode(folder) == 0o700 and list(folder.iterdir()) == []
+    assert paths.cache_folder() == folder and paths.face_folder() == folder / 'faces'
+    (entry,) = [r for r in caplog.records if r.name == 'curator.paths']
+    assert entry.levelname == 'WARNING'
+    assert str(temp / NAME) in entry.getMessage() and str(folder) in entry.getMessage()
+    return folder
+
+
+# ------------------------------------------------------------------- the usual one
+
+def test_a_new_folder(temp, at_the_end):
+    paths.prepare_cache_folder()
+    assert paths.cache_folder() == temp / NAME and (temp / NAME).is_dir()
+    assert os.name == 'nt' or mode(temp / NAME) == 0o700
+    assert at_the_end == []                  # it stays
+
+
+@with_permissions
+def test_an_existing_folder_becomes_private(temp, caplog, at_the_end):
+    (temp / NAME).mkdir()
+    (temp / NAME).chmod(0o755)
+    (temp / NAME / 'a.jpg').write_bytes(b'thumbnail')
+    paths.prepare_cache_folder()
+    assert paths.cache_folder() == temp / NAME and mode(temp / NAME) == 0o700
+    assert (temp / NAME / 'a.jpg').read_bytes() == b'thumbnail'
+    assert caplog.records == at_the_end == []
+
+
+def test_a_system_without_user_ids(temp, monkeypatch, caplog):
+    """Such as Windows: as before, the folder is created and no permission is changed."""
+    monkeypatch.delattr(os, 'getuid', raising=False)
+    monkeypatch.setattr(os, 'chmod', None)
+    paths.prepare_cache_folder()
+    paths.prepare_cache_folder()
+    assert paths.cache_folder() == temp / NAME and (temp / NAME).is_dir()
+    assert caplog.records == []
+
+
+# --------------------------------------------------------- when that one can't be used
+
+@with_permissions
+def test_a_folder_of_another_user(temp, tmp_path, monkeypatch, caplog, client, app):
+    (temp / NAME).mkdir()
+    (temp / NAME).chmod(0o777)
+    (temp / NAME / 'theirs.jpg').write_bytes(b'theirs')
+    before, me = snapshot(temp / NAME), os.getuid()
+    monkeypatch.setattr(os, 'getuid', lambda: me + 1)
+    folder = new_one(temp, caplog)
+    assert 'belongs to another user' in caplog.text
+    # The page uses it, and a photo folder that contains it is refused.
+    photo = save(tmp_path / 'photos' / 'a.jpg', scene(1))
+    app.state['folder'] = str(photo.parent)
+    assert client.get('/api/thumb', query_string={'path': str(photo)}).status_code == 200
+    assert len(list(folder.glob('*.jpg'))) == 1
+    assert folder_problem(str(folder)) and folder_problem(str(temp))
+    assert folder_problem(str(photo.parent)) is None
+    assert snapshot(temp / NAME) == before
+
+
+@with_permissions
+def test_a_link_is_not_followed(temp, tmp_path, caplog):
+    target = tmp_path / 'target'
+    target.mkdir()
+    target.chmod(0o755)
+    before = snapshot(target)
+    (temp / NAME).symlink_to(target)
+    new_one(temp, caplog)
+    assert snapshot(target) == before and (temp / NAME).is_symlink()
+
+
+@with_permissions
+def test_a_file_with_the_name_of_the_folder(temp, caplog):
+    (temp / NAME).write_text('a file')
+    new_one(temp, caplog)
+    assert (temp / NAME).read_text() == 'a file'
+
+
+@with_permissions
+def test_a_folder_that_cannot_be_made_private(temp, monkeypatch, caplog):
+    def refuse(*_, **__):
+        raise PermissionError(1, 'Operation not permitted')
+    monkeypatch.setattr(os, 'chmod', refuse)
+    new_one(temp, caplog)
+    assert 'Operation not permitted' in caplog.text
+
+
+# ------------------------------------------------------------------- when the app ends
+
+@pytest.fixture
+def instead(temp, caplog):
+    (temp / NAME).write_text('a file')
+    return new_one(temp, caplog)
+
+
+@with_permissions
+def test_the_new_folder_is_removed_at_the_end(temp, tmp_path, instead, at_the_end):
+    outside = save(tmp_path / 'outside' / 'a.jpg', scene(1, (80, 60)))
+    before = snapshot(outside.parent)
+    (instead / 'faces').mkdir()
+    (instead / 'faces' / 'face.jpg').write_bytes(b'face')
+    (instead / 'link').symlink_to(outside.parent)
+    (temp / f'{NAME}_other').mkdir()
+    (remove,) = at_the_end
+    remove()
+    assert sorted(p.name for p in temp.iterdir()) == [NAME, f'{NAME}_other']
+    assert snapshot(outside.parent) == before
+    remove()                                 # already gone
+
+
+@with_permissions
+@pytest.mark.parametrize('what', ['folder', 'link'])
+def test_what_someone_else_put_there_is_not_removed(tmp_path, instead, at_the_end, what):
+    instead.rename(tmp_path / 'moved')
+    theirs = instead if what == 'folder' else tmp_path / 'theirs'
+    save(theirs / 'a.jpg', scene(1, (80, 60)))
+    if what == 'link':
+        instead.symlink_to(theirs)
+    before = snapshot(theirs)
+    (remove,) = at_the_end
+    remove()
+    assert snapshot(theirs) == before and instead.is_symlink() == (what == 'link')
+
+
+@with_permissions
+@pytest.mark.parametrize('how', ['', 'SIGTERM', 'SIGHUP', 'SIGINT'])
+def test_a_program_that_ends(tmp_path, how):
+    """Its own process, because this is about how a program ends. The launchers end the app with
+    SIGTERM, and closing a window sends SIGHUP."""
+    target, temp = tmp_path / 'target', tmp_path / 'temp'
+    save(target / 'a.jpg', scene(1, (80, 60)))
+    temp.mkdir()
+    (temp / NAME).symlink_to(target)
+    before = snapshot(target)
+    program = ('import sys, time\n'
+               'from curator import paths\n'
+               'paths.prepare_cache_folder()\n'
+               'paths.face_folder().mkdir()\n'
+               '(paths.face_folder() / "face.jpg").write_bytes(b"face")\n'
+               'print(paths.cache_folder(), flush=True)\n'
+               'time.sleep(60 if sys.argv[1] else 0)\n')
+    with subprocess.Popen([sys.executable, '-c', program, how], cwd=ROOT, text=True,
+                          env={**os.environ, 'TMPDIR': str(temp)}, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as process:
+        try:
+            folder = Path(process.stdout.readline().strip())
+            assert folder.parent == temp and folder.name.startswith(f'{NAME}_')
+            if how:
+                assert (folder / 'faces' / 'face.jpg').exists()
+                process.send_signal(getattr(signal, how))
+            process.wait(30)
+        finally:
+            process.kill()
+    assert [p.name for p in temp.iterdir()] == [NAME]
+    assert snapshot(target) == before
