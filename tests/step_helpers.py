@@ -4,9 +4,9 @@ from contextlib import contextmanager
 
 from page_helpers import start
 
-# Every step that the page starts with /api/run/. A new step goes here, and then the tests of
-# test_start_and_end.py cover it too.
-STEPS = ('cull', 'dedup', 'rank', 'finish', 'people')
+import photo_curator
+
+STEPS = photo_curator.STEPS                  # so that the tests cover a new step too
 
 
 def prepare(client, step, folder):
