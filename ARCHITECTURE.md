@@ -1,0 +1,84 @@
+# Architecture
+
+Why the code is as it is, what its words mean, and how `curator/` is layered. Where things go is in [AGENTS.md](AGENTS.md), and what the app does is in [openspec/specs](openspec/specs).
+
+## Decisions that still hold
+
+Each links to the archived design with the reasons. Those designs are history: where a later change replaced a part, it says so here.
+
+**Photos and data**
+- The photo folder is never written to. The code that moved photos was removed, not guarded. [read-only-originals]
+- Every export goes to a new folder outside the photo folder. [read-only-originals] Without a chosen folder, that is one in Downloads. [add-finish-step]
+- What was measured and what the user decided about photos is saved in one SQLite file in a private data folder. [shared-analysis-core] This replaced the files in the temporary folder of [read-only-originals].
+- Measurements belong to a photo's content, so they survive renaming and moving. What the user decided belongs to the file in its folder. [shared-analysis-core]
+- The names of all measurements made from faces begin with `faces:`, so that they can be deleted together. [find-people]
+
+**Measuring and deciding**
+- The page and the command line share `curator/`. Measuring is slow and saved, deciding is fast and opens no file, except that Dedup measures more (`orb`) when two photos are hard to tell apart. [shared-analysis-core] The dates for a range are not saved, and read again after a restart. [cull-date-range]
+- Several photos are measured at the same time in threads, not processes. Workers only measure, and the thread of the step uses the results in the order of the photos. [parallel-analysis] Exports use the same workers, which also write the files. [add-finish-step]
+- A range of dates limits the work: photos outside it are not measured. The app decides which range a step uses, not the page. [cull-date-range]
+
+**Models and people**
+- Only `faces.py` and `bodies.py` know how to use a model. The rest works with their entries. [find-people] That design names only `faces.py`; `bodies.py` came with [suggest-crops].
+- Every model file is checked against a fixed checksum whenever it is loaded. [find-people] The small ones are part of the app, and only the one that tells faces apart is downloaded, on request. [include-small-models] This replaced the installation in [find-people] and the separate pack in [suggest-crops].
+- People have no lasting identity. The user ignores faces, and a person is ignored only if all their faces are. [find-people], [ignore-people]
+- People Coverage is an option of the selection. It can miss someone who would have fitted in, so the app says "not covered" and never that it is impossible. [people-coverage]
+
+**Rank and Finish**
+- Both show one ranking, and a search for improvements belongs to the ranking it was started with. [add-finish-step]
+- Suggestions never change the selection, and none is used before the user accepts it. [suggest-crops]
+- Only the TOP N is searched for improvements. [brighten-dark-faces] This replaced the search of the whole ranking in [add-finish-step] and of the whole folder in [suggest-crops].
+- An accepted crop or brighter version is saved with its own numbers, so that later rules don't change it. [suggest-crops], [brighten-dark-faces]
+- Filters in Finish only change what is shown, not the TOP N or the export. [finish-suggestion-filters]
+
+## Terms
+
+- **Alike**: how similar faces must be, on average, to count as one person. Not Dedup's `similarity`, which is about photos.
+- **Coverage**: People Coverage, the optional selection that tries to show everyone who was recognised and is not ignored.
+- **Entry**: one or more models that belong together, with an id, a version and their files. `CURRENT` in `faces.py` and `bodies.py` is the one in use.
+- **Finder**: the entry `FINDER` in `faces.py`, which finds faces but can't tell them apart. The search for improvements uses it.
+- **Group**: photos that show the same shot, as found by Dedup. One of them represents the group. In `people.py`, a group is the faces of one person.
+- **Left out**: has two meanings. In `decide.left_out()` and `coverage.py`, the user left the photo out: marked blurry by hand, another file type, or the other half of a RAW+JPG pair. For `coverage.py`, a photo that was removed in Rank counts too. In `dedup.py` and the ranking of the page, it is any photo that can't be in the standard selection.
+- **Mark**: a tier that the user set by hand. It wins over the measured one.
+- **Measurement step**: something that is measured and saved under a name and a version, such as `cull`, `orb` or `faces:…`. Not the same as the steps that the user sees: Cull, Dedup, Rank, Finish.
+- **Range**: the dates between which photos are used. Both ends belong to it, and an end can be open. A photo without a date only belongs to the full range.
+- **Removed**: taken out of the TOP N on the page, until the user restores it or Rank runs again. In Rank, the next photo moves up (`excluded`); in Finish, nothing does (`taken_out`).
+- **Session**: photos without a long gap between them, one stop of the slider in Cull. Older designs also use the word for the time that the app runs.
+- **Tier**: `sharp`, `soft` or `blurry`, from Cull or set by hand. A blurry photo can't be in the standard selection.
+- **TOP N**: the selected photos, best first, at most N. The setting is `top` in `Settings` and `topn` on the page.
+
+## Levels of `curator/`
+
+A module imports only from lower levels, never from its own. The levels follow from the imports, so they don't say what a module is for.
+
+| Level | Modules |
+|---|---|
+| 9 | `__main__` |
+| 8 | `cli` |
+| 7 | `pipeline` |
+| 6 | `coverage` |
+| 5 | `bodies`, `decide`, `faces` |
+| 4 | `folders`, `measure`, `models` |
+| 3 | `dedup`, `export`, `store` |
+| 2 | `brighter`, `dates`, `ranking` |
+| 1 | `__init__`, `crops`, `images`, `people`, `sharpness`, `workers` |
+
+Three places are higher or lower than one would expect:
+- `decide` is above the saved data only because it takes the rules for file types from `folders`. It opens nothing.
+- `folders` needs `store` and `export` to tell which folders can't be used as a photo folder.
+- `store` and `export` need `brighter`, for the values of an accepted version and for the correction.
+
+`photo_curator.py` is above all of them, and nothing in `curator/` imports it.
+
+[add-finish-step]: openspec/changes/archive/2026-12-29-add-finish-step/design.md
+[brighten-dark-faces]: openspec/changes/archive/2026-12-30-brighten-dark-faces/design.md
+[cull-date-range]: openspec/changes/archive/2026-12-30-cull-date-range/design.md
+[find-people]: openspec/changes/archive/2026-12-28-find-people/design.md
+[finish-suggestion-filters]: openspec/changes/archive/2026-12-30-finish-suggestion-filters/design.md
+[ignore-people]: openspec/changes/archive/2026-12-29-ignore-people/design.md
+[include-small-models]: openspec/changes/archive/2026-12-30-include-small-models/design.md
+[parallel-analysis]: openspec/changes/archive/2026-12-28-parallel-analysis/design.md
+[people-coverage]: openspec/changes/archive/2026-12-28-people-coverage/design.md
+[read-only-originals]: openspec/changes/archive/2026-12-27-read-only-originals-and-export-profiles/design.md
+[shared-analysis-core]: openspec/changes/archive/2026-12-28-shared-analysis-core/design.md
+[suggest-crops]: openspec/changes/archive/2026-12-29-suggest-crops/design.md
