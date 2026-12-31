@@ -1,0 +1,411 @@
+"""The page in a real browser: five scenarios in Chromium, which run the page's script.
+
+Not part of the normal tests. pytest only collects files named test_… by itself, so this one has
+to be named. It needs Python 3.10 or newer. Once, to install the browser:
+
+    uv run --no-project --with-requirements requirements-browser.txt \\
+        python -m playwright install --only-shell chromium
+
+And to run it (without uv, see requirements-browser.txt):
+
+    uv run --no-project --python .venv/bin/python --with pytest==8.4.2 \\
+        --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py
+
+Each scenario starts the app of the demo in a process of its own, with an empty data folder, and
+opens new windows, so nothing is left of the scenario before. All use the same generated photos,
+which the app never changes. A scenario also fails if the script has an error that nobody caught,
+if the console shows an error, or if a request fails that `expected` doesn't name. It then keeps a
+picture of each window, what happened in it and the log of the app, and says where."""
+
+import multiprocessing
+import os
+import shutil
+import sys
+from contextlib import contextmanager
+from functools import partial
+from urllib.parse import urlsplit
+
+import demo
+import pytest
+from PIL import Image
+from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import TimeoutError as TookTooLong
+from playwright.sync_api import expect, sync_playwright
+
+SECONDS = 30                                 # for each thing to happen. Nothing takes that long
+FAILURE = 'This failure was made by the test'
+NO_ANSWER = 'net::ERR_FAILED'                # what the browser says after route.abort()
+CUT_OFF = 'net::ERR_ABORTED'                 # and if the page or a reload ends a request
+
+# A message disappears after some seconds. This remembers all of them.
+REMEMBER_MESSAGES = """
+window.allMessages = [];
+new MutationObserver(changes => changes.forEach(change => change.addedNodes.forEach(node => {
+  if (node.classList && node.classList.contains('toast')) allMessages.push(node.textContent);
+}))).observe(document, {childList: true, subtree: true});
+"""
+
+
+# --------------------------------------------------------------------------- #
+#  The app, in a process of its own
+# --------------------------------------------------------------------------- #
+def serve(folder, address, go_on, dedup_fails):
+    """What the process does. It sends its address once it accepts requests. The two events are
+    the switches of the test. They work where a step says what it is doing, which it does before
+    each photo: every step waits there until `go_on` is set, and Dedup fails there while
+    `dedup_fails` is set."""
+    sys.stdout = sys.stderr = open(folder / 'app.log', 'w', buffering=1, encoding='utf-8')
+    # NumPy's threads wait for each other when it is loaded. On a busy computer, that can take a
+    # minute.
+    os.environ['OPENBLAS_NUM_THREADS'] = '1'
+    private = folder / 'app'
+    private.mkdir()
+    app = demo.prepare(private)
+    from werkzeug.serving import make_server
+
+    say = app._say
+
+    def say_and_obey(s, text):
+        say(s, text)
+        if dedup_fails.is_set() and s is app.state['dedup']:
+            raise RuntimeError(FAILURE)
+        go_on.wait()
+    app._say = say_and_obey
+
+    server = make_server('127.0.0.1', app.PORT, app.app, threaded=True)
+    address.send(f'http://127.0.0.1:{app.PORT}')
+    server.serve_forever()
+
+
+class App:
+    """The running app, with its switches, and the windows that show its page."""
+
+    def __init__(self, browser, photos, folder):
+        self.photos, self.folder, self.windows = photos, folder, []
+        self.downloads = folder / 'app' / 'Downloads'
+        self._context = browser.new_context()
+        self._context.set_default_timeout(SECONDS * 1000)
+        self._context.add_init_script(REMEMBER_MESSAGES)
+        (folder / 'app.log').touch()
+        new = multiprocessing.get_context('spawn')           # nothing of this process gets in
+        self._go_on, self.dedup_fails = new.Event(), new.Event()
+        self._go_on.set()
+        self._address, its_end = new.Pipe(duplex=False)
+        self._process = new.Process(target=serve, daemon=True, args=(
+            folder, its_end, self._go_on, self.dedup_fails))
+        self._process.start()
+        its_end.close()                      # so that recv() notices if the process ends
+
+    def wait_until_it_runs(self):
+        try:
+            assert self._address.poll(SECONDS * 2), 'The app did not start in time.'
+            self.url = self._address.recv()
+        except EOFError:
+            pytest.fail(f"The app did not start:\n{(self.folder / 'app.log').read_text('utf-8')}")
+
+    def hold(self):
+        """From now on, a step waits before its next photo."""
+        self._go_on.clear()
+
+    def release(self):
+        self._go_on.set()
+
+    def open_window(self):
+        window = Window(self._context.new_page(), self.url)
+        self.windows.append(window)
+        window.page.goto(self.url)
+        window.check()                       # else a broken script only shows as a long wait
+        window.choose(self.photos)
+        return window
+
+    def keep_evidence(self):
+        evidence = self.folder / 'failure'
+        evidence.mkdir()
+        shutil.copy(self.folder / 'app.log', evidence)
+        for i, window in enumerate(self.windows, 1):
+            try:
+                window.page.screenshot(path=evidence / f'window-{i}.png', timeout=5000)
+            except BrowserError as error:
+                window.log.append(f'No picture: {error}')
+            (evidence / f'window-{i}.txt').write_text('\n'.join(window.log), encoding='utf-8')
+        return evidence
+
+    def end(self):
+        self._context.close()
+        self._process.terminate()
+        self._process.join(SECONDS)
+        assert self._process.exitcode is not None, 'The process of the app did not end.'
+
+
+class Window:
+    """A window with the page. `log` is what happened in it, `problems` what should not have, and
+    `sent` has (the path, the content) of each POST request."""
+
+    def __init__(self, page, url):
+        self.page, self.log, self.problems, self.sent = page, [], [], []
+        self.expected = set()                # {(path of a request, its status or its error)}
+        page.on('pageerror', lambda error: self._problem(f'Error in the script: {error}'))
+        page.on('console', self._on_console)
+        page.on('request', self._on_request)
+        page.on('response', lambda r: r.status >= 400 and self._on_failure(r.request, r.status))
+        page.on('requestfailed', lambda r: self._on_failure(r, r.failure))
+
+    def _problem(self, text):
+        self.log.append(f'PROBLEM  {text}')
+        self.problems.append(text)
+
+    def _on_console(self, message):
+        self.log.append(f'console  {message.type}: {message.text}')
+        # A request that failed is in the console too, but _on_failure() knows if it was expected.
+        if message.type == 'error' and not message.text.startswith('Failed to load resource'):
+            self._problem(f'Error in the console: {message.text}')
+
+    def _on_request(self, request):
+        path = urlsplit(request.url).path
+        self.log.append(f"request  {request.method} {path} {request.post_data or ''}")
+        if request.method == 'POST':
+            self.sent.append((path, request.post_data_json))
+
+    def _on_failure(self, request, why):
+        path = urlsplit(request.url).path
+        self.log.append(f'failed   {request.method} {path}: {why}')
+        # The page itself stops loading a picture that nobody will see.
+        stopped = request.resource_type == 'image' and why == CUT_OFF
+        if not stopped and (path, why) not in self.expected:
+            self._problem(f'{request.method} {path} failed: {why}')
+
+    def check(self):
+        self.page.evaluate('0')              # what happened before has been reported by then
+        assert not self.problems, '\n'.join(self.problems)
+
+    def failures(self, path):
+        return len([line for line in self.log if line.startswith('failed ') and path in line])
+
+    # What a user does and sees.
+
+    def choose(self, folder):
+        self.page.fill('#folderInput', str(folder))
+        # The page has asked the app about the folder, and got an answer.
+        expect(self.page.locator('#dateCount')).to_contain_text('photos are in the range')
+
+    def open_step(self, step):
+        self.page.click(f'.step[data-step={step}]')
+        self.shows_step(step)
+
+    def shows_step(self, step):
+        expect(self.page.locator('.step.active')).to_have_attribute('data-step', step)
+
+    def start(self):
+        self.page.click('#startBtn')
+
+    def shows_stop(self):
+        expect(self.page.locator('#startBtn')).to_have_text('■ Stop')
+
+    def is_ready(self):
+        """Nothing runs, and both buttons can start something."""
+        for button, text in ('#startBtn', '🚀 Start'), ('#godBtn', '⚡ God Mode · Run All'):
+            expect(self.page.locator(button)).to_have_text(text)
+            expect(self.page.locator(button)).to_be_enabled()
+
+    def shows_progress(self, text):
+        expect(self.page.locator('#progressText')).to_contain_text(text)
+
+    def shows_photos(self):
+        expect(self.page.locator('#gallery .photo-card').first).to_be_visible()
+
+    def says(self, text):
+        """In a message, now or earlier since the page was loaded."""
+        try:
+            self.page.wait_for_function('text => allMessages.some(m => m.includes(text))', arg=text)
+        except TookTooLong:
+            pytest.fail(f'The page never said "{text}", only '
+                        f"{self.page.evaluate('allMessages')}.")
+
+    def run_god_mode(self):
+        self.page.click('#godBtn')
+        self.says('God mode complete')
+        self.shows_step('finish')
+        self.shows_photos()
+
+
+# --------------------------------------------------------------------------- #
+#  What each scenario gets
+# --------------------------------------------------------------------------- #
+@pytest.fixture(scope='module')
+def browser():
+    expect.set_options(timeout=SECONDS * 1000)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        yield browser
+        browser.close()
+
+
+@pytest.fixture(scope='module')
+def photos(tmp_path_factory):
+    folder = tmp_path_factory.mktemp('generated') / 'photos'
+    demo.make_photos(folder)
+    return folder
+
+
+@contextmanager
+def _started(browser, photos, folder):
+    app = App(browser, photos, folder)
+    try:
+        app.wait_until_it_runs()
+        yield app
+        for window in app.windows:
+            window.check()
+    except (Exception, pytest.fail.Exception) as error:
+        print('Kept in', app.keep_evidence())
+        problems = [problem for window in app.windows for problem in window.problems]
+        if problems:
+            raise AssertionError('\n'.join([*problems, f'Then: {error}'])) from error
+        raise
+    finally:
+        app.end()
+
+
+@pytest.fixture
+def started(browser, photos, tmp_path):
+    """`with started() as app:` runs the app during a scenario, and checks its windows at the
+    end."""
+    return partial(_started, browser, photos, tmp_path)
+
+
+# --------------------------------------------------------------------------- #
+#  The scenarios
+# --------------------------------------------------------------------------- #
+def test_from_the_settings_to_the_export(started):
+    with started() as app:
+        window = app.open_window()
+        page = window.page
+
+        page.fill('#opt', '1.3')
+        page.uncheck('#cRescue')
+        window.open_step('dedup')
+        page.fill('#opt', '0.9')
+        window.open_step('rank')
+        window.open_step('cull')
+        expect(page.locator('#opt')).to_have_value('1.3')
+        expect(page.locator('#optVal')).to_have_text('1.30')
+        expect(page.locator('#cRescue')).not_to_be_checked()
+        expect(page.locator('#cAdaptive')).to_be_checked()
+
+        window.open_step('finish')
+        page.check('#suggestCrops')
+        window.run_god_mode()
+        steps = [(path, sent) for path, sent in window.sent if path.startswith('/api/run/')]
+        assert [path for path, _ in steps] == [
+            f'/api/run/{step}' for step in ('cull', 'dedup', 'rank', 'finish')]
+        cull, dedup = steps[0][1], steps[1][1]
+        assert (cull['opt'], cull['adaptive'], cull['rescue']) == (1.3, True, False)
+        assert dedup['opt'] == 0.9
+
+        page.click('#cropReview')
+        page.wait_for_function(              # the pictures move the buttons when they arrive
+            "() => [...document.querySelectorAll('#lbCompare img')].every(i => i.naturalWidth)")
+        page.locator('#lbCompare button', has_text='Use this crop').first.click()
+        expect(page.locator('#lbCompare .used button')).to_have_text('Use this crop')
+        page.click('#lbClose')
+        expect(page.locator('#cropText')).to_contain_text('1 photo cropped.')
+        cropped = page.locator('.photo-card', has=page.locator('.badge.crop', has_text='Cropped'))
+        name = cropped.locator('.photo-name').inner_text()
+
+        count = page.locator('#gallery .photo-card').count()
+        expect(page.locator('#exportBtn')).to_have_text(f'⬇ Export {count} photos')
+        page.click('#exportBtn')
+        expect(page.locator('#exportResult')).to_contain_text('Saved in')
+        exported = [file for file in app.downloads.rglob('*') if file.is_file()]
+        assert len(exported) == count
+        (of_the_crop,) = [file for file in exported if file.stem.endswith(name.rsplit('.')[0])]
+        with Image.open(app.photos / name) as whole, Image.open(of_the_crop) as crop:
+            assert crop.width * crop.height < whole.width * whole.height
+
+        # It asks for these again and again, so a reload can cut that off.
+        window.expected = {('/api/shortcuts', CUT_OFF)}
+        page.reload()
+        window.shows_step('cull')
+        expect(page.locator('#gallery')).to_contain_text('Step 1 · Cull')
+        window.choose(app.photos)            # the script still works
+        window.is_ready()
+
+
+def test_a_second_start_leads_to_the_step_that_runs(started):
+    with started() as app:
+        first, second = app.open_window(), app.open_window()
+        app.hold()
+        first.start()
+        first.shows_progress('Culling')
+
+        second.expected = {('/api/run/dedup', 409)}
+        second.open_step('dedup')
+        second.start()
+        second.says('Cull is still running')
+        second.shows_step('cull')
+        second.shows_stop()
+
+        with second.page.expect_response('**/api/stop/cull'):
+            second.page.click('#startBtn')
+        app.release()
+        for window in first, second:
+            window.shows_progress('Stopped')
+            window.is_ready()
+
+
+def test_god_mode_stops_after_a_failure(started):
+    with started() as app:
+        window = app.open_window()
+        app.dedup_fails.set()
+        window.page.click('#godBtn')
+        window.says(f'God Mode stopped, because Dedup failed. Error: {FAILURE}')
+        window.shows_step('dedup')
+        window.shows_progress(f'Error: {FAILURE}')
+        window.is_ready()
+
+        app.dedup_fails.clear()
+        window.start()
+        window.shows_progress('Done in')
+        window.shows_photos()
+        window.is_ready()
+        window.run_god_mode()
+
+
+def test_a_start_that_gets_no_answer(started):
+    with started() as app:
+        window = app.open_window()
+        window.expected = {('/api/run/cull', NO_ANSWER)}
+        window.page.route('**/api/run/cull', lambda route: route.abort())
+        window.start()
+        window.says("Cull couldn't be started. Is Photo Curator still running?")
+        window.is_ready()
+
+        window.page.unroute('**/api/run/cull')
+        window.start()
+        window.shows_progress('Done in')
+        window.shows_photos()
+        window.is_ready()
+
+
+def test_a_lost_connection_while_a_step_runs(started):
+    with started() as app:
+        window = app.open_window()
+        app.hold()
+        window.start()
+        window.shows_progress('Culling')
+
+        window.expected = {('/api/progress/cull', NO_ANSWER), ('/api/run/cull', 409)}
+        window.page.route('**/api/progress/cull', lambda route: route.abort())
+        window.says('The connection to Photo Curator was lost. Is it still running?')
+        window.is_ready()
+        assert window.failures('/api/progress/cull') == 3       # one alone means little
+        window.shows_progress('The connection was lost.')
+
+        window.page.unroute('**/api/progress/cull')
+        window.start()                       # Cull still runs, so this leads back to it
+        window.says('Cull is still running')
+        window.shows_progress('Culling')
+        window.shows_stop()
+        app.release()
+        window.shows_progress('Done in')
+        window.shows_photos()
+        window.is_ready()
