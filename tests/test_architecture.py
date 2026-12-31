@@ -247,9 +247,9 @@ def page(client):
 def test_the_script_parses(page, tmp_path):
     node = shutil.which('node')
     if not node:
-        # GitHub sets CI. There, a skipped check would look like a passed one.
-        assert not os.environ.get('CI'), ('Node is missing, which checks the syntax of the '
-                                          "page's script. The workflow has to install it.")
+        if os.environ.get('CI'):                  # set by GitHub: nobody would notice a skip
+            pytest.fail("Node is missing, which checks the syntax of the page's script. The "
+                        'workflow has to install it, with actions/setup-node.')
         pytest.skip('Node is not installed, so the syntax of the script is not checked')
     assert page.scripts
     for script in page.scripts:
