@@ -37,11 +37,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      # Once is enough. AGENTS.md has the command with the same version.
+      - run: pip install -r requirements-dev.txt -c packaging/constraints.txt
+      - run: python -m pytest -rs
+      # Once is enough. Also after a failed test, to show both results. AGENTS.md has the command
+      # with the same version.
       - name: Linter
-        if: matrix.runner == 'ubuntu-24.04' && matrix.python == '3.11'
+        if: ${{ !cancelled() && matrix.runner == 'ubuntu-24.04' && matrix.python == '3.11' }}
         run: |
           pip install ruff==0.17.8
           ruff check --output-format=github
-      - run: pip install -r requirements-dev.txt -c packaging/constraints.txt
-      - run: python -m pytest -rs
