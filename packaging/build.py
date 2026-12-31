@@ -103,7 +103,8 @@ def write_readme(source, dest, version, newline='\n'):
     write_text(source, dest, version, newline)
     title, rest = dest.read_text(encoding='utf-8').split('\n', 1)
     title = re.sub(r'\bv\d+(\.\d+)*(?![\w.-])', f'v{version}', title, count=1)
-    dest.write_text(f'{title}\n{rest}', encoding='utf-8', newline=newline)
+    with dest.open('w', encoding='utf-8', newline=newline) as out:
+        out.write(f'{title}\n{rest}')
 
 
 def app_files():
