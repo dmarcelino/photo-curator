@@ -43,7 +43,7 @@ BUNDLES = {
         'folder': 'PhotoCurator',
         'archive': 'PhotoCurator-Mac-AppleSilicon-Offline-v{version}.zip',
         'launcher': 'Start Photo Curator.command',
-        'readme': ROOT / 'READ ME.txt',
+        'readme': PACKAGING / 'mac' / 'READ ME.txt',
         'python': '3.9',
         'platforms': ['macosx_11_0_arm64'],
     },
@@ -213,9 +213,9 @@ def build_source(version, stage, out):
     # Named after the major version alone when it can be: photo-curator-7.zip.
     folder = stage / ('photo-curator-' + re.sub(r'^(\d+)\.0(?=-|$)', r'\1', version))
     copy_app(folder)
-    for name in ('README.md', 'LICENSE', 'requirements.txt'):
+    # README.md says how to install and start it, and its command needs both lists of libraries.
+    for name in ('README.md', 'LICENSE', 'requirements.txt', 'packaging/constraints.txt'):
         write_text(ROOT / name, folder / name)
-    write_readme(ROOT / 'READ ME.txt', folder / 'READ ME.txt', version)
     archive = out / f'{folder.name}.zip'
     make_zip(folder, archive)
     return archive

@@ -11,6 +11,8 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
+import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -490,6 +492,14 @@ def build():
     return module
 
 
+def names_in(archive):
+    if archive.suffix == '.zip':
+        with zipfile.ZipFile(archive) as files:
+            return set(files.namelist())
+    with tarfile.open(archive) as files:
+        return set(files.getnames())
+
+
 def test_a_bundle_gets_every_file_of_the_app(build, tmp_path):
     if not (ROOT / '.git').exists() or not shutil.which('git'):
         pytest.skip('This is not a git checkout, or git is missing, so there is no list of the '
@@ -552,6 +562,35 @@ def test_a_build_stops_at_a_file_that_git_does_not_track(build, tmp_path, monkey
     else:
         build.main()
     assert built.exists() != stops
+
+
+@pytest.mark.parametrize('target, start', [
+    ('mac', 'Start Photo Curator.command'),
+    ('windows', 'Start Photo Curator.bat'),
+    ('linux', 'start-photo-curator.sh'),
+])
+def test_a_bundle_says_how_to_start_it(build, tmp_path, monkeypatch, target, start):
+    monkeypatch.setattr(build, 'install_libs', lambda *_: None)          # both download
+    monkeypatch.setattr(build, 'install_python', lambda *_: None)
+    archive = build.build_bundle(target, '1.0', tmp_path, tmp_path)
+    names, folder = names_in(archive), build.BUNDLES[target]['folder']
+    assert {f'{folder}/{start}', f'{folder}/READ ME.txt'} <= names, listed(names)
+    text = (tmp_path / folder / 'READ ME.txt').read_text(encoding='utf-8')
+    assert 'PHOTO CURATOR v1.0 ' in text and start in text, text[:500]
+
+
+def test_the_source_package_has_what_its_readme_needs(build, tmp_path):
+    archive = build.build_source('1.0', tmp_path, tmp_path)
+    names, folder = names_in(archive), tmp_path / 'photo-curator-1'
+    (command,) = re.findall(r'^pip install .+$', (folder / 'README.md').read_text(encoding='utf-8'),
+                            re.M)
+    needed = {word for word in command.split() if word.endswith('.txt')} | {'photo_curator.py'}
+    missing = {name for name in needed if f'{folder.name}/{name}' not in names}
+    assert len(needed) == 3 and not missing, (
+        f'README.md says to run `{command}`, but the source package lacks {listed(missing)}. '
+        'build_source() in packaging/build.py has to copy each file that the command names.')
+    # That is for a bundle: it starts with a launcher that this package doesn't have.
+    assert not {name for name in names if name.endswith('READ ME.txt')}, listed(names)
 
 
 # --------------------------------------------------------------------------- #
