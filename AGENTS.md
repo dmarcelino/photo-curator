@@ -26,7 +26,7 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
 - A route: in `photo_curator.py`. It only parses the request, calls and answers. A rule that it needs goes in `curator/`.
 
 ## Commands
-They need a `.venv` with `requirements.txt` installed. The page and `run` save to the real data folder unless `PHOTOCURATOR_DATA` names another one.
+They need a `.venv` with `requirements.txt` installed, and those for the tests also need `uv`. `requirements-dev.txt` says how to run the tests without it. The page and `run` save to the real data folder unless `PHOTOCURATOR_DATA` names another one.
 
 ```sh
 # one test file
@@ -41,9 +41,9 @@ uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pyt
 
 ## Traps
 - The code has to run on Python 3.9, which the Mac bundle uses. Your `.venv` can be newer.
-- If a measurement gives other values for the same photo, also because of a new library version, raise its version. Otherwise old and new values are mixed.
+- If a measurement gives other values for the same photo, also because of a new library version, raise its version. Otherwise old and new values are mixed. For `CURRENT` in `curator/faces.py`, a new version also makes every face that the user ignored count again, and the app doesn't say so.
 - Cull and Dedup measure sharpness differently on purpose.
-- `photo_curator.py` has separate code for starting, stopping and ending each step. If you fix a bug in one, check the others.
+- `photo_curator.py` has separate code for starting and ending each step. The request to stop is one shared route, but each step checks `cancel` itself. If you fix a bug in one, check the others.
 - A new data format upgrades the saved data as soon as the app opens it. Set `PHOTOCURATOR_DATA` on such a branch, or your real data is upgraded.
 - A bundle only gets the kinds of file that `copy_app()` in `packaging/build.py` copies. The test suite doesn't notice a missing one.
 

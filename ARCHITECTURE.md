@@ -8,7 +8,7 @@ Each links to the archived design with the reasons. Those designs are history: w
 
 **Photos and data**
 - The photo folder is never written to. The code that moved photos was removed, not guarded. [read-only-originals]
-- Every export goes to a new folder outside the photo folder. [read-only-originals] Without a chosen folder, that is one in Downloads. [add-finish-step]
+- Every export goes to a new folder outside the photo folder. [read-only-originals] Without a chosen folder, the page uses a new one in Downloads [add-finish-step], and `run` exports nothing and only lists the photos. [shared-analysis-core]
 - What was measured and what the user decided about photos is saved in one SQLite file in a private data folder. [shared-analysis-core] This replaced the files in the temporary folder of [read-only-originals].
 - Measurements belong to a photo's content, so they survive renaming and moving. What the user decided belongs to the file in its folder. [shared-analysis-core]
 - The names of all measurements made from faces begin with `faces:`, so that they can be deleted together. [find-people]
@@ -20,7 +20,7 @@ Each links to the archived design with the reasons. Those designs are history: w
 
 **Models and people**
 - Only `faces.py` and `bodies.py` know how to use a model. The rest works with their entries. [find-people] That design names only `faces.py`; `bodies.py` came with [suggest-crops].
-- Every model file is checked against a fixed checksum whenever it is loaded. [find-people] The small ones are part of the app, and only the one that tells faces apart is downloaded, on request. [include-small-models] This replaced the installation in [find-people] and the separate pack in [suggest-crops].
+- Every model file is checked against a fixed checksum whenever it is loaded. [find-people] The small ones are part of the app, and only the one that tells faces apart is downloaded, on request: from the page or with `models install people`. [include-small-models] Before, all of them had to be installed, and only with a command: those for faces in [find-people], and a separate pack in [suggest-crops].
 - People have no lasting identity. The user ignores faces, and a person is ignored only if all their faces are. [find-people], [ignore-people]
 - People Coverage is an option of the selection. It can miss someone who would have fitted in, so the app says "not covered" and never that it is impossible. [people-coverage]
 
