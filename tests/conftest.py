@@ -1,6 +1,7 @@
 import functools
 import json
 import logging
+import threading
 
 import pytest
 from fake_faces import BodyModel, ColourModel, body_entry, entry, finder_entry
@@ -92,6 +93,41 @@ def in_worker():
     yield wrap
     if raised:
         raise raised[0]
+
+
+class _HeldThreads:
+    def __init__(self):
+        self._go_on = threading.Event()
+        self._go_on.set()
+        self.started = []
+
+    def hold(self):
+        self._go_on.clear()
+
+    def release(self):
+        self._go_on.set()
+
+    def wait_for(self, thread):
+        self.started.append(thread)
+        self._go_on.wait(60)
+
+
+@pytest.fixture
+def threads(monkeypatch):
+    """After threads.hold(), every thread that is started waits before its first line, until
+    threads.release() or the end of the test. So a test can do something between the answer to
+    Start and the beginning of the step. All threads have ended when the test is over."""
+    held, run = _HeldThreads(), threading.Thread.run
+
+    def wait_then_run(thread):
+        held.wait_for(thread)
+        run(thread)
+    monkeypatch.setattr(threading.Thread, 'run', wait_then_run)
+    yield held
+    held.release()
+    for thread in held.started:              # it grows while the steps start their workers
+        thread.join(60)
+        assert not thread.is_alive()
 
 
 @pytest.fixture
