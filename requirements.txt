@@ -1,7 +1,8 @@
 # Photo Curator — the libraries it needs
 # The versions are exact, except for rawpy and pillow-heif, which have a range.
-# packaging/constraints.txt has the exact versions of those two. Use both files, so that
-# installs are reproducible and a vulnerability scan checks the versions that you get.
+# packaging/constraints.txt has the exact versions of those two, and of libraries that only
+# some systems need. Use both files, so that installs are reproducible and a vulnerability scan
+# checks the versions that you get.
 #
 #   pip install -r requirements.txt -c packaging/constraints.txt
 #   pip install pip-audit && pip-audit -r requirements.txt -r packaging/constraints.txt
