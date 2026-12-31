@@ -15,7 +15,8 @@ def whole_page(client):
     """The text of all that the browser loads for the page: the markup, then the styles and the
     scripts that it refers to."""
     page = client.get('/').get_data(as_text=True)
-    files = re.findall(r'<(?:link|script)\b[^>]*\b(?:href|src)="([^"]+)"', page)
+    kinds = r'(?:script|link(?=[^>]*\brel="stylesheet"))'
+    files = re.findall(rf'<{kinds}\b[^>]*\b(?:href|src)="([^"]+)"', page)
     assert {file.rsplit('.')[-1] for file in files} == {'css', 'js'}, files
     texts = [page]
     for file in files:
