@@ -712,7 +712,8 @@ def test_git_tracks_no_archive_and_no_other_large_file():
         f'Git tracks files of more than {LARGE:,} bytes: {listed(new)}. Make them smaller, or take '
         'them out with `git rm --cached`, before they are pushed. If one has to be in the '
         'repository, add it to LARGE_FILES in tests/test_architecture.py, with the reason.')
-    unneeded = set(LARGE_FILES) - large
+    unneeded = {name for name in LARGE_FILES
+                if name not in tracked or (name in sizes and sizes[name] <= LARGE)}
     assert not unneeded, (
         f'{listed(unneeded)} is no longer tracked or no longer large. Remove it from LARGE_FILES '
         'in tests/test_architecture.py.')
