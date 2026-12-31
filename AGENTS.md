@@ -17,7 +17,7 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
   - Deciding: `decide.py` (sharp, soft or blurry; the selection), `coverage.py`, `people.py`, `crops.py`, `brighter.py`.
   - Measuring: `measure.py` (the saved steps), with `sharpness.py`, `dedup.py` (also groups the photos) and `ranking.py`; `faces.py` and `bodies.py` (the models); `dates.py`.
   - Files and data: `images.py` (decoding), `export.py`, `folders.py`, `paths.py` (the app's own places), `store.py` (saved data), `models.py` (model files), `workers.py` (threads).
-- `tests/`, `packaging/` (the bundles for macOS, Windows and Linux), `docs/` (the website).
+- `tests/` (the rules for imports, levels and the page are in `tests/test_architecture.py`), `packaging/` (the bundles for macOS, Windows and Linux), `docs/` (the website).
 
 ## Where things go
 - A rule that decides from values: in one of the deciding modules. It gets the values as arguments, and opens no file and no database.
@@ -26,17 +26,17 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
 - A route: in `photo_curator.py`. It only parses the request, calls and answers. A rule that it needs goes in `curator/`.
 
 ## Commands
-They need a `.venv` with `requirements.txt` installed, and those for the tests also need `uv`. `requirements-dev.txt` says how to run the tests without it. The page and `run` save to the real data folder unless `PHOTOCURATOR_DATA` names another one.
+They need a `.venv` with `requirements.txt` installed, and those for the tests and the linter also need `uv`. `requirements-dev.txt` says how to run the tests without it. The demo has its own photos and data. `run`, and the page started with `photo_curator.py`, save to the real data folder unless `PHOTOCURATOR_DATA` names another one.
 
 ```sh
-# one test file
+# one test file, or without its name all tests (a few minutes)
 uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q tests/test_decide.py
-# all tests (a few minutes)
-uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q
+# the linter
+uv run --no-project --with ruff==0.17.8 ruff check
 # the command line: lists the best photos of the folder PHOTOS
 .venv/bin/python -m curator run PHOTOS
-# the page, at http://127.0.0.1:5014
-.venv/bin/python photo_curator.py
+# the demo: the page with generated photos and prepared models. It prints its address
+.venv/bin/python tests/demo.py
 ```
 
 ## Traps
@@ -48,8 +48,8 @@ uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pyt
 - A bundle only gets the kinds of file that `copy_app()` in `packaging/build.py` copies. The test suite doesn't notice a missing one.
 
 ## Done means
-1. Tests for the changed part pass, then all tests.
-2. No test runs the page's script. So try a change of the page in the browser, and say what you checked.
+1. Tests for the changed part pass, then all tests and the linter.
+2. No test runs the page's script: they only check its syntax, addresses and ids. So try a change of the page in the demo, and say what you checked.
 3. If behaviour changed, the spec in `openspec/specs/` says so. `README.md` and `SECURITY.md` change only if users or stored data are affected.
 4. Moving code, changing behaviour and adding something are separate commits.
 
