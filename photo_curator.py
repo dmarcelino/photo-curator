@@ -202,37 +202,47 @@ def _no_search():
     return {'suggested': {}, 'searched': set(), 'brighter': {}, 'brighter_searched': set()}
 
 
-state = {
-    'folder': None,
-    'weights': dict(DEFAULT_WEIGHTS),
-    'topn': 50,
-    'excluded': set(),          # paths of photos removed in Rank: the next one moves up
-    'taken_out': set(),         # and in Finish: nothing takes their place
-    'people_coverage': False,
-    'alike': faces.CURRENT.alike,
-    'suggest_crops': False,
-    'suggest_brighter': False,
-    'dates': _no_dates(),
-    'cull':  {**_blank(), 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': []},
-    'dedup': {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None},
-    # `scores` are of the photos that can be in the TOP N, `left_out` of the others.
-    # `people` is what People Coverage needs, once it is complete, and `covered` the
-    # last selection made with it. `photos` has each Photo by its name. `crops` and
-    # `brighter` have what the user accepted, {name: box} and {name: Brighter}, and `kept` the
-    # names of the photos that the user keeps as they are. `cull_changed` says whether the user
-    # changed since then which photos Cull keeps, and `complete` whether all of `scores` are
-    # there.
-    'rank':  {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None,
-              'covered': None, 'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(),
-              'search': _no_search(), 'cull_changed': False, 'complete': False},
-    'finish': _blank(),
-    # `found`: {name: (its Photo, its Faces)}, replaced as a whole when a run ends.
-    # `ignored`: {name: the numbers of its faces that the user ignores}, too.
-    'people': {**_blank(), 'found': {}, 'ignored': {}},
-    'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
-    # The download for People. `error` says why the last one failed.
-    'install': {'running': False, 'progress': 0, 'status': 'Idle', 'error': None},
-}
+def _initial_state():
+    return {
+        'folder': None,
+        'weights': dict(DEFAULT_WEIGHTS),
+        'topn': 50,
+        'excluded': set(),          # paths of photos removed in Rank: the next one moves up
+        'taken_out': set(),         # and in Finish: nothing takes their place
+        'people_coverage': False,
+        'alike': faces.CURRENT.alike,
+        'suggest_crops': False,
+        'suggest_brighter': False,
+        'dates': _no_dates(),
+        'cull':  {**_blank(), 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': []},
+        'dedup': {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None},
+        # `scores` are of the photos that can be in the TOP N, `left_out` of the others.
+        # `people` is what People Coverage needs, once it is complete, and `covered` the
+        # last selection made with it. `photos` has each Photo by its name. `crops` and
+        # `brighter` have what the user accepted, {name: box} and {name: Brighter}, and `kept` the
+        # names of the photos that the user keeps as they are. `cull_changed` says whether the user
+        # changed since then which photos Cull keeps, and `complete` whether all of `scores` are
+        # there.
+        'rank':  {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None,
+                  'covered': None, 'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(),
+                  'search': _no_search(), 'cull_changed': False, 'complete': False},
+        'finish': _blank(),
+        # `found`: {name: (its Photo, its Faces)}, replaced as a whole when a run ends.
+        # `ignored`: {name: the numbers of its faces that the user ignores}, too.
+        'people': {**_blank(), 'found': {}, 'ignored': {}},
+        'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
+        # The download for People. `error` says why the last one failed.
+        'install': {'running': False, 'progress': 0, 'status': 'Idle', 'error': None},
+    }
+
+
+# What the app remembers while it runs. It is changed, but never replaced by another one.
+state = _initial_state()
+
+
+def reset_state():
+    """Forget everything, as if the app had just started. Each test begins with this."""
+    state.update(_initial_state())
 
 
 # --------------------------------------------------------------------------- #
