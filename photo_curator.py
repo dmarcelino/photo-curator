@@ -676,6 +676,12 @@ def _ending(step):
 # --------------------------------------------------------------------------- #
 #  CULL
 # --------------------------------------------------------------------------- #
+# Held while Cull reads the marks and publishes its list with them, and while a mark is saved and
+# shown. So the list never lacks a mark that was made meanwhile. Only the saved data is used while
+# it is held, and no other lock of this file is taken.
+_marks_lock = threading.Lock()
+
+
 def _badge_for(tier, star):
     if tier == 'sharp':
         return 'Sharp', 'good'
@@ -811,7 +817,7 @@ def run_cull(folder, strictness, adaptive, rescue_on):
             if not _narrow(analysis, s):
                 return
 
-            def show():
+            def publish():
                 photos, kept, count = [], [], dict.fromkeys(TIERS, 0)
                 for name, (tier, star) in analysis.tiers().items():
                     path = str(analysis.photos[name].path)
@@ -830,6 +836,10 @@ def run_cull(folder, strictness, adaptive, rescue_on):
                 s['photos'] = photos[::-1]
                 s.update(count)
                 s['sharp_paths'] = kept   # kept = sharp + soft (flows to Dedup/Rank)
+
+            def show():
+                with _marks_lock:
+                    publish()
                 last_shown[0] = time.time()
 
             def tiers_text():
@@ -4030,39 +4040,40 @@ def api_toggle_status():
     tier = data.get('tier', 'sharp')
     if tier not in TIERS:
         tier = 'sharp'
-    s = state['cull']
-    photo = next((p for p in s['photos'] if p['path'] == path), None)
-    if not photo:
-        return jsonify({'error': 'photo not found'}), 404
-    try:
-        with open_store() as store:
-            store.set_mark(path, tier)
-            marks = store.marks(s['src_folder'])
-    except StoreError as e:
-        return jsonify({'error': str(e)}), 500
-    now_kept = tier != 'blurry'
-    known, same_folder = state['rank']['people'], (
-        state['rank']['src_folder'] == s['src_folder'])
-    if known and same_folder:
-        # People Coverage follows the marks at once, also before Rank runs again.
-        known['left_out'] = known['left_out_with'](marks)
-    if now_kept != photo['kept']:
-        _outdate_dedup(s['src_folder'])
-        if same_folder:
-            state['rank']['cull_changed'] = True
-    badge, bt = _badge_for(tier, False)
-    photo.update({'tier': tier, 'kept': now_kept, 'rejected': not now_kept,
-                  'badge': badge, 'badgeType': bt})
-    sp = s['sharp_paths']
-    if path in sp:
-        sp.remove(path)
-    if now_kept:
-        sp.append(path)
-    s['sharp'] = sum(1 for p in s['photos'] if p['tier'] == 'sharp')
-    s['soft'] = sum(1 for p in s['photos'] if p['tier'] == 'soft')
-    s['blurry'] = sum(1 for p in s['photos'] if p['tier'] == 'blurry')
-    return jsonify({'ok': True, 'tier': tier, 'kept': now_kept, 'badge': badge,
-                    'badgeType': bt, 'sharp': s['sharp'], 'soft': s['soft'], 'blurry': s['blurry']})
+    with _marks_lock:
+        s = state['cull']
+        photo = next((p for p in s['photos'] if p['path'] == path), None)
+        if not photo:
+            return jsonify({'error': 'photo not found'}), 404
+        try:
+            with open_store() as store:
+                store.set_mark(path, tier)
+                marks = store.marks(s['src_folder'])
+        except StoreError as e:
+            return jsonify({'error': str(e)}), 500
+        now_kept = tier != 'blurry'
+        known, same_folder = state['rank']['people'], (
+            state['rank']['src_folder'] == s['src_folder'])
+        if known and same_folder:
+            # People Coverage follows the marks at once, also before Rank runs again.
+            known['left_out'] = known['left_out_with'](marks)
+        if now_kept != photo['kept']:
+            _outdate_dedup(s['src_folder'])
+            if same_folder:
+                state['rank']['cull_changed'] = True
+        badge, bt = _badge_for(tier, False)
+        photo.update({'tier': tier, 'kept': now_kept, 'rejected': not now_kept,
+                      'badge': badge, 'badgeType': bt})
+        sp = s['sharp_paths']
+        if path in sp:
+            sp.remove(path)
+        if now_kept:
+            sp.append(path)
+        s['sharp'] = sum(1 for p in s['photos'] if p['tier'] == 'sharp')
+        s['soft'] = sum(1 for p in s['photos'] if p['tier'] == 'soft')
+        s['blurry'] = sum(1 for p in s['photos'] if p['tier'] == 'blurry')
+        return jsonify({'ok': True, 'tier': tier, 'kept': now_kept, 'badge': badge, 'badgeType': bt,
+                        'sharp': s['sharp'], 'soft': s['soft'], 'blurry': s['blurry']})
 
 
 # --------------------------------------------------------------------------- #

@@ -6,7 +6,6 @@ import threading
 import pytest
 from helpers import save, scene
 from page_helpers import names, photo, start, wait_for_export
-from step_helpers import KnownDefect, contract
 
 from curator import faces, pipeline
 
@@ -54,8 +53,6 @@ def test_an_export_while_another_folder_is_ranked(folder, tmp_path, client, app,
     assert sorted(name[4:] for name in exported) == ['a.jpg', 'b.jpg', 'c.jpg']
 
 
-@pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(
-    "REF-009: Cull publishes a list from before the mark"))
 def test_a_mark_during_the_last_refresh_of_cull(folder, client, monkeypatch):
     tiers, answers = pipeline.Analysis.tiers, []
 
@@ -70,8 +67,8 @@ def test_a_mark_during_the_last_refresh_of_cull(folder, client, monkeypatch):
         if len(analysis.culled) == 3 and not threads:
             threads.append(threading.Thread(target=mark))
             threads[0].start()
-            # The request takes milliseconds. It only takes longer if it has to wait for Cull.
-            threads[0].join(5)
+            # The request takes milliseconds, but has to wait until Cull has published its list.
+            threads[0].join(0.3)
         return result
     threads = []
     monkeypatch.setattr(pipeline.Analysis, 'tiers', then_mark)
@@ -80,9 +77,10 @@ def test_a_mark_during_the_last_refresh_of_cull(folder, client, monkeypatch):
     thread.join(60)
     (answer,) = answers
     assert progress['status'].startswith('Done') and answer.json['tier'] == 'blurry'
-    published = photo(client.get('/api/progress/cull').json, 'a.jpg')
-    with contract():
-        assert (published['tier'], published['kept']) == ('blurry', False)
+    answer = client.get('/api/progress/cull').json
+    published = photo(answer, 'a.jpg')
+    assert (published['tier'], published['kept']) == ('blurry', False)
+    assert answer['stats'] == {'images': 3, 'sharp': 2, 'soft': 0, 'blurry': 1}
 
 
 # -------------------------------------------------------------------- from another program

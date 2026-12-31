@@ -67,9 +67,10 @@ This is about the page. The command line has no session and doesn't use any of i
 
 An export, installing the model for People and reading the dates run next to any step. They have their own `running`, and no `outcome`.
 
-Two locks belong to this:
+Three locks belong to this:
 - `_run_lock` is held while a step is claimed and while face data is deleted, so that neither begins during the other. It is not held while a model is loaded.
 - `_ranking_lock` is held while a request reads the last ranking, and while a start of Rank empties it. So nobody gets a part of each. No other lock is taken while it is held.
+- `_marks_lock` is held while Cull reads the marks and publishes its list, and while a request saves a mark and shows it. So a mark is either in the list that Cull publishes, or changes that list. While it is held, the saved data is used, which has locks of its own, but no other lock of the page is taken. Cull publishes at most twice a second and at its end, so a mark normally waits for one list at most.
 
 ## Levels of `curator/`
 
