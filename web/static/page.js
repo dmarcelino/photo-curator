@@ -296,6 +296,8 @@ function showChanged(names){
   fillControls();
   if(top&&!has('topn'))top.value=typed;      // it can be empty while the user types another number
   if(has('type')&&currentStep==='cull'){setupFilterBar();if(photos.length)renderCullStep(photos);}
+  // Also if the page has asked for the people but not shown them yet.
+  if(has('alike')&&currentStep==='people'&&(peopleShown||folder&&folder===peopleFolder))loadPeople();
   if(has('people_coverage')&&currentStep==='rank'){document.getElementById('coverageProblem').innerHTML='';checkCoverage();}
   if(has('suggest_crops','suggest_brighter')&&currentStep==='finish'){
     ['crops','brighter'].forEach(kind=>{document.getElementById(kind+'Problem').innerHTML='';});

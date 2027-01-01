@@ -1,4 +1,4 @@
-"""The page in a real browser: six scenarios in Chromium, which run the page's script.
+"""The page in a real browser: seven scenarios in Chromium, which run the page's script.
 
 Not part of the normal tests. pytest only collects files named test_… by itself, so this one has
 to be named. It needs Python 3.10 or newer. Once, to install the browser:
@@ -588,6 +588,29 @@ def test_a_file_type_that_the_photos_do_not_have(started):
             expect(chosen).to_have_text('All types')
             window.shows_photos()
             assert app.options()['type'] == held
+
+
+def test_people_follow_what_another_window_changed(started):
+    with started() as app:
+        window = app.open_window()
+        page, held = window.page, []
+        window.open_step('people')
+        window.start()
+        expect(page.locator('.people')).to_be_visible()
+        window.is_ready()
+
+        # An answer that comes while People is shown, here to a change in Rank.
+        window.open_step('rank')
+        page.route('**/api/weights', held.append)
+        with page.expect_request('**/api/weights'):
+            page.fill('#topn', '12')
+        with page.expect_response('**/api/people?*'):
+            window.open_step('people')
+        highest = page.locator('#alike').get_attribute('max')
+        app.set(alike=float(highest))
+        with page.expect_response(f'**/api/people?alike={highest}'):
+            held[0].continue_()
+        expect(page.locator('#alike')).to_have_value(highest)
 
 
 def test_god_mode_stops_after_a_failure(started):

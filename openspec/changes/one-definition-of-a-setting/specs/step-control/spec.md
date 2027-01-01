@@ -252,6 +252,10 @@ A request of the page that only asks for the selection, such as the one that ope
 - **WHEN** another window changed the weight of colour, and the user then moves the slider of sharpness in this window
 - **THEN** the app has both changes, and this window shows the other window's weight of colour
 
+#### Scenario: How alike, while People is shown
+- **WHEN** another window changed how alike faces must be, and a window that shows the people learns of it with the answer to a request
+- **THEN** the slider shows the other value, and the people are those for that value
+
 #### Scenario: Changed while the answer is on its way
 - **WHEN** the user changes TOP N, and changes it again before the answer to the first change is there
 - **THEN** the control keeps the second value, and the app gets it
