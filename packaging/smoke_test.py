@@ -5,7 +5,7 @@ photos.
 
     python packaging/smoke_test.py <archive or unpacked folder> [--install-people]
 
-Run it on the OS the bundle is for, with port 5014 free. It needs no network, and
+Run it on the OS the bundle is for, with port 5018 free. It needs no network, and
 the app gets none. With --install-people, it also installs what People needs, like
 the button on the page does, and runs People. That downloads 39 MB.
 """
@@ -25,7 +25,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-PORT = 5014
+PORT = 5018
 URL = f'http://127.0.0.1:{PORT}'
 TIMEOUT = 180
 TESTS = Path(__file__).resolve().parent.parent / 'tests'

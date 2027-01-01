@@ -28,7 +28,7 @@ This file only starts the app. Its routes are in web/app.py, the page's markup i
 web/templates/page.html, and its styles and its script are in web/static/.
 
 Uses cv2, numpy, Pillow and Flask, and for RAW and HEIC photos rawpy and pillow-heif.
-Offline, except for that download. Port 5014.
+Offline, except for that download. Port 5018.
 """
 
 from curator import paths

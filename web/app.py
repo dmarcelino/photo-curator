@@ -33,14 +33,17 @@ mimetypes.add_type('text/javascript', '.js')
 mimetypes.add_type('text/css', '.css')
 
 # macOS reserves port 5000 for the AirPlay Receiver (returns HTTP 403).
-# Default to 5014 ('50mm f/1.4'). Override with PHOTOCURATOR_PORT if needed.
-PORT = int(os.environ.get('PHOTOCURATOR_PORT', '5014'))
+# Default to 5018 ('50mm f/1.8'). Override with PHOTOCURATOR_PORT if needed.
+PORT = int(os.environ.get('PHOTOCURATOR_PORT', '5018'))
 
-# Addresses we accept in the headers Host and Origin. A DNS-rebinding attacker's
-# page reaches us with the attacker's domain in the Host header, not one of these,
-# so it's rejected.
-_ALLOWED_HOSTS = {f'127.0.0.1:{PORT}', f'localhost:{PORT}',
-                  '127.0.0.1', 'localhost'}
+# Addresses we accept in the header Host. A DNS-rebinding attacker's page reaches us
+# with the attacker's domain in the Host header, not one of these, so it's rejected.
+_OWN_PAGE = {f'127.0.0.1:{PORT}', f'localhost:{PORT}'}
+_ALLOWED_HOSTS = _OWN_PAGE | {'127.0.0.1', 'localhost'}
+# Addresses we accept in the header Origin: only our own page. A browser leaves out the
+# port there if it is 80, so an address without a port is another program's page,
+# unless the app itself has port 80.
+_ALLOWED_ORIGINS = _ALLOWED_HOSTS if PORT == 80 else _OWN_PAGE
 
 
 @app.before_request
@@ -51,16 +54,15 @@ def _guard_request():
     computer, can make the browser fire requests at 127.0.0.1, but it cannot
     forge the Host header (the browser sets it from the rebound hostname) nor
     the Origin. We reject anything whose Host isn't our loopback address, or
-    whose Origin, if there is one, isn't http:// and one of the same addresses.
-    One of them has no port, so a page on port 80 of this computer is accepted."""
+    whose Origin, if there is one, isn't http:// and our address with our port."""
     host = (request.host or '').lower()
     if host not in _ALLOWED_HOSTS:
         abort(403)
     origin = request.headers.get('Origin')
-    # Such as http://127.0.0.1:5014. It has no path, and `null` has neither scheme nor address.
+    # Such as http://127.0.0.1:5018. It has no path, and `null` has neither scheme nor address.
     if origin:
         scheme, _, address = origin.lower().partition('://')
-        if scheme != 'http' or address not in _ALLOWED_HOSTS:
+        if scheme != 'http' or address not in _ALLOWED_ORIGINS:
             abort(403)
 
 

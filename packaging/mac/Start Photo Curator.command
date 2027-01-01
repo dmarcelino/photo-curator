@@ -2,7 +2,7 @@
 # Photo Curator v@VERSION@ — visible launcher with an ASCII photographer boot animation.
 clear
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT=5014
+PORT=5018
 URL="http://127.0.0.1:$PORT"
 xattr -dr com.apple.quarantine "$DIR" 2>/dev/null
 

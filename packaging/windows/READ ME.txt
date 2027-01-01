@@ -5,7 +5,7 @@ TO START:
    fine). Keep the folder together - don't move files out of it.
 2. Double-click  "Start Photo Curator.bat"
 3. A console window opens showing progress, then your browser opens at
-   http://127.0.0.1:5014
+   http://127.0.0.1:5018
 
    Windows SmartScreen may show "Windows protected your PC" the first time.
    Click "More info" -> "Run anyway". Nothing is installed and nothing
@@ -61,8 +61,8 @@ NOTES:
 - Photos are measured once. The results and the tiers you set by hand are in
   %LOCALAPPDATA%\Photo Curator.
   Delete that folder to start afresh. It has no copies of photos.
-- Uses port 5014 (50mm f/1.4). If something else already uses that port,
-  edit the line  set "PHOTOCURATOR_PORT=5014"  in the .bat file.
+- Uses port 5018 (50mm f/1.8). If something else already uses that port,
+  edit the line  set "PHOTOCURATOR_PORT=5018"  in the .bat file.
 - "Choose folder" opens the standard Windows folder picker.
 - SD cards are detected by scanning drive letters for a DCIM folder.
 - Requires 64-bit Windows 10 or 11 on an Intel/AMD CPU. (ARM Windows

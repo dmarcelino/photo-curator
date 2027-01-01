@@ -7,7 +7,7 @@ TO START:
    (Or double-click it, if your file manager is set to run executables.)
    If it isn't executable yet:  chmod +x start-photo-curator.sh
 3. The terminal shows progress and your browser opens automatically at
-   http://127.0.0.1:5014
+   http://127.0.0.1:5018
 
 TO QUIT:
 Press Ctrl-C in the terminal, or close the window.
@@ -66,5 +66,5 @@ NOTES:
 - Photos are measured once. The results and the tiers you set by hand are in
   ~/.local/share/photo-curator.
   Delete that folder to start afresh. It has no copies of photos.
-- Uses port 5014 (50mm f/1.4). If something else already has that port,
+- Uses port 5018 (50mm f/1.8). If something else already has that port,
   set PHOTOCURATOR_PORT before starting.
