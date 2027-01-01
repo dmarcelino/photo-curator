@@ -63,8 +63,8 @@ from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_pre
 from curator.measure import CHANGED
 from curator.models import IncludedError, ModelError
 from curator.people import everyone, without_ignored
-from curator.pipeline import (SETTINGS, Analysis, changed, defaults, limits_of, to_apply,
-                              with_everyone)
+from curator.pipeline import (SETTINGS, Analysis, changed, defaults, described, limits_of,
+                              to_apply, with_everyone)
 from curator.store import (TIERS, Photo, StoreError, damaged_files, delete_measured, notice,
                            open_store)
 from curator.workers import Stopped
@@ -1640,12 +1640,10 @@ def crop_file(photo, box, how=None, size=1600):
 # --------------------------------------------------------------------------- #
 @app.route('/')
 def index():
-    entry = faces.CURRENT
     return render_template(
         'page.html', profiles=[asdict(p) for p in PROFILES.values()],
-        downloads=export.downloads_folder().name,
-        people={'alike': entry.alike, 'min': entry.alike_range[0], 'max': entry.alike_range[1],
-                'smallest': entry.smallest})
+        downloads=export.downloads_folder().name, settings=described(),
+        people={'smallest': faces.CURRENT.smallest})
 
 
 @app.route('/api/state')

@@ -18,6 +18,7 @@ if the console shows an error, if a request fails that `expected` doesn't name, 
 another computer, which is refused. It then keeps a picture of each window, what happened in it
 and the log of the app, and says where."""
 
+import json
 import multiprocessing
 import os
 import re
@@ -205,8 +206,9 @@ class Window:
     # What a user does and sees.
 
     def reload(self, *asked):
-        """The page asks for the shortcuts again and again, and while a step runs for its progress,
-        which `asked` names. A reload can cut such a request off."""
+        """The page asks for the shortcuts again and again. `asked` names what else it can be asking
+        for: the progress of a step that runs, and the dates of a step that was just opened. A
+        reload can cut such a request off."""
         before = self.expected
         self.expected = before | {(path, CUT_OFF) for path in ('/api/shortcuts', *asked)}
         self.page.reload()
@@ -227,6 +229,11 @@ class Window:
 
     def shows_step(self, step):
         expect(self.page.locator('.step.active')).to_have_attribute('data-step', step)
+
+    def choose_type(self, name):
+        with self.page.expect_response('**/api/weights'):
+            self.page.click(f'.chip[data-t={name}]')
+        expect(self.page.locator('.chip[data-t].active')).to_have_attribute('data-t', name)
 
     def set_top(self, n):
         with self.page.expect_response('**/api/weights'):
@@ -271,6 +278,19 @@ class Window:
         self.says('God mode complete')
         self.shows_step('finish')
         self.shows_photos()
+
+
+def with_other_settings(route):
+    """Answer with the page of the app, but with other defaults and limits in it."""
+    def changed(match):
+        settings = json.loads(match[1])
+        settings['strictness'] = {'default': 1.2, 'min': 0.7, 'max': 1.5}
+        settings['rescue']['default'], settings['topn']['default'] = False, 7
+        return f'const SETTINGS={json.dumps(settings)};'
+    answer = route.fetch()
+    body, count = re.subn(r'const SETTINGS=(.*);', changed, answer.text())
+    assert count == 1
+    route.fulfill(response=answer, body=body)
 
 
 # --------------------------------------------------------------------------- #
@@ -325,25 +345,51 @@ def test_from_the_settings_to_the_export(started):
 
         page.fill('#opt', '1.3')
         page.uncheck('#cRescue')
+        window.choose_type('raw')
         window.open_step('dedup')
         page.fill('#opt', '0.9')
+        with page.expect_response('**/api/weights'):
+            page.select_option('#pairMode', 'raw')
         window.open_step('rank')
-        page.fill('#topn', '12')
-        window.open_step('cull')
-        expect(page.locator('#opt')).to_have_value('1.3')
-        expect(page.locator('#optVal')).to_have_text('1.30')
-        expect(page.locator('#cRescue')).not_to_be_checked()
-        expect(page.locator('#cAdaptive')).to_be_checked()
+        window.set_top(12)
+        for reloaded in False, True:         # no step was started
+            if reloaded:
+                window.reload('/api/ranges')
+            window.open_step('cull')
+            expect(page.locator('#opt')).to_have_value('1.3')
+            expect(page.locator('#optVal')).to_have_text('1.30')
+            expect(page.locator('#cRescue')).not_to_be_checked()
+            expect(page.locator('#cAdaptive')).to_be_checked()
+            expect(page.locator('.chip[data-t].active')).to_have_text('RAW only')
+            window.open_step('dedup')
+            expect(page.locator('#opt')).to_have_value('0.9')
+            expect(page.locator('#pairMode')).to_have_value('raw')
+            window.open_step('rank')
+            expect(page.locator('#topn')).to_have_value('12')
 
+        window.open_step('cull')
+        window.choose(app.photos)
+        window.choose_type('jpg')            # none of the photos is a RAW file
         window.open_step('finish')
         page.check('#suggestCrops')
         window.run_god_mode()
         steps = [(path, sent) for path, sent in window.sent if path.startswith('/api/run/')]
         assert [path for path, _ in steps] == [
             f'/api/run/{step}' for step in ('cull', 'dedup', 'rank', 'finish')]
-        cull, dedup = steps[0][1], steps[1][1]
-        assert (cull['strictness'], cull['adaptive'], cull['rescue']) == (1.3, True, False)
-        assert dedup['similarity'] == 0.9
+        for _, sent in steps:                # whatever the step uses of it
+            assert (sent['strictness'], sent['adaptive'], sent['rescue'], sent['similarity'],
+                    sent['type'], sent['pairs']) == (1.3, True, False, 0.9, 'jpg', 'raw')
+
+        # The answer to a change in Cull has the ranking, which isn't shown there.
+        window.open_step('cull')
+        culled = window.names()
+        with page.expect_response('**/api/weights'):
+            page.fill('#opt', '1.25')
+        page.evaluate('selecting')           # until the page has used the answer
+        window.shows_step('cull')
+        expect(page.locator('#gallery .photo-name')).to_have_text(culled)
+        window.open_step('finish')
+        window.shows_photos()
 
         page.click('#cropReview')
         page.wait_for_function(              # the pictures move the buttons when they arrive
@@ -381,8 +427,18 @@ def test_from_the_settings_to_the_export(started):
         waiting, already_sent = [], len(window.sent)
         page.route('**/api/state', lambda route: route.continue_() if waiting
                    else waiting.append(route))
+        # Until then it shows the defaults of the app, here with other numbers than the real ones.
+        page.route(f'{app.url}/', with_other_settings)
         with page.expect_request('**/api/state'):
             window.reload()
+        page.unroute(f'{app.url}/')
+        expect(page.locator('#opt')).to_have_attribute('min', '0.7')
+        expect(page.locator('#opt')).to_have_attribute('max', '1.5')
+        expect(page.locator('#opt')).to_have_value('1.2')
+        expect(page.locator('#optVal')).to_have_text('1.20')
+        expect(page.locator('#cRescue')).not_to_be_checked()
+        window.open_step('rank')
+        expect(page.locator('#topn')).to_have_value('7')
         window.open_step('finish')
         page.check('#suggestBrighter')
         with page.expect_response('**/api/weights'):

@@ -35,11 +35,16 @@ let lastRankSig='', lastStep=null, weightTimer=null, removedCount=0;
 const CATS=[['aesthetic','Aesthetic'],['composition','Composition'],['technical','Technical'],['sharpness','Sharpness'],['color','Color']];
 const catColor=(i,n)=>`hsl(${Math.round(i*360/(n||CATS.length))},80%,62%)`;
 const CATCOLORS=CATS.map((_,i)=>catColor(i,CATS.length));
-const DEFAULTS={aesthetic:30,composition:22,technical:20,sharpness:16,color:12};
-let weights={...DEFAULTS};
-let topn=50, peopleCoverage=false, suggestCrops=false, suggestBrighter=false, rankedFolder=null;   // rankedFolder: what Rank finished with
-let strictness, adaptive, rescue, similarity;   // renderSettings() takes the defaults from the controls
-let alike=PEOPLE.alike, alikeTimer=null, peopleRequest=0, peopleShown=false;
+/* The settings. SETTINGS has the default of each one, and its limits or choices, by its name in a
+   request. The defaults count until the page has what the app holds. */
+let strictness, adaptive, rescue, similarity, cullType, pairMode, weights, topn, peopleCoverage, suggestCrops, suggestBrighter, alike;
+const defaultOf=name=>SETTINGS[name].default, defaultWeights=()=>({...defaultOf('weights')});
+const limits=name=>`min="${SETTINGS[name].min}" max="${SETTINGS[name].max}"`;
+const useOptions=those=>{({strictness,adaptive,rescue,similarity,type:cullType,pairs:pairMode,weights,topn,people_coverage:peopleCoverage,
+  suggest_crops:suggestCrops,suggest_brighter:suggestBrighter,alike}=those);};
+useOptions({...Object.fromEntries(Object.keys(SETTINGS).map(name=>[name,defaultOf(name)])),weights:defaultWeights()});
+let rankedFolder=null;   // what Rank finished with
+let alikeTimer=null, peopleRequest=0, peopleShown=false;
 let peopleFolder=null;   // whose faces are all known, from People or from Rank
 let runFolder=null, runCoverage=false;   // of the step that runs: both can change meanwhile
 let culled=[], culledFolder=null;        // what Cull showed last, to go back to it
@@ -174,14 +179,14 @@ function showUsedDates(){
    keeps it from doing so: each control here, those of the dates and the folder field have to show
    what the script has in its variables. */
 function settingsHTML(step){
-  if(step==='cull') return `<div id="dateBox"></div><div class="wgroup"><label>Strictness <b id="optVal">1.00</b></label>
-      <input type="range" id="opt" min="0.6" max="1.6" step="0.05" value="1.0" autocomplete="off">
+  if(step==='cull') return `<div id="dateBox"></div><div class="wgroup"><label>Strictness <b id="optVal"></b></label>
+      <input type="range" id="opt" ${limits('strictness')} step="0.05" autocomplete="off">
       <div class="slider-value">Lower = keep more · higher = stricter</div></div>
-      <label class="check"><input type="checkbox" id="cAdaptive" checked autocomplete="off"> Adaptive thresholds (per folder)</label>
-      <label class="check" style="margin-top:6px"><input type="checkbox" id="cRescue" checked autocomplete="off"> Quality rescue (protect soft but well-composed)</label>`;
+      <label class="check"><input type="checkbox" id="cAdaptive" autocomplete="off"> Adaptive thresholds (per folder)</label>
+      <label class="check" style="margin-top:6px"><input type="checkbox" id="cRescue" autocomplete="off"> Quality rescue (protect soft but well-composed)</label>`;
   if(step==='dedup') return `<div class="wgroup"><label>Similarity threshold</label>
-      <input type="range" id="opt" min="0.5" max="0.95" step="0.05" value="0.8" autocomplete="off">
-      <div class="slider-value">Group when similarity ≥ <b id="optVal">0.80</b> · lower = more aggressive</div></div>
+      <input type="range" id="opt" ${limits('similarity')} step="0.05" autocomplete="off">
+      <div class="slider-value">Group when similarity ≥ <b id="optVal"></b> · lower = more aggressive</div></div>
       <div class="wgroup" style="margin-top:10px"><label>RAW+JPG pairs (same frame)</label>
       <select id="pairMode" autocomplete="off">
         <option value="both">Keep both</option>
@@ -190,7 +195,7 @@ function settingsHTML(step){
       </select>
       <div class="slider-value">Same-name pairs (IMG_0001.CR2 + .JPG) collapse to one before dedup</div></div>`;
   if(step==='people') return `<div class="wgroup"><label for="alike">How alike faces must be <b id="alikeVal">${alike.toFixed(2)}</b></label>
-      <input type="range" id="alike" min="${PEOPLE.min}" max="${PEOPLE.max}" step="0.01" value="${alike}" autocomplete="off">
+      <input type="range" id="alike" ${limits('alike')} step="0.01" value="${alike}" autocomplete="off">
       <div class="slider-value">Lower = different people can become one · higher = one person can appear as two</div></div>
       <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, or in the dates you selected in Cull, also at blurry ones and duplicates. Changes nothing in the other steps, unless People Coverage is on in Rank: then this slider and the people you ignore also change the selection.</div>
       <div id="faceData" style="margin-top:14px"></div>`;
@@ -204,7 +209,7 @@ function settingsHTML(step){
   return `<div class="sidebar-title" style="margin-bottom:4px">⚖️ Scoring weights</div>
     <div class="panel-box" id="weightPanel"></div>
     <button class="btn-ghost" id="resetWeights" style="margin-top:8px">↺ Recommended defaults</button>
-    <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" min="1" max="500" value="50" autocomplete="off"></div>
+    <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" ${limits('topn')} autocomplete="off"></div>
     <label class="check"><input type="checkbox" id="peopleCoverage" aria-describedby="coverageHelp" autocomplete="off"> People Coverage: show everyone</label>
     <div class="slider-value" id="coverageHelp" style="margin-top:4px">Selects photos so that everyone who is recognised appears, twice if possible. You can ignore people in the People tab. Run Dedup first, so that similar photos count once. Needs people recognition.</div>
     <div class="notice" id="coverageProblem"></div>`;
@@ -212,7 +217,7 @@ function settingsHTML(step){
 function renderWeights(){
   const wp=document.getElementById('weightPanel'); if(!wp)return;
   wp.innerHTML=CATS.map(([k,lab])=>`<div class="wgroup"><label>${lab} <b id="wv_${k}">${weights[k]}</b></label>
-     <input type="range" min="0" max="50" value="${weights[k]}" id="w_${k}" autocomplete="off"></div>`).join('');
+     <input type="range" ${limits('weights')} value="${weights[k]}" id="w_${k}" autocomplete="off"></div>`).join('');
   CATS.forEach(([k])=>{const el=document.getElementById('w_'+k);
     el.oninput=()=>{weights[k]=parseInt(el.value);changedHere.add(k);document.getElementById('wv_'+k).textContent=el.value;scheduleReweight();};});
 }
@@ -221,14 +226,15 @@ function scheduleReweight(){clearTimeout(weightTimer);weightTimer=setTimeout(sel
    page asks for it whenever one of them is opened. */
 const showsRanking=step=>step==='rank'||step==='finish';
 const isRanked=()=>!!folder&&folder===rankedFolder;
-/* Everything that changes the selection without measuring anything. Resolves to whether
-   the app has it. */
+/* After a change of any setting, and for what changes the selection without measuring anything.
+   Resolves to whether the app has it. */
 let selectRequest=0, selecting=Promise.resolve(false);      // nothing was sent yet
 /* Sent with every request that needs it, because an earlier one can still be on its way. */
-const chosenOptions=()=>({weights,topn,people_coverage:peopleCoverage,suggest_crops:suggestCrops,suggest_brighter:suggestBrighter,alike});
+const chosenOptions=()=>({strictness,adaptive,rescue,similarity,type:cullType,pairs:pairMode,weights,topn,people_coverage:peopleCoverage,
+  suggest_crops:suggestCrops,suggest_brighter:suggestBrighter,alike});
 function selectAgain(){
   clearTimeout(weightTimer);weightTimer=null;
-  const n=++selectRequest,failure="The selection couldn't be updated. Is Photo Curator still running?";
+  const n=++selectRequest,failure=showsRanking(currentStep)?"The selection couldn't be updated. Is Photo Curator still running?":NOT_SAVED;
   let sent=[];
   return selecting=hasOptions().then(has=>{
       if(!has)return {status:0,d:{error:failure}};
@@ -266,9 +272,10 @@ const hasOptions=async()=>optionsKnown||!!await readOptions();
 function takeState(held){
   const mine=chosenOptions(),now={...mine,...held.options,weights:{...weights,...held.options.weights}};
   changedHere.forEach(name=>{if(name in mine)now[name]=mine[name];else now.weights[name]=weights[name];});
-  ({weights,topn,people_coverage:peopleCoverage,suggest_crops:suggestCrops,suggest_brighter:suggestBrighter,alike}=now);
+  useOptions(now);
   optionsKnown=true;rankedFolder=held.ranked_folder;
   renderSettings();showStartBtn();
+  if(currentStep==='cull'){setupFilterBar();if(photos.length)renderCullStep(photos);}
 }
 /* When a step ends that this page only followed: another window can have changed an option since. */
 async function takeStateAgain(){
@@ -392,30 +399,31 @@ function renderSettings(){
   renderDates();
   const opt=document.getElementById('opt'),val=document.getElementById('optVal');
   if(opt){
-    const set=currentStep==='cull'?strictness:similarity;
-    if(set!==undefined)opt.value=set;
-    const keep=()=>{const n=parseFloat(opt.value);if(currentStep==='cull')strictness=n;else similarity=n;val.textContent=n.toFixed(2);};
-    keep();opt.oninput=keep;}
+    const show=n=>{val.textContent=n.toFixed(2);};
+    opt.value=currentStep==='cull'?strictness:similarity;show(parseFloat(opt.value));
+    opt.oninput=()=>{const n=parseFloat(opt.value);show(n);
+      if(currentStep==='cull'){strictness=n;changedHere.add('strictness');}else{similarity=n;changedHere.add('similarity');}
+      scheduleReweight();};}
   if(currentStep==='cull'){
     const ad=document.getElementById('cAdaptive'),rs=document.getElementById('cRescue');
-    if(adaptive!==undefined){ad.checked=adaptive;rs.checked=rescue;}
-    const keep=()=>{adaptive=ad.checked;rescue=rs.checked;};
-    keep();ad.onchange=rs.onchange=keep;}
+    ad.checked=adaptive;rs.checked=rescue;
+    ad.onchange=()=>{adaptive=ad.checked;changedHere.add('adaptive');selectAgain();};
+    rs.onchange=()=>{rescue=rs.checked;changedHere.add('rescue');selectAgain();};}
   const pm=document.getElementById('pairMode');
-  if(pm){pm.value=pairMode;pm.onchange=()=>{pairMode=pm.value;};}
+  if(pm){pm.value=pairMode;pm.onchange=()=>{pairMode=pm.value;changedHere.add('pairs');selectAgain();};}
   const al=document.getElementById('alike');
   if(al)al.oninput=()=>{alike=parseFloat(al.value);changedHere.add('alike');document.getElementById('alikeVal').textContent=alike.toFixed(2);
-    clearTimeout(alikeTimer);if(peopleShown)alikeTimer=setTimeout(loadPeople,140);};
+    scheduleReweight();clearTimeout(alikeTimer);if(peopleShown)alikeTimer=setTimeout(loadPeople,140);};
   if(currentStep==='rank'){renderWeights();
     const tn=document.getElementById('topn'),pc=document.getElementById('peopleCoverage');
     tn.value=topn;
-    tn.oninput=()=>{const n=Number(tn.value);if(Number.isInteger(n)&&n>=1&&n<=500){topn=n;changedHere.add('topn');scheduleReweight();}};
-    tn.onchange=()=>{tn.value=topn;};      // what isn't a number from 1 to 500 doesn't count
+    tn.oninput=()=>{const n=Number(tn.value);if(Number.isInteger(n)&&n>=SETTINGS.topn.min&&n<=SETTINGS.topn.max){topn=n;changedHere.add('topn');scheduleReweight();}};
+    tn.onchange=()=>{tn.value=topn;};      // what isn't a number within the limits doesn't count
     pc.checked=peopleCoverage;
     pc.onchange=()=>{peopleCoverage=pc.checked;changedHere.add('people_coverage');document.getElementById('coverageProblem').innerHTML='';
       checkCoverage();selectAgain();};
     checkCoverage();
-    const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights={...DEFAULTS};CATS.forEach(([k])=>changedHere.add(k));renderWeights();scheduleReweight();};}
+    const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights=defaultWeights();CATS.forEach(([k])=>changedHere.add(k));renderWeights();scheduleReweight();};}
   if(currentStep==='people')offerDeletingFaces();
   if(currentStep==='finish'){
     const sc=document.getElementById('suggestCrops'),sb=document.getElementById('suggestBrighter');
@@ -466,7 +474,7 @@ document.querySelectorAll('.step').forEach(t=>t.onclick=()=>{
 renderSettings();
 
 /* cull filter chips */
-let cullFilter='all', cullType='all', pairMode='both', lastFmtSig='';
+let cullFilter='all', lastFmtSig='';
 function setupFilterBar(){
   const bar=document.getElementById('filterBar');
   if(currentStep==='cull'){
@@ -477,7 +485,10 @@ function setupFilterBar(){
     const types=[['all','All types'],['raw','RAW only'],['jpg','JPG only'],
       ...(hasHeic?[['heic','HEIC only']]:[]),
       ...(rawFmts.length>1?rawFmts.map(f=>['ext:'+f.toLowerCase(),f+' only']):[])];
-    if(!types.some(([k])=>k===cullType))cullType='all';
+    if(!types.some(([k])=>k===cullType)){
+      // Which formats there are is only known with photos. Until then, the one that the app holds stays.
+      if(photos.length){cullType='all';changedHere.add('type');}
+      else types.push([cullType,cullType.replace('ext:','').toUpperCase()+' only']);}
     bar.style.display='flex';
     bar.innerHTML=opts.map(([k,l])=>`<button class="chip${k===cullFilter?' active':''}" data-f="${k}">${l}</button>`).join('')
       +`<span class="chip-sep"></span>`
@@ -487,7 +498,7 @@ function setupFilterBar(){
       renderCullStep(photos);});
     bar.querySelectorAll('.chip[data-t]').forEach(c=>c.onclick=()=>{cullType=c.dataset.t;
       bar.querySelectorAll('.chip[data-t]').forEach(x=>x.classList.toggle('active',x.dataset.t===cullType));
-      renderCullStep(photos);});
+      changedHere.add('type');selectAgain();renderCullStep(photos);});
     return;
   }
   // In Finish, renderRanking() shows them together with the photos. Each one is a switch.
@@ -574,8 +585,7 @@ function startStep(step){
   ask('/api/run/'+step,{limit:null,
     // No connection, or an error in the app, whose answer is not JSON.
     failure:`${godMode?'God Mode stopped, because ':''}${stepName(step)} couldn't be started. Is Photo Curator still running?`,
-    body:{folder,strictness,adaptive,rescue,similarity,type:cullType,pairs:pairMode,
-      ...selectedRange(),...chosenOptions()}})
+    body:{folder,...selectedRange(),...chosenOptions()}})
     .then(async({status,d})=>{
       if(!status&&stopWanted){               // the app can have taken the start all the same
         const held=await readState();

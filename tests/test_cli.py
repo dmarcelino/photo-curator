@@ -1,5 +1,6 @@
 """The command line: the same result as the page, for people and for scripts."""
 
+import dataclasses
 import json
 import logging
 import os
@@ -17,10 +18,10 @@ import pytest
 from helpers import blurred, raw_photo, save, scene, selected, wait_until
 
 import curator
-from curator import cli, export, images, measure, store
+from curator import cli, export, images, measure, pipeline, store
 from curator.folders import folder_problem
 from curator.paths import data_folder
-from curator.pipeline import DEFAULT_WEIGHTS, Settings, limits_of
+from curator.pipeline import DEFAULT_WEIGHTS, Settings
 from curator.store import open_store
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -109,26 +110,32 @@ def test_marks_from_the_page_count(folder, cull, client, as_json):
     assert (photo['reason'], photo['tier'], photo['marked']) == ('blurry', 'blurry', True)
 
 
-def test_the_defaults_and_ranges_are_those_of_the_page():
+def test_the_page_has_the_definition_of_the_app(tmp_path, client, command, monkeypatch):
+    def on_the_page():
+        html = client.get('/').get_data(as_text=True)
+        return json.loads(re.search(r'const SETTINGS=(.*);', html)[1])
+    assert on_the_page() == json.loads(json.dumps(pipeline.described()))
+    monkeypatch.setitem(pipeline.SETTINGS, 'top', dataclasses.replace(
+        pipeline.SETTINGS['top'], limits=(1, 7)))
+    assert on_the_page()['topn'] == {'default': 50, 'min': 1, 'max': 7}
+    assert client.post('/api/weights', json={'topn': 8}).status_code == 400
+    assert client.post('/api/weights', json={'topn': 7}).status_code == 200
+    assert command('run', tmp_path, '--top', 8)[0] == 2
+
+
+def test_the_page_has_no_copy_of_the_definition():
+    """What a wrong default in a variable of the script does is in browser_smoke.py."""
     html = ''.join((ROOT / 'web' / file).read_text(encoding='utf-8')
                    for file in ('templates/page.html', 'static/page.js'))
-    (strictness, similarity) = re.findall(
-        r'id="opt" min="([\d.]+)" max="([\d.]+)" step="[\d.]+" value="([\d.]+)"', html)
-    (top,) = re.findall(r'id="topn" min="(\d+)" max="(\d+)" value="(\d+)"', html)
-    default = Settings()
-    assert [float(v) for v in strictness] == [*limits_of('strictness'), default.strictness]
-    assert [float(v) for v in similarity] == [*limits_of('similarity'), default.similarity]
-    assert [int(v) for v in top] == [*limits_of('top'), default.top]
-    assert re.findall(r'type="range" min="(\d+)" max="(\d+)" value="\$\{weights',
-                      html) == [tuple(map(str, limits_of('weights')))]
-    for box, value in (('cAdaptive', default.adaptive), ('cRescue', default.rescue)):
-        (tag,) = re.findall(rf'<input[^>]*id="{box}"[^>]*>', html)
-        assert ('checked' in tag) == value
-    for name, value in (('cullType', default.type), ('pairMode', default.pairs)):
-        assert re.search(rf"\b{name}='{value}'", html)
-    (page_weights,) = re.findall(r'const DEFAULTS=\{(.*?)\};', html)
-    assert {k: int(v) for k, v in re.findall(r'(\w+):(\d+)', page_weights)} == DEFAULT_WEIGHTS
-    assert next(iter(export.PROFILES)) == default.profile
+    controls = [(re.search(r'id="(.*?)"', tag)[1], tag) for tag in re.findall(r'<input[^>]*>', html)]
+    assert {'opt', 'topn', 'w_${k}', 'alike', 'cAdaptive', 'cRescue'} <= {c for c, _ in controls}
+    for name, tag in controls:
+        if name != '${id}':                  # the two for the dates, which count sessions
+            assert not re.search(r'\b(min|max|value)="[\d.]|\schecked\b', tag), tag
+    assert 'DEFAULTS' not in html
+    (pairs,) = re.findall(r'<select id="pairMode".*?</select>', html, re.DOTALL)
+    assert tuple(re.findall(r'<option value="(\w+)"', pairs)) == pipeline.SETTINGS['pairs'].choices
+    assert next(iter(export.PROFILES)) == Settings().profile
     assert f'<title>Photo Curator v{curator.__version__}</title>' in html
 
 
