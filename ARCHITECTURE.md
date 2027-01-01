@@ -128,6 +128,6 @@ Two places are higher than one would expect:
 [parallel-analysis]: openspec/changes/archive/2026-12-28-parallel-analysis/design.md
 [people-coverage]: openspec/changes/archive/2026-12-28-people-coverage/design.md
 [read-only-originals]: openspec/changes/archive/2026-12-27-read-only-originals-and-export-profiles/design.md
-[results-record-settings]: openspec/changes/results-record-their-settings/design.md
+[results-record-settings]: openspec/changes/archive/2027-01-01-results-record-their-settings/design.md
 [shared-analysis-core]: openspec/changes/archive/2026-12-28-shared-analysis-core/design.md
 [suggest-crops]: openspec/changes/archive/2026-12-29-suggest-crops/design.md
