@@ -156,8 +156,8 @@ def test_crops_change_nothing_and_do_not_say_where_people_are(folder, output, cu
 
     exported = [p for p in output.rglob('*') if p.is_file()]
     assert len(exported) == 8
-    whole = [app.open_image_pil(p['path']).size for p in photos]
-    jpegs = [app.open_image_pil(p).size for p in sorted(output.glob('*WhatsApp*/*'))]
+    whole = [images.open_image_pil(p['path']).size for p in photos]
+    jpegs = [images.open_image_pil(p).size for p in sorted(output.glob('*WhatsApp*/*'))]
     assert jpegs[1:] == whole[1:] and max(jpegs[0]) < max(whole[0])
     for original in output.glob('*Original*/*'):
         assert original.read_bytes() == (folder / original.name.split('_', 1)[1]).read_bytes()

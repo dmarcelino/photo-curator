@@ -18,6 +18,7 @@ from curator import faces, images, models, paths, store as saved_data
 from curator.paths import data_folder
 from curator.pipeline import Analysis, Settings
 from curator.store import Store, StoreError, open_store
+from web import pictures
 
 
 @pytest.fixture
@@ -258,8 +259,8 @@ def test_a_rotated_photo_and_a_face_at_the_edge(tmp_path, client, model):
     ((0.45, 0.3, 0.1, 0.4), (340, 40, 120)), ((0, 0, 0.1, 0.3), (0, 0, 120)),
     ((0.9, 0.7, 0.1, 0.3), (680, 80, 120)), ((0, 0, 1, 1), (300, 0, 200)),
     ((0.5, 0.5, 0, 0), (400, 100, 1))], ids=['middle', 'top left', 'bottom right', 'all', 'tiny'])
-def test_the_square_around_a_face(app, box, expected):
-    assert app._around(box, 800, 200) == expected
+def test_the_square_around_a_face(box, expected):
+    assert pictures._around(box, 800, 200) == expected
 
 
 def test_what_is_not_served(folder, client, app, model, tmp_path):

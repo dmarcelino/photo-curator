@@ -41,6 +41,7 @@ LEVELS = {
 # What each module of `web/` may import from the others.
 WEB_IMPORTS = {
     '__init__': (),
+    'pictures': (),
     'system': (),
 }
 WITH_THE_ROUTES = 'app'                      # the only module that may know Flask

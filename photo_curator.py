@@ -33,32 +33,26 @@ Offline, except for that download. Port 5014.
 
 import os
 import time
-import hashlib
 import logging
 import mimetypes
 import threading
-import uuid
 from collections import deque
 from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
 from dataclasses import asdict, replace
 from functools import partial
-from urllib.parse import quote
 
 from flask import (Flask, render_template, request, jsonify, make_response, send_file,
                    abort)
-from PIL import Image, ImageOps
 
-from curator import (coverage, dates, decide, export, faces, folders, images, improvements,
-                     models, paths)
+from curator import coverage, dates, decide, export, faces, folders, improvements, models, paths
 from curator.brighter import a_little
 from curator.decide import weighted_overall
-from curator.export import PROFILES, dated_name, export_photos, output_problem, write_preview
+from curator.export import PROFILES, dated_name, export_photos, output_problem
 from curator.folders import (IMG_EXTS, fmt_of, folder_problem, ftype_label, list_images,
                              same_folder)
-from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview,
-                            open_image_pil)
+from curator.images import HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview
 from curator.measure import CHANGED
 from curator.models import IncludedError, ModelError
 from curator.people import everyone, without_ignored
@@ -67,7 +61,7 @@ from curator.pipeline import (SETTINGS, Analysis, changed, defaults, described, 
 from curator.store import (TIERS, Photo, StoreError, damaged_files, delete_measured, notice,
                            open_store)
 from curator.workers import Stopped
-from web import system
+from web import pictures, system
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -307,58 +301,6 @@ state = _initial_state()
 def reset_state():
     """Forget everything, as if the app had just started. Each test begins with this."""
     state.update(_initial_state())
-
-
-# --------------------------------------------------------------------------- #
-#  Helpers
-# --------------------------------------------------------------------------- #
-def _thumb_cache_path(image_path):
-    p = Path(image_path)
-    try:
-        mtime = p.stat().st_mtime
-    except OSError:
-        mtime = 0
-    # The trailing version tag invalidates old cached thumbnails when the
-    # thumbnail logic changes (v2 = EXIF orientation applied).
-    key = hashlib.md5(f"{image_path}:{mtime}:v2".encode()).hexdigest()
-    return paths.cache_folder() / f"{key}.jpg"
-
-
-def _write_whole(out, write):
-    """Let `write` make a file, and only then give it its name, so that no other request gets
-    half of it."""
-    part = out.with_name(f'{out.stem}_{uuid.uuid4().hex}.part')
-    try:
-        write(part)
-        os.replace(part, out)
-    finally:
-        part.unlink(missing_ok=True)
-
-
-def make_thumb_file(image_path, size=300):
-    out = _thumb_cache_path(image_path)
-    if out.exists():
-        return out
-    try:
-        img = open_image_pil(image_path)   # RAW-aware (uses embedded preview)
-        img.draft('RGB', (size * 2, size * 2))
-        # Honor the EXIF orientation flag so portrait photos aren't shown
-        # sideways in thumbnails (the full-size view already auto-rotates).
-        img = ImageOps.exif_transpose(img)
-        img = img.convert('RGB')
-        img.thumbnail((size, size), Image.Resampling.BILINEAR)
-        _write_whole(out, lambda part: img.save(part, format='JPEG', quality=80))
-        return out
-    except Exception as e:
-        logger.warning(f"thumb fail {image_path}: {e}")
-        return None
-
-
-def thumb_url(image_path):
-    # The &v tag busts the BROWSER's HTTP cache when thumbnail logic changes
-    # (v2 = EXIF orientation applied). Without it, the browser keeps serving the
-    # previously-cached (sideways) thumbnail for the same URL.
-    return '/api/thumb?path=' + quote(str(image_path)) + '&v=2'
 
 
 # --------------------------------------------------------------------------- #
@@ -713,7 +655,7 @@ def run_cull(folder, settings):
                     if tier != 'blurry':
                         kept.append(path)
                     badge, bt = _badge_for(tier, star)
-                    photos.append({'name': name, 'path': path, 'thumb': thumb_url(path),
+                    photos.append({'name': name, 'path': path, 'thumb': pictures.thumb_url(path),
                                    'score': f"{analysis.culled[name]['sharpness']:.0f}",
                                    'badge': badge, 'badgeType': bt, 'tier': tier,
                                    'raw': is_raw(path), 'fmt': fmt_of(path), 'heic': is_heif(path),
@@ -825,7 +767,8 @@ def run_dedup(folder, settings):
                 clusters = analysis.groups.clusters
                 shown = clusters if final else clusters[-GRID_CAP:]
                 s['photos'] = [
-                    {'name': c.best, 'path': path_of(c.best), 'thumb': thumb_url(path_of(c.best)),
+                    {'name': c.best, 'path': path_of(c.best),
+                     'thumb': pictures.thumb_url(path_of(c.best)),
                      'score': f"{c.sharpness:.0f}", 'group': len(c.members),
                      'badge': 'KEPT', 'badgeType': 'good', 'kept': True}
                     for c in reversed(shown)]   # most-recently-kept first
@@ -910,7 +853,7 @@ def build_topn(topn=None, settings=None):
     for rank, s in enumerate(top, 1):
         ov = weighted_overall(s, weights)
         out.append({
-            'name': s.filename, 'path': s.path, 'thumb': thumb_url(s.path),
+            'name': s.filename, 'path': s.path, 'thumb': pictures.thumb_url(s.path),
             **improvements_of(s.filename, settings), 'rank': rank, 'score': f"{ov:.1f}",
             'scores': {'composition': round(s.composition), 'technical': round(s.technical),
                        'sharpness': round(s.sharpness), 'color': round(s.color),
@@ -953,7 +896,7 @@ def who_appears(settings):
             f.number])
         photo, _ = known['found'][face.photo]
         return {'name': photo.name, 'path': str(photo.path),
-                'thumb': _face_url(photo, face.number), 'reason': reason}
+                'thumb': pictures._face_url(photo, face.number), 'reason': reason}
     return {'applied': True, 'people': result.people, 'covered': result.covered,
             'missing': [as_json(people[person], WHY_MISSING[reason])
                         for person, reason in sorted(result.missing.items())],
@@ -966,7 +909,8 @@ def improvements_of(name, settings):
     s = state['rank']
     result = {**crops_of(name, settings), **brighter_of(name, settings)}
     if name in s['crops'] or name in s['brighter']:
-        result['accepted_thumb'] = _crop_url(s['photos'][name], 'used', _used_box(name))
+        result['accepted_thumb'] = pictures._crop_url(s['photos'][name], 'used', _used_box(name),
+                                                      s['brighter'].get(name))
     return result
 
 
@@ -976,15 +920,17 @@ def brighter_of(name, settings):
     suggested = s['search']['brighter'].get(name) if settings.suggest_brighter else None
     if not accepted and not suggested:
         return {}
-    photo = s['photos'][name]
-    those = [{'kind': kind, 'image': _brighter_url(photo, kind, how), 'accepted': how == accepted}
+    photo, box = s['photos'][name], _used_box(name)
+    those = [{'kind': kind, 'image': pictures._brighter_url(photo, kind, box, how),
+              'accepted': how == accepted}
              for kind, how in _brighter_versions(suggested).items()]
     if accepted and not any(v['accepted'] for v in those):
         # From before the rules or the switch were changed. It stays as it is.
         those.append({'kind': 'accepted', 'accepted': True,
-                      'image': _brighter_url(photo, 'accepted', accepted)})
+                      'image': pictures._brighter_url(photo, 'accepted', box, accepted)})
     return {'brighter': {'accepted': bool(accepted), 'kept': name in s['kept'],
-                         'before': _brighter_url(photo, 'before', None), 'versions': those}}
+                         'before': pictures._brighter_url(photo, 'before', box, None),
+                         'versions': those}}
 
 
 def crops_of(name, settings):
@@ -993,14 +939,16 @@ def crops_of(name, settings):
     suggested = s['search']['suggested'].get(name, []) if settings.suggest_crops else []
     if not accepted and not suggested:
         return {}
-    photo = s['photos'][name]
-    those = [{'kind': c.kind, 'zoom': c.zoom, 'image': _crop_url(photo, c.kind, c.box),
-              'accepted': c.box == accepted} for c in suggested]
+    photo, how = s['photos'][name], s['brighter'].get(name)
+    those = [{'kind': c.kind, 'zoom': c.zoom,
+              'image': pictures._crop_url(photo, c.kind, c.box, how), 'accepted': c.box == accepted}
+             for c in suggested]
     if accepted and not any(c['accepted'] for c in those):
         # From before the rules, the models or the switch were changed.
         those.append({'kind': 'accepted', 'zoom': None, 'accepted': True,
-                      'image': _crop_url(photo, 'accepted', accepted)})
-    return {'crops': those, 'cropped': bool(accepted), 'whole': _crop_url(photo, 'whole', WHOLE)}
+                      'image': pictures._crop_url(photo, 'accepted', accepted, how)})
+    return {'crops': those, 'cropped': bool(accepted),
+            'whole': pictures._crop_url(photo, 'whole', WHOLE, how)}
 
 
 def suggestions(names, settings):
@@ -1382,19 +1330,6 @@ def run_people(folder, settings, entry, model):
                     f"{_changed(analysis)}")
 
 
-def _face_url(photo, number):
-    # The time makes it another address once the photo was edited.
-    return f'/api/face?path={quote(str(photo.path))}&number={number}&v={photo.mtime}'
-
-
-def _around(box, width, height):
-    """(left, top, side) of a square around a face in a photo of this size."""
-    left, top, w, h = box[0] * width, box[1] * height, box[2] * width, box[3] * height
-    side = max(1, min(round(1.5 * max(w, h)), width, height))
-    return (min(max(0, round(left + w / 2 - side / 2)), width - side),
-            min(max(0, round(top + h / 2 - side / 2)), height - side), side)
-
-
 # The faces of a photo are asked for all at once. Also held while they are deleted.
 _face_lock = threading.Lock()
 
@@ -1403,40 +1338,18 @@ def face_file(path, number, size=160):
     """A thumbnail of a face that People or Rank found in the photo, or None. The first
     request for a photo makes those of all its faces, because decoding is slow."""
     with _face_lock:
-        return _face_file(path, number, size)
+        photo, those = _found_faces(path, number)
+        return pictures._face_file(photo, those, number, size) if photo else None
 
 
-def _face_file(path, number, size):
+def _found_faces(path, number):
+    """(the Photo at this path, its Faces) as People or Rank found them, if one of them has this
+    number, or (None, [])."""
     for found in (state['people']['found'], (state['rank']['people'] or {}).get('found', {})):
         photo, those = found.get(Path(path).name, (None, []))
         if 0 <= number < len(those) and str(photo.path) == path:
-            break
-    else:
-        return None
-    key = hashlib.md5(f'{path}:{photo.mtime}:{faces.CURRENT.step}:'
-                      f'{faces.CURRENT.version}'.encode()).hexdigest()
-    out = paths.face_folder() / f'{key}_{number}.jpg'
-    if out.exists():
-        return out
-    try:
-        if not photo.is_unchanged():           # the faces are somewhere else by now
-            return None
-        # Decoded like for the model, so that the boxes fit whatever the format.
-        bgr = images.imread_bgr(path, reduced=False)
-        if bgr is None:
-            return None
-        # Not with its parents: a cache folder that is gone was removed when the app ended, or by
-        # the system, and a new one would not be private.
-        paths.face_folder().mkdir(mode=0o700, exist_ok=True)
-        for n, face in enumerate(those):
-            left, top, side = _around(face.box, bgr.shape[1], bgr.shape[0])
-            square = Image.fromarray(bgr[top:top + side, left:left + side, ::-1])
-            square.thumbnail((size, size), Image.Resampling.LANCZOS)
-            square.save(paths.face_folder() / f'{key}_{n}.jpg', format='JPEG', quality=85)
-        return out
-    except OSError as e:
-        logger.warning(f"face thumb fail {path}: {e}")
-        return None
+            return photo, those
+    return None, []
 
 
 # --------------------------------------------------------------------------- #
@@ -1453,24 +1366,6 @@ def _used_box(name):
     return state['rank']['crops'].get(name, WHOLE)
 
 
-def _version(photo, box, how):
-    # Another address for another picture, because browsers keep it.
-    return hashlib.md5(f'{photo.mtime}:{box}:{how}'.encode()).hexdigest()[:12]
-
-
-def _crop_url(photo, kind, box):
-    """A part of a photo, brighter if the user accepted that: the page never shows a part in
-    a way in which it won't be exported."""
-    return (f'/api/crop?path={quote(str(photo.path))}&kind={kind}'
-            f"&v={_version(photo, box, state['rank']['brighter'].get(photo.name))}")
-
-
-def _brighter_url(photo, kind, how):
-    """The photo with this Brighter, or as it is, and only the part that the user accepted."""
-    return (f'/api/brighter?path={quote(str(photo.path))}&kind={kind}'
-            f'&v={_version(photo, _used_box(photo.name), how)}')
-
-
 def _brighter_versions(how):
     """{kind: its Brighter} that the user can choose from, if `how` is suggested."""
     return {'little': a_little(how), 'full': how} if how else {}
@@ -1483,11 +1378,11 @@ def _suggested_brighter(name):
 def _send_picture(photo, box, how, size=1600):
     """A picture for the page. The browser may only keep it if it is the one that belongs to
     this address: what is accepted can have changed since the page got it."""
-    f = crop_file(photo, box, how, size) if box else None
+    f = pictures.crop_file(photo, box, how, size) if box else None
     if not f:
         abort(404)
     resp = send_file(str(f))
-    current = request.args.get('v') == _version(photo, box, how)
+    current = request.args.get('v') == pictures._version(photo, box, how)
     resp.headers['Cache-Control'] = 'public, max-age=86400' if current else 'no-store'
     return resp
 
@@ -1501,22 +1396,6 @@ def _ranked_photo(path):
 def _suggested_box(photo, kind):
     return next((c.box for c in state['rank']['search']['suggested'].get(photo.name, [])
                  if c.kind == kind), None)
-
-
-def crop_file(photo, box, how=None, size=1600):
-    """A small JPEG of a part of a photo, brighter if there is a Brighter, or None."""
-    key = hashlib.md5(f'{photo.path}:{photo.mtime}:{box}:{size}:crop-v2'
-                      f'{how or ""}'.encode()).hexdigest()
-    out = paths.cache_folder() / f'{key}_crop.jpg'
-    try:
-        if not photo.is_unchanged():
-            return None
-        if not out.exists():
-            _write_whole(out, lambda part: write_preview(photo.path, part, box, size, how))
-        return out
-    except Exception as e:           # each image library raises its own kinds
-        logger.warning(f"crop preview fail {photo.path}: {e}")
-        return None
 
 
 # --------------------------------------------------------------------------- #
@@ -1582,7 +1461,7 @@ def api_thumb():
     p = _safe_image_path(request.args.get('path', ''))
     if not p:
         abort(404)
-    f = make_thumb_file(str(p))
+    f = pictures.make_thumb_file(str(p))
     if not f:
         abort(404)
     resp = send_file(str(f))
@@ -1590,32 +1469,12 @@ def api_thumb():
     return resp
 
 
-# The longest side of the large view, in pixels. An original can have 20 MB or more, which takes
-# too long when the page is open on another computer, or the photos are on a slow card.
-VIEW_SIZE = 2560
-
-
-def _view_file(image_path):
-    """A JPEG of a photo for the large view, in any format that the app reads, or None.
-    Cached on disk like thumbnails, keyed by path+mtime."""
-    try:
-        mtime = os.path.getmtime(image_path)
-        key = hashlib.md5(f"{image_path}:{mtime}:view-v1:{VIEW_SIZE}".encode()).hexdigest()
-        out = paths.cache_folder() / f"{key}_view.jpg"
-        if not out.exists():
-            _write_whole(out, lambda part: write_preview(image_path, part, None, VIEW_SIZE))
-        return out
-    except Exception as e:           # each image library raises its own kinds
-        logger.warning(f"view fail {image_path}: {e}")
-        return None
-
-
 @app.route('/api/image')
 def api_image():
     p = _safe_image_path(request.args.get('path', ''))
     if not p:
         abort(404)
-    f = _view_file(str(p))
+    f = pictures._view_file(str(p))
     if not f:
         if needs_jpeg_preview(p):
             abort(404)
@@ -1636,101 +1495,12 @@ def api_face():
     return resp
 
 
-def _ratio(v):
-    try:
-        return float(v)
-    except Exception:
-        try:
-            return v.numerator / v.denominator
-        except Exception:
-            return None
-
-
-def _gps_to_deg(val, ref):
-    try:
-        d = _ratio(val[0]); m = _ratio(val[1]); s = _ratio(val[2])
-        deg = d + m / 60.0 + s / 3600.0
-        if ref in ('S', 'W'):
-            deg = -deg
-        return round(deg, 6)
-    except Exception:
-        return None
-
-
-def extract_exif(path):
-    """Pull human-friendly capture details from a photo's EXIF."""
-    from PIL.ExifTags import TAGS, GPSTAGS
-    out = {}
-    try:
-        # RAW-aware: for RAW files this reads the embedded JPEG preview,
-        # which carries the camera's full EXIF block.
-        with open_image_pil(path) as img:
-            exif = img.getexif()
-            if not exif:
-                return out
-            tags = {TAGS.get(k, k): v for k, v in exif.items()}
-            # Capture time, lens and shooting settings live in the Exif sub-IFD
-            try:
-                sub = exif.get_ifd(0x8769)
-                subtags = {TAGS.get(k, k): v for k, v in sub.items()}
-            except Exception:
-                subtags = {}
-            # Date / time. DateTime is when the file was last changed, so it's
-            # only the fallback.
-            dt = subtags.get('DateTimeOriginal') or tags.get('DateTime')
-            if isinstance(dt, str) and ' ' in dt:
-                d, t = dt.split(' ', 1)
-                out['date'] = d.replace(':', '-')
-                out['time'] = t
-            # Camera / lens
-            make = (tags.get('Make') or '').strip()
-            model = (tags.get('Model') or '').strip()
-            if make or model:
-                out['camera'] = (make + ' ' + model).strip() if model and not model.startswith(make) else (model or make)
-            lens = subtags.get('LensModel')
-            if lens:
-                out['lens'] = str(lens).strip()
-            # Shooting settings
-            fnum = _ratio(subtags.get('FNumber'))
-            if fnum:
-                out['aperture'] = 'f/' + (str(int(fnum)) if fnum == int(fnum) else str(round(fnum, 1)))
-            exp = subtags.get('ExposureTime')
-            if exp is not None:
-                er = _ratio(exp)
-                if er and er < 1:
-                    out['shutter'] = '1/' + str(int(round(1 / er))) + 's'
-                elif er:
-                    out['shutter'] = str(round(er, 1)) + 's'
-            iso = subtags.get('ISOSpeedRatings') or subtags.get('PhotographicSensitivity')
-            if iso:
-                out['iso'] = 'ISO ' + str(iso if not isinstance(iso, (list, tuple)) else iso[0])
-            fl = _ratio(subtags.get('FocalLength'))
-            if fl:
-                out['focal'] = str(int(round(fl))) + 'mm'
-            # GPS
-            try:
-                gps = exif.get_ifd(0x8825)
-            except Exception:
-                gps = None
-            if gps:
-                g = {GPSTAGS.get(k, k): v for k, v in gps.items()}
-                lat = _gps_to_deg(g.get('GPSLatitude'), g.get('GPSLatitudeRef'))
-                lon = _gps_to_deg(g.get('GPSLongitude'), g.get('GPSLongitudeRef'))
-                if lat is not None and lon is not None:
-                    out['lat'] = lat; out['lon'] = lon
-    except OSError as e:             # missing, or not a photo: Pillow's error for that is one too
-        logger.warning(f"reading the details failed {path}: {e}")
-    except Exception as e:           # each image library raises its own kinds
-        logger.warning(f"reading the details failed {path}: {e}", exc_info=True)
-    return out
-
-
 @app.route('/api/exif')
 def api_exif():
     p = _safe_image_path(request.args.get('path', ''))
     if not p:
         abort(404)
-    return jsonify(extract_exif(str(p)))
+    return jsonify(pictures.extract_exif(str(p)))
 
 
 @app.route('/api/dates', methods=['POST'])
@@ -1913,7 +1683,7 @@ def api_people():
         photo, _ = found[sample.photo]
         return {'name': photo.name, 'path': str(photo.path), 'number': sample.number,
                 'ignored': sample.number in marks.get(sample.photo, ()),
-                'thumb': _face_url(photo, sample.number)}
+                'thumb': pictures._face_url(photo, sample.number)}
     return jsonify({'people': [[as_json(s) for s in person] for person in people],
                     'ignored': [[as_json(s) for s in person] for person in ignored],
                     'partly': [as_json(s) for s in partly],

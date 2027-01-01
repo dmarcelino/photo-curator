@@ -18,6 +18,7 @@ from curator import bodies, cli, crops, faces, models, paths, store
 from curator.export import PROFILES, convert
 from curator.folders import list_images
 from curator.store import StoreError, open_store
+from web import pictures
 
 
 @pytest.fixture
@@ -299,7 +300,7 @@ def preview(folder, name, img, **options):
     img.save(folder / name, **options)
     with open_store() as db:
         listed = {p.name: p for p in db.photos(folder, list_images(folder))}
-    file = app.crop_file(listed[name], (0.25, 0.25, 0.5, 0.5))
+    file = pictures.crop_file(listed[name], (0.25, 0.25, 0.5, 0.5))
     exported, _ = convert(folder / name, PROFILES['whatsapp-hd'], (0.25, 0.25, 0.5, 0.5))
     return Image.open(file), exported
 
@@ -318,7 +319,7 @@ def test_the_colours_of_a_preview(folder):
 
 def test_no_request_gets_half_of_a_preview(folder, client, monkeypatch):
     url = photo(god_mode(client, folder, suggest_crops=True), 'far1.png')['crops'][0]['image']
-    write, other = app.write_preview, []
+    write, other = pictures.write_preview, []
 
     def slowly(path, dest, *options):
         dest.write_bytes(b'half')
@@ -326,7 +327,7 @@ def test_no_request_gets_half_of_a_preview(folder, client, monkeypatch):
             other.append(None)
             other[0] = client.get(url).data                     # while the first one is written
         write(path, dest, *options)
-    monkeypatch.setattr(app, 'write_preview', slowly)
+    monkeypatch.setattr(pictures, 'write_preview', slowly)
     first = client.get(url).data
     assert Image.open(io.BytesIO(first)).size == Image.open(io.BytesIO(other[0])).size
     assert not list(paths.cache_folder().glob('*.part'))

@@ -14,6 +14,7 @@ from PIL.TiffImagePlugin import IFDRational
 from curator import images, paths
 from curator.decide import classify_sharpness
 from curator.sharpness import region_sharpness, sharpness_score
+from web import pictures
 
 FORMATS = ('jpg', 'jpeg', 'png', 'tif', 'tiff', 'bmp', 'webp', 'heic', 'heif', 'hif')
 ORANGE = (230, 120, 20)
@@ -78,13 +79,13 @@ def test_the_log_says_that_a_preview_cannot_be_opened(monkeypatch, caplog):
 
 
 @pytest.mark.parametrize('ext', ('jpg', 'png', 'heic', 'cr2'))
-def test_unreadable_files_do_not_raise(tmp_path, app, ext):
+def test_unreadable_files_do_not_raise(tmp_path, ext):
     path = tmp_path / f'broken.{ext}'
     path.write_bytes(b'not a photo')
     assert images.imread_bgr(str(path)) is None
     assert images.imread_gray(str(path)) is None
-    assert app.make_thumb_file(str(path)) is None
-    assert app.extract_exif(str(path)) == {}
+    assert pictures.make_thumb_file(str(path)) is None
+    assert pictures.extract_exif(str(path)) == {}
     with pytest.raises(OSError):
         images.open_image_pil(path)
 
@@ -170,12 +171,12 @@ def test_rotation_is_applied_everywhere(tmp_path, client, app):
     assert bgr.shape[:2] == (400, 200) and is_orange(bgr[20, 100][::-1])
 
 
-def test_a_changed_photo_gets_a_new_thumbnail(tmp_path, app):
+def test_a_changed_photo_gets_a_new_thumbnail(tmp_path):
     path = save(tmp_path / 'a.jpg', scene(1))
-    first = app.make_thumb_file(str(path))
-    assert app.make_thumb_file(str(path)) == first
+    first = pictures.make_thumb_file(str(path))
+    assert pictures.make_thumb_file(str(path)) == first
     os.utime(path, (1, 1))
-    assert app.make_thumb_file(str(path)) != first
+    assert pictures.make_thumb_file(str(path)) != first
 
 
 # ------------------------------------------------------------------- sharpness
@@ -254,60 +255,60 @@ def test_camera_details(tmp_path, client, app):
         'lat': -33.858333, 'lon': 151.21}
 
 
-def test_camera_details_from_heic_and_raw(tmp_path, app):
+def test_camera_details_from_heic_and_raw(tmp_path):
     exif = Image.Exif()
     exif[0x010F], exif[0x0110] = 'Apple', 'iPhone 15'
     path = save(tmp_path / 'a.heic', scene(1), taken='2024:06:01 12:30:45', exif=exif)
-    assert app.extract_exif(path) == {
+    assert pictures.extract_exif(path) == {
         'date': '2024-06-01', 'time': '12:30:45', 'camera': 'Apple iPhone 15'}
-    assert app.extract_exif(RAW_SAMPLE)['camera'] == 'Panasonic DMC-LX7'
+    assert pictures.extract_exif(RAW_SAMPLE)['camera'] == 'Panasonic DMC-LX7'
 
 
-def test_capture_date_and_lens_come_from_the_camera(tmp_path, app):
+def test_capture_date_and_lens_come_from_the_camera(tmp_path):
     exif = Image.Exif()
     exif[0x0132] = '2024:07:01 09:00:00'       # edited a month later
     exif.get_ifd(0x8769).update({0x9003: '2024:06:01 12:30:45', 0xA434: 'RF50mm F1.8 STM'})
-    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
+    assert pictures.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
         'date': '2024-06-01', 'time': '12:30:45', 'lens': 'RF50mm F1.8 STM'}
 
 
-def test_the_modified_date_is_shown_when_there_is_no_other(tmp_path, app):
+def test_the_modified_date_is_shown_when_there_is_no_other(tmp_path):
     exif = Image.Exif()
     exif[0x0132] = '2024:07:01 09:00:00'
-    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
+    assert pictures.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
         'date': '2024-07-01', 'time': '09:00:00'}
 
 
-def test_photos_without_camera_details(tmp_path, app):
-    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1))) == {}
+def test_photos_without_camera_details(tmp_path):
+    assert pictures.extract_exif(save(tmp_path / 'a.jpg', scene(1))) == {}
 
 
 def test_the_log_says_where_reading_the_details_failed(tmp_path, client, app, monkeypatch, caplog):
     """The page still gets what was read before."""
     def defect(value):
         return {}['no such key']
-    monkeypatch.setattr(app, '_ratio', defect)
+    monkeypatch.setattr(pictures, '_ratio', defect)
     path = save(tmp_path / 'a.jpg', scene(1), taken='2024:06:01 12:30:45')
     assert served(client, app, path, '/api/exif').json == {'date': '2024-06-01', 'time': '12:30:45'}
-    entry = the_entry(caplog, 'photo_curator')
+    entry = the_entry(caplog, 'web.pictures')
     assert entry.levelname == 'WARNING' and entry.exc_info[0] is KeyError
     assert str(path) in entry.getMessage()
 
 
 @pytest.mark.parametrize('content', [b'not a photo', None], ids=['damaged', 'missing'])
-def test_a_photo_that_cannot_be_opened_is_logged_in_one_line(tmp_path, app, caplog, content):
+def test_a_photo_that_cannot_be_opened_is_logged_in_one_line(tmp_path, caplog, content):
     path = tmp_path / 'broken.jpg'
     if content:
         path.write_bytes(content)
-    assert app.extract_exif(str(path)) == {}
-    entry = the_entry(caplog, 'photo_curator')
+    assert pictures.extract_exif(str(path)) == {}
+    entry = the_entry(caplog, 'web.pictures')
     assert entry.levelname == 'WARNING' and not entry.exc_info and str(path) in entry.getMessage()
 
 
 @pytest.mark.parametrize('seconds, text', [
     (IFDRational(1, 8000), '1/8000s'), (IFDRational(1, 3), '1/3s'),
     (IFDRational(1), '1.0s'), (IFDRational(25, 10), '2.5s')])
-def test_shutter_speed(tmp_path, app, seconds, text):
+def test_shutter_speed(tmp_path, seconds, text):
     exif = Image.Exif()
     exif.get_ifd(0x8769)[0x829A] = seconds
-    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif))['shutter'] == text
+    assert pictures.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif))['shutter'] == text
