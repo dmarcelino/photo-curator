@@ -73,9 +73,9 @@ The code runs on Python 3.9.
 
 ## 9. The whole
 
-- [ ] 9.1 Run all tests and the linter once, on the last commit, with the commands of `AGENTS.md`. Verify that all pass, that no test is expected to fail (`grep -rn "xfail" tests/` finds nothing), and that `git diff` against the start of this work shows no change of a version in `curator/measure.py`, `curator/faces.py` or `curator/bodies.py`, and none in `tests/test_recorded_results.py`, `tests/test_recorded_models.py`, `tests/data/` or the recorded shapes in `tests/test_answers.py`
-- [ ] 9.2 Run the browser test, `tests/browser_smoke.py`, with the command of `AGENTS.md`: it reads Dedup's and Rank's statuses and starts steps with other file types. Verify that it passes with no edit, or correct the line that expected a Rank on a Dedup with another file type and say so in the pull request
-- [ ] 9.3 Run `openspec validate results-record-their-settings --strict`. Verify that it says the change is valid
+- [x] 9.1 Run all tests and the linter once, on the last commit, with the commands of `AGENTS.md`. Verify that all pass, that no test is expected to fail (`grep -rn "xfail" tests/` finds nothing), and that `git diff` against the start of this work shows no change of a version in `curator/measure.py`, `curator/faces.py` or `curator/bodies.py`, and none in `tests/test_recorded_results.py`, `tests/test_recorded_models.py`, `tests/data/` or the recorded shapes in `tests/test_answers.py`
+- [x] 9.2 Run the browser test, `tests/browser_smoke.py`, with the command of `AGENTS.md`: it reads Dedup's and Rank's statuses and starts steps with other file types. Verify that it passes with no edit, or correct the line that expected a Rank on a Dedup with another file type and say so in the pull request
+- [x] 9.3 Run `openspec validate results-record-their-settings --strict`. Verify that it says the change is valid
 - [ ] 9.4 Say in the pull request: what was checked by hand (7.5); each test that was corrected and why (3.5, 3.6, 9.2); that Dedup still shows a card for a photo it couldn't read and counts its group in `stats.groups`; that where the system ignores case, the saved marks and accepted crops still belong to one spelling of the folder; and what stays for the owner: the selected dates and the last lists of Cull and People after a reload, a typed folder, a ranking that was replaced while a window stayed open, and answers out of order
 
 ## Workflow follow-up
