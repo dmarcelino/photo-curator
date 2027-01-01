@@ -77,7 +77,7 @@ The script runs as today up to its end, and then asks `/api/state` once, with th
 
 - **No usable answer:** a message says that Photo Curator doesn't answer, and the page stays as it is today after loading.
 - **Otherwise** it takes the answer (decision 2). If `folder` is not null, it sets the page's `folder`, writes it into the folder field, and reads its dates (`loadDates()`), as choosing a folder does. Then:
-  - `running` is not null: it joins that step for `running_folder` (decision 4), with this answer and without a message.
+  - `running` is not null: it joins that step for `running_folder` (decision 4), with this answer. If that is another folder than the chosen one, a message names it. Otherwise there is none.
   - Else, if the chosen folder is the ranked one: it opens Rank (`activateStep('rank')`). That asks for the ranking in the way a change of tab does, by sending the options with `selectAgain()`. They are the ones just read, so the app holds the same afterwards.
   - Else it stays in Cull.
 - The request to `/api/progress/export` at the end of the script stays, and uses the polling of decision 7.
@@ -97,7 +97,8 @@ The script runs as today up to its end, and then asks `/api/state` once, with th
 
 ### 5. When a followed step ends
 
-When a step that the page joined ends, `poll` asks `/api/state` again and takes the answer, because the window that started the step can have changed an option meanwhile. Two cases keep the page's own values:
+When a step that the page joined ends, `poll` asks `/api/state` again and takes the answer, because the window that started the step can have changed an option meanwhile. Three cases keep the page's own values:
+- The step is Finish, and the page has sent a change since it joined. The window that started the search sends its own options once more at the end, and this page does so too. Taking the app's options could undo what the user switched in this window.
 - The page has a change that it hasn't sent yet (`weightTimer` is set). It sends it, as today, and the app then holds the page's values.
 - There is no usable answer. The page keeps what it took when it joined.
 
@@ -114,6 +115,7 @@ A step that the page started itself doesn't ask: the page sent the options with 
 - Without `body` it is a `GET`. With one it is a `POST` with JSON. A `POST` without content passes `body: null`.
 - `status` is the HTTP status, and `d` the answer. A refusal of the app (400, 404, 409) comes through as it is, with its `error`.
 - No connection, an answer that is not JSON, or an answer that is not complete within the limit give `status` 0 and `d = {error: failure}`. The caller gives the text, because each place says something else today ("This couldn't be saved. Is Photo Curator still running?").
+- No answer comes from the browser's cache (`cache: 'no-store'`). After a step back in the history, Chromium otherwise gave the page the `/api/state` of an earlier load.
 - The limit is one constant, 10 seconds, and ends the request with an `AbortController` and a timer. It covers reading the answer. `limit: null` switches it off.
 
 **With the limit:** `/api/weights`, `/api/exclude`, `/api/restore`, `/api/toggle-status`, `/api/crop`, `/api/brighter`, `/api/people/ignore`, the start of an export, `/api/state`, and what God Mode asks before its first step (`/api/progress/install`, `/api/people/problem`, `/api/crops/problems`, `/api/brighter/problems`). The requests that remove or restore a photo get a message for a failure, which they lack today.
@@ -135,7 +137,7 @@ It is used in three places:
 |---|---|---|
 | A step (`poll`) | what `poll` does with an answer today | `loseStep`, as today |
 | The export (`pollExport`) | the bar and the status; at the end the result | says that the connection was lost, shows the export button again, and shows no result |
-| The download (`followInstall`) | `showInstall`, with both answers that `checkInstall` asks for, as one `once()` | says that the connection was lost and stops; opening People or Rank asks again, as today |
+| The download (`followInstall`) | `showInstall`, with both answers that `checkInstall` asks for, as one `once()` | says in its box that the connection was lost, with "Try again", and stops. That button joins a download that still runs, and opening People or Rank asks again, as today |
 
 An export that the app refuses with 409, because one runs, is followed (`followExport()`), as a step is. So a page that lost an export that still runs finds it again with the next press on Export. Today that press only shows the refusal.
 
@@ -219,7 +221,7 @@ The index of decisions in `ARCHITECTURE.md` gets a line for this change under "S
 - [After a reload, the selected dates are all dates] → As today for a reloaded page. The steps after Cull use the dates of the last Cull, and the page says when those differ from the selected ones.
 - [A folder that was only typed is not restored] → The app learns the folder from Browse and from a start. Sending every typed path to be remembered would let a half-typed path become the chosen folder.
 - [The loading code disables Start for a moment] → The answer is local and small. After the time limit at the latest, the buttons work.
-- [Parts of this have no automatic test] → The browser test covers a reload during a step and after Rank, a dropped answer and a Stop before the answer. The loss of an export or a download, the time limit and `autocomplete` are checked by hand, and the tasks say how.
+- [Parts of this have no automatic test] → The browser test covers a reload during a step and after Rank, a dropped answer and a Stop before the answer. The loss of an export or a download, the time limit, `autocomplete` and the browser's cache are checked by hand, and the tasks say how. The browser test can't see the cache, because looking at each request switches it off.
 
 ## Migration Plan
 
