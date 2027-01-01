@@ -194,13 +194,15 @@ def test_no_thread_for_a_worker(small, monkeypatch, no_worker_left):
 
 
 def test_no_photo_is_started_after_a_failure(small, no_worker_left):
-    started = []
+    started, failing = [], threading.Event()
 
     def work(name):
         started.append(name)
         if name == '03.jpg':
+            failing.set()
             raise StoreError('the disk is full')
-        time.sleep(0.3)
+        assert failing.wait(30)              # its thread can begin late
+        time.sleep(0.3)                      # so that the failure comes first
     with open_store() as store:
         analysis = Analysis(store, small, Settings(), 4)
         with pytest.raises(StoreError, match='the disk is full'):
