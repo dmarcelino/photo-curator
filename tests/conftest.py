@@ -174,10 +174,11 @@ def rank(app):
 
 @pytest.fixture
 def finish(app):
-    """Look for improvements in the TOP N of what `rank` ranked, with fake models."""
-    def run(finder, body_model=None):
+    """Look for the improvements that the settings ask for in the TOP N of what `rank` ranked,
+    with the fake models that these need: one that finds faces, and for crops one for bodies."""
+    def run(*loaded):
         run_here('finish', app.ranked_folder(), dict(app.state['rank']),
-                 [p['name'] for p in app.build_topn()], app.state['settings'], finder, body_model)
+                 [p['name'] for p in app.build_topn()], app.state['settings'], *loaded)
         assert app.state['finish']['outcome'] in ('finished', 'stopped')
         return app.state['finish']['status']
     return run
