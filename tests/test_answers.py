@@ -83,6 +83,7 @@ only_scored.scored: number
 only_scored.total: number
 removed: number
 taken_out: number
+without_dedup: text
 
 coverage: null or object
 coverage.applied: bool

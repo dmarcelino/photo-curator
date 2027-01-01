@@ -1,4 +1,4 @@
-"""The page in a real browser: eight scenarios in Chromium, which run the page's script.
+"""The page in a real browser: nine scenarios in Chromium, which run the page's script.
 
 Not part of the normal tests. pytest only collects files named test_… by itself, so this one has
 to be named. It needs Python 3.10 or newer. Once, to install the browser:
@@ -705,6 +705,44 @@ def test_god_mode_stops_after_a_failure(started):
         window.shows_photos()
         window.is_ready()
         window.run_god_mode()
+
+
+def test_a_setting_that_changes_while_god_mode_runs(started):
+    """Rank then has another one than Dedup had, and doesn't build on it. Finish says so too."""
+    with started() as app:
+        window = app.open_window()
+        page, note = window.page, window.page.locator('#cullChanged')
+
+        def hold_dedup(route):               # Cull has ended by then
+            app.hold()
+            route.continue_()
+        page.route('**/api/run/dedup', hold_dedup)
+        page.click('#godBtn')
+        window.shows_step('dedup')
+        window.shows_progress('Deduping')
+        with page.expect_response('**/api/weights'):
+            page.select_option('#pairMode', 'raw')
+        page.unroute('**/api/run/dedup')
+        app.release()
+        window.says('God mode complete')
+        window.shows_step('finish')
+        window.shows_photos()
+        said = 'RAW+JPG pairs changed since Dedup, so this TOP N can have duplicates.'
+        expect(note).to_contain_text(said)
+        window.reload()
+        window.shows_step('rank')
+        for step in 'finish', 'rank':
+            window.open_step(step)
+            window.shows_photos()
+            expect(note).to_contain_text(said)
+
+        for step, done in ('dedup', 'unique of'), ('rank', 'dedup survivors'):
+            window.open_step(step)
+            window.start()
+            window.shows_progress(done)
+            window.is_ready()
+        window.shows_photos()
+        expect(note).to_be_empty()
 
 
 def test_a_start_that_gets_no_answer(started):

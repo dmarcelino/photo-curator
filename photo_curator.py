@@ -256,12 +256,13 @@ def _new_rank():
     what People Coverage needs, once it is complete, and `covered` the last selection made with
     it. `photos` has each Photo by its name. `crops` and `brighter` have what the user accepted,
     {name: box} and {name: Brighter}, and `kept` the names of the photos that the user keeps as
-    they are. `cull_changed` says whether the user changed since then which photos Cull keeps,
-    `replaced` whether Cull or Dedup was started again for the folder since then, and `complete`
+    they are. `without_dedup` says why Rank didn't build on the last Dedup, or is empty.
+    `cull_changed` says whether the user changed since then which photos Cull keeps, `replaced`
+    whether Cull or Dedup was started again for the folder since then, and `complete`
     whether all of `scores` are there."""
     return {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
             'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
-            'cull_changed': False, 'replaced': False, 'complete': False}
+            'without_dedup': '', 'cull_changed': False, 'replaced': False, 'complete': False}
 
 
 def _new_finish():
@@ -1216,7 +1217,7 @@ def ranking():
                 'range': _range_of('rank'),
                 'removed': len(state['excluded'] | state['taken_out']),
                 'taken_out': len(state['taken_out']), 'cull_changed': state['rank']['cull_changed'],
-                'only_scored': only_scored(),
+                'without_dedup': state['rank']['without_dedup'], 'only_scored': only_scored(),
                 **suggestions([p['name'] for p in photos], settings)}
 
 
@@ -1263,6 +1264,7 @@ def run_rank(folder, settings, model=None):
             scored, in_folder = len(names) + len(others), len(analysis.photos)
             everything = scored + (2 * in_folder if model else 0)
             s['total'] = len(names)
+            s['without_dedup'] = why if why and names else ''
 
             def watch(done, total, photo):
                 if s['cancel']:

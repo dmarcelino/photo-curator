@@ -6,7 +6,7 @@ from dataclasses import fields, replace
 
 import pytest
 from helpers import blurred, link_to, raw_photo, save, scene, selected
-from page_helpers import names, start, wait_until_done
+from page_helpers import choose, names, start, wait_until_done
 from step_helpers import STEPS, prepare
 
 from curator import images, pipeline
@@ -91,6 +91,36 @@ def test_rank_says_what_changed_since_dedup(deduped, client, asked, chain, ranke
     progress = start(client, 'rank', deduped, **asked)
     assert progress['status'].startswith(f'Done · {chain} · elapsed ')
     assert sorted(names(progress)) == ranked
+
+
+def test_the_ranking_says_that_it_has_no_dedup(deduped, client, model):
+    """Not only the status of Rank, which Finish and a page that was loaded again don't show."""
+    def why():
+        answers = [client.get(f'/api/progress/{step}').json for step in ('rank', 'finish')]
+        reasons = {answer['without_dedup'] for answer in [*answers, choose(client)]}
+        assert len(reasons) == 1
+        return reasons.pop()
+    assert why() == ''
+    start(client, 'rank', deduped)
+    assert why() == ''
+    start(client, 'rank', deduped, pairs='raw', suggest_brighter=True)
+    assert why() == 'RAW+JPG pairs changed since Dedup'
+    start(client, 'finish', deduped)
+    choose(client, pairs='both')             # which doesn't change what was ranked
+    assert why() == 'RAW+JPG pairs changed since Dedup'
+    start(client, 'rank', deduped, type='heic')                 # there is none
+    assert why() == ''
+    mark(client, deduped / 'one.jpg', 'blurry')
+    start(client, 'rank', deduped, type='all')
+    assert why() == 'Cull changed'
+    start(client, 'dedup', deduped)
+    start(client, 'rank', deduped)
+    assert why() == ''
+
+
+def test_a_ranking_without_any_dedup_says_nothing_about_it(three, client):
+    start(client, 'cull', three)
+    assert start(client, 'rank', three)['without_dedup'] == ''
 
 
 def test_a_changed_mark_is_the_reason_that_rank_names(deduped, client):

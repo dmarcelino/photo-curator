@@ -973,7 +973,8 @@ function renderRanking(d){
   if(currentStep==='finish')document.getElementById('filterBar').style.display=ranked.length||d.removed?'flex':'none';
   const again=currentStep==='rank'?'Press Start':'Run Rank again',part=d.only_scored;
   document.getElementById('cullChanged').textContent=(part?`⚠️ Only ${part.scored} of ${part.total} photos were scored, so better ones can be missing from this TOP N. ${again} to score the others. `:'')
-    +(d.cull_changed?`⚠️ You changed in Cull which photos are kept, so this TOP N can be out of date. ${again} to update it.`:'');
+    +(d.cull_changed?`⚠️ You changed in Cull which photos are kept, so this TOP N can be out of date. ${again} to update it. `:'')
+    +(d.without_dedup?`⚠️ ${d.without_dedup}, so this TOP N can have duplicates. Run Dedup and then Rank again to leave them out.`:'');
   renderAppear(d.coverage);renderSuggestions(d);showNotApplied();showExportControls();
 }
 function clearRanking(){
