@@ -1,5 +1,7 @@
 """Requests that the page's server refuses, and that the command line refuses the same values."""
 
+import json
+
 import pytest
 from helpers import save, scene
 from step_helpers import session
@@ -67,6 +69,20 @@ def test_the_same_answer_while_a_step_runs(client, app, request_body, threads, r
     response = client.post(route, json=request_body(wrong))
     assert (response.status_code, response.json) == (400, alone.json)
     assert session(app) == before
+
+
+@pytest.mark.parametrize('body', [['topn'], [], 'topn', 5, None], ids=repr)
+@pytest.mark.parametrize('route', ['/api/weights', '/api/run/cull', '/api/dates', '/api/export'])
+def test_a_body_that_is_no_object(client, app, route, body):
+    before = session(app)
+    response = client.post(route, data=json.dumps(body), content_type='application/json')
+    assert response.status_code == 400
+    assert response.json == {'error': 'The request must be a JSON object'}
+    assert session(app) == before
+
+
+def test_an_unknown_step_comes_first(client):
+    assert client.post('/api/run/nope', json=['folder']).status_code == 404
 
 
 def as_options(wrong):

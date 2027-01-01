@@ -67,6 +67,10 @@ A request that is refused because of a setting or the folder SHALL change nothin
 - **WHEN** a request changes the weight of sharpness to 50 and TOP N to 100000
 - **THEN** the answer is 400, and the weight of sharpness is as before
 
+#### Scenario: A request that is no object
+- **WHEN** the JSON in a request that starts a step, changes the selection, reads the dates or starts an export is a list, a text, a number or `null`, and not an object with names
+- **THEN** the answer is 400 and JSON with a reason, and everything is as before
+
 #### Scenario: A start
 - **WHEN** a request asks to start Rank with a valid folder and a weight that is not a number
 - **THEN** no Rank starts, and the chosen folder, the recent folders and the last ranking are as before

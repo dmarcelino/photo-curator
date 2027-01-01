@@ -49,7 +49,8 @@ from functools import partial
 from typing import Callable, NamedTuple
 from urllib.parse import quote
 
-from flask import Flask, render_template, request, jsonify, send_file, abort
+from flask import (Flask, render_template, request, jsonify, make_response, send_file,
+                   abort)
 from PIL import Image, ImageOps
 
 from curator import (bodies, coverage, dates, decide, export, faces, folders, images, models,
@@ -1638,6 +1639,15 @@ def crop_file(photo, box, how=None, size=1600):
 # --------------------------------------------------------------------------- #
 #  Routes
 # --------------------------------------------------------------------------- #
+def _request_body():
+    """The JSON object of the request. Anything else in JSON ends the request with 400. For what is
+    no JSON, Flask has its own answer."""
+    data = request.get_json()
+    if not isinstance(data, dict):
+        abort(make_response({'error': 'The request must be a JSON object'}, 400))
+    return data
+
+
 @app.route('/')
 def index():
     return render_template(
@@ -1843,7 +1853,7 @@ def api_exif():
 @app.route('/api/dates', methods=['POST'])
 def api_dates():
     """Start reading when the photos in a folder were taken. Stops doing it for another one."""
-    folder = (request.get_json() or {}).get('folder')
+    folder = _request_body().get('folder')
     problem = folder_problem(folder)
     if problem:
         return jsonify({'error': problem}), 400
@@ -1876,9 +1886,9 @@ def api_ranges():
 def api_run(step):
     """Start a step. What is wrong with the request itself is refused first, in the same way
     whether a step runs or not."""
-    data = request.get_json() or {}
     if step not in STEPS:
         return jsonify({'error': 'bad step'}), 404
+    data = _request_body()
     folder = data.get('folder')
     problem = folder_problem(folder) or _take_options(data)[1]
     if problem:
@@ -2184,7 +2194,7 @@ def api_accept_crop():
 def api_weights():
     """Everything that changes the selection without measuring anything."""
     try:
-        _put_options(request.get_json() or {})
+        _put_options(_request_body())
     except Refused as e:
         return jsonify(e.answer), e.status
     return jsonify({'ok': True, 'options': _options(), **ranking()})
@@ -2292,7 +2302,7 @@ def run_export(paths, photo_folder, output, profile, crops, name=None, brighter=
 def api_export():
     """Start exporting the TOP N as ranked now, with a profile, to a new folder
     in the output folder. Without one, that is a folder with today's date in the downloads."""
-    data = request.get_json() or {}
+    data = _request_body()
     profile = PROFILES.get(data.get('profile'))
     if not profile:
         return jsonify({'error': 'Unknown export profile'}), 400
