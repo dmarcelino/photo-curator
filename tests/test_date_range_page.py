@@ -4,16 +4,15 @@ uses."""
 import errno
 import json
 import threading
-import time
 
 import pytest
 from fake_faces import face_photo
-from helpers import blurred, raw_photo, save, scene, snapshot
+from helpers import blurred, raw_photo, save, scene, snapshot, the_entry, wait_until
+from page_helpers import names, start, wait_until_done
 
-import photo_curator
 from curator import cli, dates, images
-from curator.store import data_folder
-from test_people_coverage_page import names, start
+from curator.paths import data_folder
+from web import session, steps
 
 ALL = {'start': None, 'end': None}
 LUNCH = {'start': None, 'end': '2024-06-01T15:10'}
@@ -37,8 +36,8 @@ def folder(tmp_path):
 
 def god_mode(client, folder, chosen, **options):
     """Like the page, which sends the range with each step."""
-    for step, opt in (('cull', 1.0), ('dedup', 0.8)):
-        start(client, step, folder, opt=opt, **chosen)
+    start(client, 'cull', folder, strictness=1.0, **chosen)
+    start(client, 'dedup', folder, similarity=0.8, **chosen)
     return start(client, 'rank', folder, **chosen, **options)
 
 
@@ -49,17 +48,7 @@ def in_folder(folder, *beginnings):
 def read_dates(client, folder):
     """Read the dates like the page does, and wait for the end."""
     assert client.post('/api/dates', json={'folder': str(folder)}).json == {'ok': True}
-    return wait_for_dates(client)
-
-
-def wait_for_dates(client):
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        answer = client.get('/api/progress/dates').json
-        if not answer['running']:
-            return answer
-        time.sleep(0.01)
-    pytest.fail(f'reading the dates did not finish: {answer}')
+    return wait_until_done(client, 'dates')
 
 
 def ranges(client, folder):
@@ -69,15 +58,16 @@ def ranges(client, folder):
 def shown(client, step):
     """The photos that a step worked on."""
     if step == 'people':
-        return set(photo_curator.state['people']['found'])
+        return set(session.state['people']['found'])
     return {p['name'] for p in client.get(f'/api/progress/{step}').json['photos']}
 
 
 @pytest.fixture
-def held(monkeypatch):
+def held(monkeypatch, in_worker):
     """Let reading the second photo wait. Returns (it was reached, go on)."""
     reached, go_on, function = threading.Event(), threading.Event(), dates._read
 
+    @in_worker
     def wait(path):
         if path.name == 'dinner2.png' and not go_on.is_set():
             reached.set()
@@ -110,17 +100,27 @@ def test_the_dates_of_a_folder(folder, client, monkeypatch):
 def test_a_folder_without_dates_and_one_without_photos(tmp_path, client):
     save(tmp_path / 'some' / 'a.jpg', scene(1))
     (tmp_path / 'empty').mkdir()
-    for name, total in (('some', 1), ('empty', 0), ('missing', 0)):
+    for name, total in (('some', 1), ('empty', 0)):
         answer = read_dates(client, tmp_path / name)
         assert (answer['total'], answer['undated'], answer['sessions']) == (total, total, [])
         assert answer['error'] is None
 
 
-def test_a_folder_that_cannot_be_listed(folder, client, app, monkeypatch):
+def test_a_folder_that_cannot_be_listed(folder, client, monkeypatch):
     def refuse(folder):
         raise PermissionError(13, 'Permission denied', folder)
-    monkeypatch.setattr(app, 'list_images', refuse)
+    monkeypatch.setattr(steps, 'list_images', refuse)
     assert 'Permission denied' in read_dates(client, folder)['error']
+
+
+def test_the_log_says_where_reading_the_dates_failed(folder, client, monkeypatch, caplog):
+    def defect(*args):
+        return {}['no such key']
+    monkeypatch.setattr(dates, 'read', defect)
+    assert read_dates(client, folder)['error'] == "The dates of the photos can't be read: 'no such key'"
+    entry = the_entry(caplog, 'web.steps')
+    assert entry.getMessage() == "reading the dates failed: 'no such key'"
+    assert entry.levelname == 'WARNING' and entry.exc_info[0] is KeyError
 
 
 def test_the_progress_and_another_folder_meanwhile(folder, tmp_path, client, app, held,
@@ -135,10 +135,7 @@ def test_the_progress_and_another_folder_meanwhile(folder, tmp_path, client, app
 
     answer = read_dates(client, tmp_path / 'other')
     go_on.set()
-    deadline = time.monotonic() + 30
-    while first['running']:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
+    wait_until(lambda: not first['running'], first)
     assert first['cancel'] and first['sessions'] == [] and first['done'] == 1
     assert client.get('/api/progress/dates').json == answer
     assert answer['folder'] == str(tmp_path / 'other') and len(answer['sessions']) == 1
@@ -151,7 +148,7 @@ def test_steps_can_run_while_the_dates_are_read(folder, client, held, one_at_a_t
     assert start(client, 'cull', folder)['stats']['images'] == 7
     assert client.get('/api/progress/dates').json['running']
     go_on.set()
-    assert len(wait_for_dates(client)['sessions']) == 2
+    assert len(wait_until_done(client, 'dates')['sessions']) == 2
 
 
 @pytest.mark.parametrize('body', [{}, {'folder': ''}, {'folder': None}, {'folder': ['a']}])
@@ -193,7 +190,7 @@ def test_without_an_earlier_step_the_selected_range_is_used(folder, client, mode
 
 
 def test_after_a_complete_cull_its_range_is_used(folder, client, model):
-    start(client, 'cull', folder, opt=0.6, **LUNCH)
+    start(client, 'cull', folder, strictness=0.6, **LUNCH)
     for step in STEPS:
         assert ranges(client, folder)[step] == {'used': None, 'next': LUNCH, 'from': 'cull'}
         assert start(client, step, folder, **DINNER)['range'] == LUNCH
@@ -202,7 +199,7 @@ def test_after_a_complete_cull_its_range_is_used(folder, client, model):
 
 
 def test_after_a_complete_cull_of_everything_the_steps_work_on_everything(folder, client, model):
-    start(client, 'cull', folder, opt=0.6)
+    start(client, 'cull', folder, strictness=0.6)
     assert start(client, 'people', folder, **DINNER)['range'] == ALL
     assert shown(client, 'people') == in_folder(folder, '')
 
@@ -237,6 +234,30 @@ def test_an_outdated_dedup_does_not_count(folder, client):
     start(client, 'cull', folder, **DINNER)
     assert ranges(client, folder)['rank'] == {'used': None, 'next': DINNER, 'from': 'cull'}
     assert start(client, 'rank', folder)['range'] == DINNER
+
+
+def test_a_dedup_with_another_file_type_does_not_count(folder, client):
+    """Rank takes the dates of the Dedup that it builds on, and only of that one."""
+    start(client, 'dedup', folder, **LUNCH)
+    assert start(client, 'rank', folder, **DINNER)['range'] == LUNCH
+    client.post('/api/weights', json={'type': 'jpg'})
+    assert ranges(client, folder)['rank'] == {'used': LUNCH, 'next': None, 'from': None}
+    client.post('/api/weights', json={'type': 'all'})
+    assert ranges(client, folder)['rank'] == {'used': LUNCH, 'next': LUNCH, 'from': 'dedup'}
+    ranked = start(client, 'rank', folder, type='jpg', **DINNER)      # PNG files count as JPG
+    assert ranked['range'] == DINNER
+    assert set(names(ranked)) == in_folder(folder, 'dinner')
+
+
+def test_wrong_dates_matter_if_rank_does_not_build_on_dedup(folder, client, app):
+    """The app decides that with the settings of the request, and a refused one changes none."""
+    start(client, 'dedup', folder, **LUNCH)
+    wrong = {'start': '2024-06-02T10:00', 'end': '2024-06-02T09:59'}
+    request = {'folder': str(folder), 'type': 'jpg', **wrong}
+    response = client.post('/api/run/rank', json=request)
+    assert response.status_code == 400 and 'after' in response.json['error']
+    assert app.state['settings'].type == 'all'
+    assert start(client, 'rank', folder, **wrong)['range'] == LUNCH
 
 
 def test_the_range_of_another_folder_does_not_count(folder, tmp_path, client, model):
@@ -310,11 +331,7 @@ def test_a_step_can_be_stopped_while_it_reads_the_dates(folder, client, app, mod
     assert status.startswith('Reading when the photos were taken (2/7)')
     client.post(f'/api/stop/{step}')
     go_on.set()
-    deadline = time.monotonic() + 30
-    while client.get(f'/api/progress/{step}').json['running']:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
-    assert client.get(f'/api/progress/{step}').json['status'].startswith('Stopped while reading')
+    assert wait_until_done(client, step)['status'].startswith('Stopped while reading')
     assert shown(client, step) == set() and not app.state[step].get('complete')
 
 

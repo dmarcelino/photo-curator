@@ -9,16 +9,18 @@ import threading
 from pathlib import Path
 
 import pytest
-from helpers import raw_photo, save, scene, snapshot
+from helpers import raw_photo, save, scene, snapshot, the_entry
+from page_helpers import wait_for_export, whole_page
 from PIL import Image
 
 from curator import export as export_module
 from curator import workers
-from curator.export import PROFILES, export_photos, output_problem
+from curator.export import PROFILES, downloads_folder, export_photos, output_problem
 from curator.folders import list_images
 from curator.pipeline import to_apply
 from curator.ranking import PhotoScoreV3
 from curator.store import open_store
+from web import steps, system
 
 
 @pytest.fixture
@@ -186,7 +188,7 @@ def test_whatever_has_the_folders_name_stays(folder, output, export):
 def test_without_an_output_folder(folder, app, client, export, monkeypatch, chosen):
     """Straight into a folder with today's date in the downloads."""
     monkeypatch.setattr(app, 'dated_name', lambda: '2026-12-29_Photo_Curator_Photos')
-    downloads = app.downloads_folder()
+    downloads = export_module.downloads_folder()
     (downloads / 'other.txt').write_text('stays')
     first = export(chosen or '')
     assert first['folder'] == str(downloads / '2026-12-29_Photo_Curator_Photos')
@@ -203,7 +205,7 @@ def test_the_date_in_the_name():
     ('Christmas', 'never writes there'), ('missing', 'does not exist')])
 def test_downloads_that_cannot_be_used(folder, client, app, monkeypatch, where, reason):
     """They are the photo folder, or there are none."""
-    monkeypatch.setattr(app, 'downloads_folder', lambda: folder.parent / where)
+    monkeypatch.setattr(export_module, 'downloads_folder', lambda: folder.parent / where)
     before = snapshot(folder.parent)
     response = client.post('/api/export', json={'profile': 'whatsapp-hd', 'topn': 2})
     assert response.status_code == 400 and reason in response.json['error']
@@ -212,16 +214,17 @@ def test_downloads_that_cannot_be_used(folder, client, app, monkeypatch, where, 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Windows has it in the registry')
 def test_where_the_downloads_are(tmp_path, monkeypatch):
+    """The real function: this file imported it before the fixture `app` replaced it."""
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
     monkeypatch.delenv('XDG_CONFIG_HOME', raising=False)
     monkeypatch.setattr(export_module.sys, 'platform', 'linux')
-    assert export_module.downloads_folder() == tmp_path / 'Downloads'
+    assert downloads_folder() == tmp_path / 'Downloads'
     (tmp_path / '.config').mkdir()
     (tmp_path / '.config' / 'user-dirs.dirs').write_text(
         '# a comment\nXDG_DOWNLOAD_DIR="$HOME/Transferências"\n', encoding='utf-8')
-    assert export_module.downloads_folder() == tmp_path / 'Transferências'
+    assert downloads_folder() == tmp_path / 'Transferências'
     monkeypatch.setattr(export_module.sys, 'platform', 'darwin')
-    assert export_module.downloads_folder() == tmp_path / 'Downloads'
+    assert downloads_folder() == tmp_path / 'Downloads'
 
 
 # ------------------------------------------------------------------------ failures
@@ -235,6 +238,18 @@ def test_failed_photos_are_named_and_the_rest_is_exported(folder, output, export
         {'name': 'raw.rw2', 'reason': 'the file is no longer there'},
         {'name': 'a.jpg', 'reason': 'the file is damaged or not a photo'}]
     assert files(result['folder']) == ['002_b.jpg']
+
+
+def test_the_log_says_where_an_export_failed(folder, output, monkeypatch, caplog):
+    def defect(*args, **options):
+        return {}['no such key']
+    monkeypatch.setattr(export_module, '_write_jpeg', defect)
+    result = export_photos([folder / 'a.jpg'], folder, output, PROFILES['whatsapp-hd'])
+    assert result.failed == [{'name': 'a.jpg', 'reason': "'no such key'"}]
+    entry = the_entry(caplog, 'curator.export')
+    assert entry.getMessage() == f"export failed for {folder / 'a.jpg'}: 'no such key'"
+    assert entry.levelname == 'WARNING' and entry.exc_info[0] is KeyError
+    assert 'in defect' in caplog.text
 
 
 def test_a_cut_off_photo_is_not_exported(folder, output, export):
@@ -401,11 +416,12 @@ def test_the_folder_disappears_while_several_are_in_progress(many, output, monke
 # ------------------------------------------------------------------ over the server
 
 @pytest.fixture
-def paused(monkeypatch, one_at_a_time):
+def paused(monkeypatch, one_at_a_time, in_worker):
     """Exports wait before their second photo until `paused.set()`."""
     go, waiting, seen = threading.Event(), threading.Event(), []
     write = export_module._write_jpeg
 
+    @in_worker
     def wrapper(*args):
         seen.append(args)
         if len(seen) == 2:
@@ -421,7 +437,8 @@ def paused(monkeypatch, one_at_a_time):
 @pytest.mark.parametrize('change, reason', [
     ({'profile': 'poster'}, 'Unknown export profile'), ({'profile': None}, 'Unknown export profile'),
     ({'output': '{folder}'}, 'never writes there'), ({'output': '{folder}/missing'}, 'does not exist'),
-    ({'topn': 0}, 'at least 1'), ({'topn': 'all'}, 'at least 1'), ({'topn': None}, 'at least 1')])
+    *(({'topn': value}, 'TOP N must be a whole number from 1 to 500')
+      for value in (0, 501, 100000, 2.9, True, '3', 'all', None))])
 def test_a_wrong_request_writes_nothing(folder, output, client, app, change, reason):
     request = {'profile': 'whatsapp-hd', 'output': str(output), 'topn': 2, **change}
     if request['output']:
@@ -432,6 +449,16 @@ def test_a_wrong_request_writes_nothing(folder, output, client, app, change, rea
     assert response.json.get('missing', False) == (reason == 'does not exist')
     assert app.state['export']['status'] == 'Idle'
     assert snapshot(folder.parent) == before
+
+
+def test_the_number_of_exported_photos(folder, export, output, client, app):
+    """An export without one uses what the app holds, and one that names it doesn't change that."""
+    client.post('/api/weights', json={'topn': 2})
+    request = {'profile': 'originals', 'output': str(output)}
+    assert client.post('/api/export', json=request).json == {'ok': True}
+    assert wait_for_export(client)['exported'] == 2
+    assert export(output, topn=500)['exported'] == 3
+    assert app.state['settings'].top == 2
 
 
 def test_export_before_ranking(output, client, app, tmp_path):
@@ -447,7 +474,7 @@ def test_an_export_folder_that_cannot_be_made(folder, output, client, app, monke
         raise PermissionError(errno.EACCES, 'Permission denied')
     monkeypatch.setattr(export_module, '_new_folder', refuse)
     app.state['export']['cancel'] = False
-    app.run_export([str(folder / 'a.jpg')], str(folder), str(output), PROFILES['whatsapp-hd'], {})
+    steps.run_export([str(folder / 'a.jpg')], str(folder), str(output), PROFILES['whatsapp-hd'], {})
     progress = client.get('/api/progress/export').json
     assert (progress['status'], progress['running']) == ('Error: Permission denied', False)
 
@@ -479,11 +506,11 @@ def test_stopping(folder, output, export, client, paused):
     assert status == 'Stopped · exported 2 of 3 photos'
 
 
-def test_changes_during_an_export_do_not_affect_it(folder, output, export, client, app,
+def test_changes_during_an_export_do_not_affect_it(folder, output, export, client,
                                                    rank, paused, monkeypatch):
     other = folder.with_name('other')
     save(other / 'x.jpg', scene(5))
-    monkeypatch.setattr(app, 'native_folder_dialog', lambda prompt: str(other))
+    monkeypatch.setattr(system, 'native_folder_dialog', lambda prompt: str(other))
 
     def change():
         assert paused.reached()
@@ -497,10 +524,10 @@ def test_changes_during_an_export_do_not_affect_it(folder, output, export, clien
     assert files(result['folder']) == ['001_raw.jpg', '002_b.jpg', '003_a.jpg']
 
 
-def test_exports_use_the_ranked_folder(folder, output, export, client, app, monkeypatch):
+def test_exports_use_the_ranked_folder(folder, output, export, client, monkeypatch):
     other = folder.with_name('other')
     other.mkdir()
-    monkeypatch.setattr(app, 'native_folder_dialog', lambda prompt: str(other))
+    monkeypatch.setattr(system, 'native_folder_dialog', lambda prompt: str(other))
     client.post('/api/browse')
     assert 'Christmas' in export(output, topn=1)['folder']
     # The check does too: exporting into the ranked folder is what's refused.
@@ -511,11 +538,11 @@ def test_exports_use_the_ranked_folder(folder, output, export, client, app, monk
 def test_browsing_for_an_output_folder(folder, output, client, app, monkeypatch):
     app.state['folder'] = str(folder)
     asked = []
-    monkeypatch.setattr(app, 'native_folder_dialog',
+    monkeypatch.setattr(system, 'native_folder_dialog',
                         lambda prompt, **options: asked.append(options) or str(output))
     assert client.post('/api/browse-output').json == {'folder': str(output)}
     assert asked == [{'allow_new': True}]
-    assert app.state['folder'] == str(folder) and app.load_recents() == []
+    assert app.state['folder'] == str(folder) and system.load_recents() == []
 
 
 def test_phone_backgrounds_are_gone(folder, client):
@@ -523,7 +550,7 @@ def test_phone_backgrounds_are_gone(folder, client):
     for route in ('/api/toggle-phonebg', '/api/export-phonebg'):
         assert client.post(route, json={'path': str(folder / 'a.jpg')}).status_code == 404
     assert snapshot(folder) == before
-    page = client.get('/').get_data(as_text=True).lower()
+    page = whole_page(client).lower()
     assert not any(word in page for word in ('phone bg', 'phonebg', 'pbg', 'wallpaper'))
 
 

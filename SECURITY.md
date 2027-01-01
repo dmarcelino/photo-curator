@@ -24,7 +24,8 @@ The app reads and serves image files from a folder you select, and writes export
 to another folder you select.
 The realistic threats for a localhost tool are therefore:
 
-1. **A malicious web page reaching the local server.** Any site you visit can
+1. **A malicious web page reaching the local server.** Any site you visit, and
+   any page that another program serves on your computer, can
    make your browser send requests to `http://127.0.0.1:5014`. Via a
    DNS-rebinding attack a remote site can even make those requests appear
    same-origin. If the server served arbitrary files, such a page could read
@@ -46,15 +47,26 @@ server hardening (the app is single-user and loopback-only).
 
 | Threat | Mitigation |
 |--------|------------|
-| Malicious page / DNS rebinding (1) | Every request is rejected unless its `Host` header is a loopback address (`127.0.0.1`/`localhost`), and any cross-site `Origin` is rejected (HTTP 403). A rebound attacker domain fails the `Host` check. |
+| Malicious page / DNS rebinding (1) | Every request is rejected (HTTP 403) unless its `Host` header is the app's own address: `127.0.0.1` or `localhost`, with the app's port or without a port. If it has an `Origin` header, that has to be `http://` and one of the same addresses, so requests from other websites and from a page on another port of your computer are rejected too. There is [one exception](#a-page-on-port-80-of-your-computer): port 80. A rebound attacker domain fails the `Host` check. |
 | Path traversal / arbitrary read (2) | The page can only ask for crops and brighter versions of photos in the ranked folder, and only for those that the app suggested or you accepted. The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
 | Network exposure (3) | The server binds explicitly to `127.0.0.1`, never `0.0.0.0`. It is unreachable from the network. |
-| Dependency vulnerabilities (4) | Dependencies are pinned to exact versions in `requirements.txt`. Scan them with `pip-audit -r requirements.txt`. |
+| Dependency vulnerabilities (4) | `requirements.txt` has exact versions, except for `rawpy` and `pillow-heif`, which have a range there. `packaging/constraints.txt` has the exact versions of those two and of libraries that only some systems need. The install command in the README uses both files. Scan them with `pip-audit -r requirements.txt -r packaging/constraints.txt`. |
 | Another site starts a download (1) | The page can only ask the local app to start, watch and stop the one download. The address and the checksum are fixed in the app, and nothing in a request can change them. Requests from other sites are rejected as above. |
 | Changed or damaged model files (4) | The address points to one fixed version, the server's certificate is always checked, and the app knows the size and the SHA-256 checksum of each file. A file that differs is not installed. All model files, also those that are part of the app, are checked again each time they are loaded, and OpenCV only gets the content that was checked. |
 | Accidental data loss (5) | The photo folder is only ever read: the app has no operation that creates, changes, moves or deletes anything in it. "Blurry" and "duplicate" are labels. The app's data, cache and settings live elsewhere, and a photo folder that contains them is refused. Exports go to a **new** folder in an output folder that must lie outside the photo folder (symbolic links and other spellings of the path are resolved first), so nothing that already exists is overwritten or removed. |
 | Private details in shared photos | The WhatsApp HD profile writes pixels and an sRGB profile only: no GPS location, EXIF, XMP, IPTC, comments or thumbnails. The Original files profile keeps all of it, and the page warns about that. |
 | Response hardening | Security headers on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Content-Security-Policy that allows the local app only. |
+
+### A page on port 80 of your computer
+
+A browser leaves out the port in `Origin` if it is 80, and the app accepts an `Origin`
+without a port. So if another program on your computer serves a page at `http://localhost`
+or `http://127.0.0.1`, that page can send the app requests that need no JSON content. With
+them, it can stop a step or an export, open the dialog for choosing a folder, start the
+download for People, or delete the face data. It can't start a step or an export, mark
+photos or change settings: those requests need JSON content, and the browser only sends that
+to another address if the app allows it, which it doesn't. For the same reason, the page's
+script can't read the app's answers.
 
 ## What the app stores
 
@@ -67,6 +79,18 @@ server hardening (the app is single-user and loopback-only).
 On macOS and Linux, the data folder is created so that only your user account
 can open it. On Windows, it is in your user profile, which other users can't
 open. The data is not encrypted.
+
+The folder for thumbnails and previews is private in the same way: on macOS and
+Linux, the page lets only your user account open it, each time it starts, also if
+the folder exists already. If the system removes the folder while the page runs,
+the page creates it again in the same way. If it can't make the folder private
+when it starts, for example because another user of the computer has made a folder
+with that name, it leaves that one alone and says so in its log. It then uses a new private folder until it ends, `photocurator_thumbs_`
+with random characters after it, and deletes that one when you quit. If it is
+killed or crashes, the folder stays until you or the system delete it. On Windows,
+the app doesn't change who can open the folder. There, the temporary folder is
+normally in your user profile, and the permissions that the app could set have
+little effect.
 
 To delete any of it, quit the app and delete the folder or file. Nothing of it
 is needed to open your photos or exports.
@@ -108,6 +132,15 @@ Neither can reach these copies:
   with `photo-curator-damaged`. The page and the command list them. Delete them
   yourself if you don't need them.
 - Backups of your computer, such as Time Machine.
+
+If the page couldn't use the usual folder for thumbnails, it has a
+[folder of its own](#what-the-app-stores) while it runs. **Delete face data…** deletes the
+thumbnails of faces in it, but the command doesn't know it. If that folder was left
+after a crash, neither can reach it: delete it yourself.
+
+Both delete nothing in a `photocurator_thumbs` that is a link or, on macOS and Linux,
+belongs to another user. The same goes for the folder `faces` in it. They say so, and
+delete the rest of the face data.
 
 ### Body data
 
@@ -170,8 +203,6 @@ sha256sum --ignore-missing -c CHECKSUMS-bundles.txt
 ```
 
 On Windows, run `Get-FileHash <file>` in PowerShell and compare the result.
-
-`CHECKSUMS.txt` is for the files in this repository, not for release downloads.
 
 If the checksum does not match, do not run the file — re-download from the
 official source.

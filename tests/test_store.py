@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 from helpers import RAW_SAMPLE, save, scene, snapshot
 
-from curator import store
+from curator import paths, store
 from curator.brighter import Brighter
 from curator.folders import folder_problem, list_images
-from curator.store import StoreError, data_folder, default_data_folder, identity, open_store
+from curator.paths import data_folder, default_data_folder
+from curator.store import StoreError, identity, open_store
 
 no_permissions = pytest.mark.skipif(
     os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
@@ -158,7 +159,7 @@ def test_a_photo_folder_with_the_data_is_refused(folder, client, app, monkeypatc
 
 def test_a_folder_with_the_usual_place_is_refused(folder, monkeypatch, tmp_path):
     monkeypatch.delenv('PHOTOCURATOR_DATA')
-    monkeypatch.setattr(store, 'default_data_folder', lambda: tmp_path / 'home' / 'data')
+    monkeypatch.setattr(paths, 'default_data_folder', lambda: tmp_path / 'home' / 'data')
     (tmp_path / 'home').mkdir()
     assert folder_problem(str(tmp_path / 'home')) and folder_problem(str(tmp_path))
     assert folder_problem(str(folder)) is None

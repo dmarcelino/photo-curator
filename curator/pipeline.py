@@ -1,15 +1,17 @@
-"""The three steps, Cull, Dedup and Rank, for one photo folder, and finding people,
-which the selection only uses with People Coverage.
+"""Cull, Dedup and Rank for one photo folder, finding people, which the selection only uses
+with People Coverage, and looking for crops and brighter versions of the selected photos.
 
-The page runs one step at a time and shows it live; the command line runs the
-three steps. Both get the same result, because everything is decided here and in
-decide.py. It doesn't depend on how many photos are measured at the same time either.
+The page runs one step at a time, with Analysis, and shows it live. The command line runs
+them all with run(). Both get the same result, because they use the same methods of Analysis
+and the same modules that decide: decide.py, coverage.py, people.py, crops.py and brighter.py,
+and dedup.py for the groups. It doesn't depend on how many photos are measured at the same
+time either.
 """
 
 from dataclasses import dataclass, field, replace
-from typing import Optional
+from typing import Optional, Tuple
 
-from . import bodies, brighter, crops, dates, decide, faces, workers
+from . import bodies, brighter, crops, dates, decide, faces, images, improvements, workers
 from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
@@ -23,7 +25,7 @@ DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
 
 @dataclass(frozen=True)
 class Settings:
-    """What the user can choose, with the defaults that the page shows."""
+    """What the user can choose, with the defaults. The limits are in SETTINGS."""
     strictness: float = 1.0
     adaptive: bool = True
     rescue: bool = True
@@ -40,6 +42,158 @@ class Settings:
     # Only the photos that were taken from `start` to `end`, as in dates.py, or None.
     start: Optional[str] = None
     end: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Setting:
+    """What a field of Settings can be. `kind` is 'number', 'whole' (a whole number), 'switch',
+    'choice', 'file type' or 'weights' (a whole number for each)."""
+    name: str                                       # of the field
+    label: str                                      # for messages
+    kind: str
+    limits: Optional[Tuple[float, float]] = None    # both are allowed. See limits_of()
+    choices: Tuple[str, ...] = ()
+    asked_as: Optional[str] = None                  # its name in a request, if that is another one
+
+    @property
+    def in_request(self):
+        """Its name in the requests and answers of the page's server."""
+        return self.asked_as or self.name
+
+
+# Every setting that the page and the command line can set, by the name of its field. Both take the
+# limits from here. Not `profile`, which the export checks, and not the dates, which each step has.
+SETTINGS = {setting.name: setting for setting in (
+    Setting('strictness', 'Strictness', 'number', (0.6, 1.6)),
+    Setting('adaptive', 'Adaptive thresholds', 'switch'),
+    Setting('rescue', 'Quality rescue', 'switch'),
+    Setting('similarity', 'Similarity', 'number', (0.5, 0.95)),
+    Setting('type', 'The file type', 'file type'),
+    Setting('pairs', 'RAW+JPG pairs', 'choice', choices=('both', 'raw', 'jpg')),
+    Setting('weights', 'The weights', 'weights', (0, 50)),
+    Setting('top', 'TOP N', 'whole', (1, 500), asked_as='topn'),
+    Setting('people_coverage', 'People Coverage', 'switch'),
+    Setting('alike', 'How alike', 'number'),        # its limits belong to the model
+    Setting('suggest_crops', 'Suggest crops', 'switch'),
+    Setting('suggest_brighter', 'Suggest brighter faces', 'switch'))}
+
+
+# For every field of Settings, the steps whose results no later step can build on once the field has
+# another value than they were made with. Only for the page: run() has no earlier results.
+MAKES_OUTDATED = {
+    'strictness': (),            # These three make the tiers, and a later step takes those.
+    'adaptive': (),
+    'rescue': (),
+    'similarity': (),            # Rank takes the groups as Dedup made them.
+    # Dedup groups only the photos of this type, and only one half of each pair. What it kept lacks
+    # those that another value asks for.
+    'type': ('dedup',),
+    'pairs': ('dedup',),
+    'weights': (),               # These seven are only used once the photos have scores.
+    'top': (),
+    'profile': (),
+    'people_coverage': (),
+    'alike': (),
+    'suggest_crops': (),
+    'suggest_brighter': (),
+    'start': (),                 # A later step takes the dates of the result that it builds on.
+    'end': ()}
+
+
+def outdated_by(step, made_with, asked):
+    """The names of the settings because of which a later step that runs with `asked` can't build on
+    the results of `step`, which were `made_with` others. Both are a Settings."""
+    return tuple(name for name, steps in MAKES_OUTDATED.items()
+                 if step in steps and getattr(made_with, name) != getattr(asked, name))
+
+
+def defaults():
+    """The settings before the user chooses any. How alike faces must be depends on the model
+    that is in use now."""
+    return Settings(alike=faces.CURRENT.alike)
+
+
+def limits_of(name):
+    """(the lowest, the highest value) of a number, or of each weight."""
+    return faces.CURRENT.alike_range if name == 'alike' else SETTINGS[name].limits
+
+
+def described():
+    """{its name in a request: its default, and its limits or choices} of each setting, as plain
+    values for the page."""
+    held, result = defaults(), {}
+    for name, setting in SETTINGS.items():
+        result[setting.in_request] = those = {'default': getattr(held, name)}
+        if setting.choices:
+            those['choices'] = list(setting.choices)
+        elif setting.kind in ('number', 'whole', 'weights'):
+            those['min'], those['max'] = limits_of(name)
+    return result
+
+
+# For messages and the help of the command line.
+FILE_TYPES = 'all, raw, jpg, heic or a format such as ext:nef'
+
+
+def file_type(text):
+    """A file type in the form that Settings has, such as `raw` or `ext:nef`, or None if there is
+    no such one."""
+    formats = {e.lstrip('.') for e in images.RAW_EXTS | images.HEIF_EXTS} | {
+        'jpg', 'png', 'tif', 'tiff', 'bmp', 'webp'}
+    value = text.lower()
+    return value if value in ('all', 'raw', 'jpg', 'heic') or (
+        value.startswith('ext:') and value[4:] in formats) else None
+
+
+def changed(held, asked):
+    """`held`, which is a Settings, with the values of a request in place of its own: (the new
+    Settings, None), or (None, why a value can't be used). `asked` can have any value that JSON can
+    have. What it doesn't name stays, also each weight, and a name that is no setting is ignored."""
+    new = {}
+    for name, setting in SETTINGS.items():
+        if setting.in_request in asked:
+            new[name], why = _checked(setting, asked[setting.in_request], getattr(held, name))
+            if why:
+                return None, why
+    return replace(held, **new), None
+
+
+def _checked(setting, value, held):
+    """(the value as Settings has it, None), or (None, why it can't be used)."""
+    label, kind = setting.label, setting.kind
+    if kind == 'switch':
+        return (value, None) if isinstance(value, bool) else (
+            None, f'{label} must be true or false')
+    if kind == 'choice':
+        return (value, None) if value in setting.choices else (
+            None, f'{label} must be one of: {", ".join(setting.choices)}')
+    if kind == 'file type':
+        known = file_type(value) if isinstance(value, str) else None
+        return (known, None) if known else (
+            None, f'{label} must be {FILE_TYPES}')
+    low, high = limits_of(setting.name)
+    if kind == 'number':
+        return (float(value), None) if _is_number(value, low, high) else (
+            None, f'{label} must be from {low} to {high}')
+    if kind == 'whole':
+        return (int(value), None) if _is_whole(value, low, high) else (
+            None, f'{label} must be a whole number from {low} to {high}')
+    if not isinstance(value, dict) or not set(value) <= set(held):
+        return None, f'{label} must be given by name, with: {", ".join(held)}'
+    for name, weight in value.items():
+        if not _is_whole(weight, low, high):
+            return None, f'The weight of {name} must be a whole number from {low} to {high}'
+    return {**held, **{name: int(weight) for name, weight in value.items()}}, None
+
+
+def _is_number(value, low, high):
+    # For Python, True is a number too. Nothing compares with "not a number", so it is refused.
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and low <= value <= high)
+
+
+def _is_whole(value, low, high):
+    return _is_number(value, low, high) and value == int(value)
 
 
 class Analysis:
@@ -282,7 +436,7 @@ def with_everyone(scores, others, weights, top, groups, left_out, found, sharpne
 
 @dataclass
 class Result:
-    """The outcome of all three steps."""
+    """The outcome of run()."""
     decisions: list              # a decide.Decision for each photo, by name
     tiers: dict                  # {name: tier}
     marked: set                  # names of the photos whose tier was set by hand
@@ -291,20 +445,25 @@ class Result:
     coverage: Optional[Coverage] = None      # with People Coverage
     # Names of photos that could be read, but not searched for faces.
     no_faces: list = field(default_factory=list)
-    suggested: dict = field(default_factory=dict)      # {name: its Crops}, if asked for
-    # Names of photos that could not be searched for bodies then.
-    no_bodies: list = field(default_factory=list)
-    crops: dict = field(default_factory=dict)          # as to_apply() returns them
-    # The same three for brighter versions: {name: its Brighter} without the photos that the
-    # user keeps as they are, the names of photos in which the lightness could not be
-    # measured, and what to_apply() returns.
-    suggested_brighter: dict = field(default_factory=dict)
-    no_lightness: list = field(default_factory=list)
+    # {name of a kind of improvement: its improvements.Found}, for those that were asked for.
+    # Without suggestions for the photos that the user keeps as they are.
+    searches: dict = field(default_factory=dict)
+    # What the user accepted, as to_apply() returns it.
+    crops: dict = field(default_factory=dict)
     brighter: dict = field(default_factory=dict)
 
     def selected(self):
         """Best first."""
         return sorted((d for d in self.decisions if d.rank), key=lambda d: d.rank)
+
+    def suggested(self, kind):
+        """{name: what is suggested} for a kind of improvement, by its name."""
+        return self.searches[kind].suggested if kind in self.searches else {}
+
+    def not_searched(self, kind):
+        """The names of the photos with known faces that could not be searched for this kind."""
+        found = self.searches.get(kind)
+        return [name for name in found.problems if name not in found.no_faces] if found else []
 
 
 @dataclass(frozen=True)
@@ -328,11 +487,12 @@ def to_apply(photos, accepted):
             for name, what in accepted.items() if name in photos}
 
 
-def run(store, folder, settings, watch, model=None, finder=None, body_model=None):
-    """All three steps, as God Mode runs them. `watch(step, done, total, photo)`
-    is called as in Analysis. People Coverage needs the loaded `model` of faces.CURRENT,
-    suggestions for brighter versions that of faces.FINDER, and suggestions for crops also
-    that of bodies.CURRENT."""
+def run(store, folder, settings, watch, model=None, loaded=()):
+    """Cull, Dedup and Rank, and then what the settings ask for: People Coverage, and looking
+    for improvements of the selected photos. The page doesn't use this: there, also God Mode
+    starts one step after the other. `watch(step, done, total, photo)` is called as in Analysis.
+    People Coverage needs the loaded `model` of faces.CURRENT, and improvements need those of
+    improvements.entries_of() their kinds, `loaded`."""
     def step(name):
         return lambda *progress: watch(name, *progress)
 
@@ -368,26 +528,18 @@ def run(store, folder, settings, watch, model=None, finder=None, body_model=None
     chosen = sorted((d for d in decisions if d.rank), key=lambda d: d.rank)
     selected = Analysis(store, folder, settings,
                         photos={d.name: analysis.photos[d.name] for d in chosen})
-    found, suggested, suggested_brighter = {}, {}, {}
-    if settings.suggest_crops or settings.suggest_brighter:
-        selected.where_faces_are(faces.FINDER, finder, found, step('faces'))
-    # The same photo can fail for each kind, so each one starts with only these problems.
-    without_faces, no_lightness, no_bodies = dict(selected.problems), [], []
-    if settings.suggest_brighter:
-        selected.brighter(found, suggested_brighter, step('lightness'))
-        for name in store.kept_as_they_are(folder):
-            suggested_brighter.pop(name, None)
-        no_lightness = [name for name in selected.problems if name not in without_faces]
-        selected.problems = dict(without_faces)
-    if settings.suggest_crops:
-        selected.crops(bodies.CURRENT, body_model, found, suggested, step('bodies'))
-        no_bodies = [name for name in selected.problems if name not in without_faces]
+    searches = {}
+    for kind, found in improvements.search(
+            selected, improvements.asked_for(settings), loaded,
+            lambda kind, found: step(kind.progress if kind else 'faces')):
+        for name in kind.kept(selected):
+            found.suggested.pop(name, None)
+        no_faces += [name for name in found.no_faces if name not in no_faces]
+        searches[kind.name] = found
     return Result(
         decisions=decisions,
         tiers=tiers, marked=analysis.marked, groups=groups,
         scores={s.filename: s for s in scores + others}, coverage=covered,
-        no_faces=no_faces + [name for name in without_faces if name not in no_faces],
-        suggested=suggested, no_bodies=no_bodies,
+        no_faces=no_faces, searches=searches,
         crops=to_apply(analysis.photos, store.crops(folder)),
-        suggested_brighter=suggested_brighter, no_lightness=no_lightness,
         brighter=to_apply(analysis.photos, store.brighter(folder)))

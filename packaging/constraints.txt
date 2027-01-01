@@ -1,5 +1,17 @@
-# Exact versions for the offline bundles, where requirements.txt allows a range.
-# Both have wheels for every bundle: cp39 macOS arm64, cp311 Windows and Linux.
+# Exact versions for the offline bundles and for running from source, of what requirements.txt
+# leaves open.
+
+# It allows a range for these. Both have wheels for every bundle: cp39 macOS arm64, cp311
+# Windows and Linux.
 rawpy==0.27.0
 # 1.1.1 is the last pillow-heif for Python 3.9 (the Mac bundle).
 pillow-heif==1.1.1
+
+# It doesn't name these, because only some systems need them. A constraint alone installs nothing.
+# Flask needs importlib-metadata before Python 3.10, and that needs zipp. The Mac bundle has
+# neither: pip decides this by the Python that builds the bundle. Only the command `flask` uses
+# them, and the app doesn't.
+importlib-metadata==8.7.1
+zipp==3.23.1
+# click needs it on Windows.
+colorama==0.4.6

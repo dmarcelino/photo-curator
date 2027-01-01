@@ -1,18 +1,20 @@
 """Reading photos: every format, rotation, sharpness and camera details."""
 
 import io
+import logging
 import os
 
 import cv2
 import numpy as np
 import pytest
-from helpers import RAW_SAMPLE, blurred, raw_photo, save, scene
+from helpers import RAW_SAMPLE, blurred, raw_photo, save, scene, the_entry
 from PIL import Image, ImageDraw
 from PIL.TiffImagePlugin import IFDRational
 
-from curator import images
+from curator import images, paths
 from curator.decide import classify_sharpness
 from curator.sharpness import region_sharpness, sharpness_score
+from web import pictures
 
 FORMATS = ('jpg', 'jpeg', 'png', 'tif', 'tiff', 'bmp', 'webp', 'heic', 'heif', 'hif')
 ORANGE = (230, 120, 20)
@@ -66,14 +68,24 @@ def test_raw_without_a_preview_is_developed(monkeypatch):
     assert np.corrcoef(preview.ravel(), developed.ravel())[0, 1] > 0.8
 
 
+def test_the_log_says_that_a_preview_cannot_be_opened(monkeypatch, caplog):
+    """The photo is developed then, which takes much longer. No warning, or the command line
+    would say something new."""
+    monkeypatch.setattr(images, '_embedded_jpeg', lambda path: b'not a photo')
+    with caplog.at_level(logging.INFO, 'curator.images'):
+        assert images.open_image_pil(RAW_SAMPLE).format is None      # developed, not opened
+    entry = the_entry(caplog, 'curator.images')
+    assert entry.levelname == 'INFO' and str(RAW_SAMPLE) in entry.getMessage()
+
+
 @pytest.mark.parametrize('ext', ('jpg', 'png', 'heic', 'cr2'))
-def test_unreadable_files_do_not_raise(tmp_path, app, ext):
+def test_unreadable_files_do_not_raise(tmp_path, ext):
     path = tmp_path / f'broken.{ext}'
     path.write_bytes(b'not a photo')
     assert images.imread_bgr(str(path)) is None
     assert images.imread_gray(str(path)) is None
-    assert app.make_thumb_file(str(path)) is None
-    assert app.extract_exif(str(path)) == {}
+    assert pictures.make_thumb_file(str(path)) is None
+    assert pictures.extract_exif(str(path)) == {}
     with pytest.raises(OSError):
         images.open_image_pil(path)
 
@@ -125,12 +137,12 @@ def test_no_half_written_picture_is_left_behind(tmp_path, client, app, monkeypat
         with open(file, 'wb') as f:
             f.write(b'half')
         raise OSError('No space left on device')
-    before = set(app.THUMB_DIR.iterdir())
+    before = set(paths.cache_folder().iterdir())
     with monkeypatch.context() as m:
         m.setattr(Image.Image, 'save', disk_full)
         app.state['folder'] = str(path.parent)
         client.get(route, query_string={'path': str(path)})
-    assert set(app.THUMB_DIR.iterdir()) == before
+    assert set(paths.cache_folder().iterdir()) == before
     assert Image.open(io.BytesIO(served(client, app, path, route).data)).format == 'JPEG'
 
 
@@ -159,12 +171,33 @@ def test_rotation_is_applied_everywhere(tmp_path, client, app):
     assert bgr.shape[:2] == (400, 200) and is_orange(bgr[20, 100][::-1])
 
 
-def test_a_changed_photo_gets_a_new_thumbnail(tmp_path, app):
-    path = save(tmp_path / 'a.jpg', scene(1))
-    first = app.make_thumb_file(str(path))
-    assert app.make_thumb_file(str(path)) == first
+def test_a_damaged_photo_is_not_read_again_at_once(tmp_path, client, app, monkeypatch, caplog):
+    """The page asks up to four times for a small picture that doesn't arrive."""
+    path, read, tried = tmp_path / 'broken.jpg', pictures.open_image_pil, []
+    path.write_bytes(b'not a photo')
+    app.state['folder'] = str(tmp_path)
+    monkeypatch.setattr(pictures, 'open_image_pil', lambda p: tried.append(p) or read(p))
+
+    def ask(times=4):
+        return [client.get('/api/thumb', query_string={'path': str(path), 'again': n}).status_code
+                for n in range(times)]
+    assert ask() == [404] * 4 and len(tried) == 1
+    assert len([r for r in caplog.records if 'thumb fail' in r.getMessage()]) == 1
+    # Later, it is read again, and a photo that was changed is read at once.
+    now = pictures.time.monotonic()
+    monkeypatch.setattr(pictures.time, 'monotonic', lambda: now + pictures.AGAIN_AFTER)
+    assert ask() == [404] * 4 and len(tried) == 2
+    save(path, scene(1))
     os.utime(path, (1, 1))
-    assert app.make_thumb_file(str(path)) != first
+    assert ask() == [200] * 4 and len(tried) == 3
+
+
+def test_a_changed_photo_gets_a_new_thumbnail(tmp_path):
+    path = save(tmp_path / 'a.jpg', scene(1))
+    first = pictures.make_thumb_file(str(path))
+    assert pictures.make_thumb_file(str(path)) == first
+    os.utime(path, (1, 1))
+    assert pictures.make_thumb_file(str(path)) != first
 
 
 # ------------------------------------------------------------------- sharpness
@@ -243,38 +276,60 @@ def test_camera_details(tmp_path, client, app):
         'lat': -33.858333, 'lon': 151.21}
 
 
-def test_camera_details_from_heic_and_raw(tmp_path, app):
+def test_camera_details_from_heic_and_raw(tmp_path):
     exif = Image.Exif()
     exif[0x010F], exif[0x0110] = 'Apple', 'iPhone 15'
     path = save(tmp_path / 'a.heic', scene(1), taken='2024:06:01 12:30:45', exif=exif)
-    assert app.extract_exif(path) == {
+    assert pictures.extract_exif(path) == {
         'date': '2024-06-01', 'time': '12:30:45', 'camera': 'Apple iPhone 15'}
-    assert app.extract_exif(RAW_SAMPLE)['camera'] == 'Panasonic DMC-LX7'
+    assert pictures.extract_exif(RAW_SAMPLE)['camera'] == 'Panasonic DMC-LX7'
 
 
-def test_capture_date_and_lens_come_from_the_camera(tmp_path, app):
+def test_capture_date_and_lens_come_from_the_camera(tmp_path):
     exif = Image.Exif()
     exif[0x0132] = '2024:07:01 09:00:00'       # edited a month later
     exif.get_ifd(0x8769).update({0x9003: '2024:06:01 12:30:45', 0xA434: 'RF50mm F1.8 STM'})
-    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
+    assert pictures.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
         'date': '2024-06-01', 'time': '12:30:45', 'lens': 'RF50mm F1.8 STM'}
 
 
-def test_the_modified_date_is_shown_when_there_is_no_other(tmp_path, app):
+def test_the_modified_date_is_shown_when_there_is_no_other(tmp_path):
     exif = Image.Exif()
     exif[0x0132] = '2024:07:01 09:00:00'
-    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
+    assert pictures.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif)) == {
         'date': '2024-07-01', 'time': '09:00:00'}
 
 
-def test_photos_without_camera_details(tmp_path, app):
-    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1))) == {}
+def test_photos_without_camera_details(tmp_path):
+    assert pictures.extract_exif(save(tmp_path / 'a.jpg', scene(1))) == {}
+
+
+def test_the_log_says_where_reading_the_details_failed(tmp_path, client, app, monkeypatch, caplog):
+    """The page still gets what was read before."""
+    def defect(value):
+        return {}['no such key']
+    monkeypatch.setattr(pictures, '_ratio', defect)
+    path = save(tmp_path / 'a.jpg', scene(1), taken='2024:06:01 12:30:45')
+    assert served(client, app, path, '/api/exif').json == {'date': '2024-06-01', 'time': '12:30:45'}
+    entry = the_entry(caplog, 'web.pictures')
+    assert entry.levelname == 'WARNING' and entry.exc_info[0] is KeyError
+    assert str(path) in entry.getMessage()
+
+
+@pytest.mark.parametrize('content', [b'not a photo', None], ids=['damaged', 'missing'])
+def test_a_photo_that_cannot_be_opened_is_logged_in_one_line(tmp_path, caplog, content):
+    path = tmp_path / 'broken.jpg'
+    if content:
+        path.write_bytes(content)
+    assert pictures.extract_exif(str(path)) == {}
+    entry = the_entry(caplog, 'web.pictures')
+    assert entry.levelname == 'WARNING' and not entry.exc_info and str(path) in entry.getMessage()
 
 
 @pytest.mark.parametrize('seconds, text', [
     (IFDRational(1, 8000), '1/8000s'), (IFDRational(1, 3), '1/3s'),
     (IFDRational(1), '1.0s'), (IFDRational(25, 10), '2.5s')])
-def test_shutter_speed(tmp_path, app, seconds, text):
+def test_shutter_speed(tmp_path, seconds, text):
     exif = Image.Exif()
     exif.get_ifd(0x8769)[0x829A] = seconds
-    assert app.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif))['shutter'] == text
+    assert pictures.extract_exif(save(tmp_path / 'a.jpg', scene(1), exif=exif))['shutter'] == text

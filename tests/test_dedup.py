@@ -99,8 +99,8 @@ def test_exporting_together_is_not_a_burst(tmp_path, dedup, first, second, kept)
 def test_threshold_is_respected(tmp_path, dedup):
     for name, img in zip('ab', reframed(60)):
         save(tmp_path / f'{name}.jpg', img)
-    assert len(dedup(tmp_path, threshold=0.8)) == 2
-    assert len(dedup(tmp_path, threshold=0.7)) == 1
+    assert len(dedup(tmp_path, similarity=0.8)) == 2
+    assert len(dedup(tmp_path, similarity=0.7)) == 1
 
 
 @pytest.mark.parametrize('sharp_one', ['a.jpg', 'b.jpg', 'c.jpg'])

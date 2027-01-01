@@ -234,13 +234,6 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:'
 a{color:var(--ink);text-decoration:none}a:hover{color:var(--acc)}
 h1,h2,h3,p{margin:0}
 </style>
-<style>.h0:hover{filter:brightness(1.08);color:var(--acc-ink)}
-.h1:hover{border-color:var(--ink);color:var(--ink)}
-.h2:hover{border-color:var(--ink);color:var(--ink)}
-.h3:hover{background:var(--acc);color:var(--acc-ink)}
-.h4:hover{background:var(--acc);color:var(--acc-ink)}
-.h5:hover{background:var(--acc);color:var(--acc-ink)}
-.h6:hover{border-color:var(--ink)}</style>
 </head>
 <body>
 <div style="min-height:100vh;background:var(--bg);color:var(--ink)">
@@ -250,10 +243,10 @@ h1,h2,h3,p{margin:0}
   <div style="max-width:1200px;margin:0 auto;padding:14px 24px;display:flex;align-items:center;gap:24px;flex-wrap:wrap">
     <a href="#top" style="display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:-0.01em">
       <span style="width:26px;height:26px;border-radius:50%;border:2px solid var(--acc);display:grid;place-items:center"><span style="width:10px;height:10px;border-radius:50%;background:var(--acc)"></span></span>
-      Photo Curator <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink3);font-weight:400">v7.0</span>
+      Photo Curator <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink3);font-weight:400">v8.0</span>
     </a>
     <nav style="display:flex;gap:22px;font-size:14px;color:var(--ink2);flex:1;flex-wrap:wrap">
-      <a href="#steps" style="color:var(--ink2)">Pipeline</a><a href="#formats" style="color:var(--ink2)">RAW &amp; HEIC</a><a href="#privacy" style="color:var(--ink2)">Privacy</a><a href="#download" style="color:var(--ink2)">Download</a>
+      <a href="#steps" style="color:var(--ink2)">Pipeline</a><a href="#formats" style="color:var(--ink2)">RAW &amp; HEIC</a><a href="#privacy" style="color:var(--ink2)">Privacy</a><a href="#download" style="color:var(--ink2)">Install</a>
     </nav>
     <div style="display:flex;gap:10px;align-items:center">
       <button onclick="toggleTheme()" id="themeBtn" aria-label="Toggle theme" style="height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--ink2);font:500 13px 'JetBrains Mono',monospace;cursor:pointer">Dark</button>
@@ -271,26 +264,11 @@ h1,h2,h3,p{margin:0}
       <span style="padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in oklab,var(--bg) 70%,transparent)">100% local</span>
       <span style="padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in oklab,var(--bg) 70%,transparent)">Offline</span>
       <span style="padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in oklab,var(--bg) 70%,transparent)">Open source · MIT</span>
-      <span style="padding:6px 10px;border:1px solid var(--acc);color:var(--acc);border-radius:999px;background:color-mix(in oklab,var(--bg) 70%,transparent)">New: HEIC in v7.0</span>
     </div>
     <h1 style="font-size:clamp(40px,6.4vw,84px);line-height:0.98;letter-spacing:-0.035em;font-weight:600;max-width:15ch;text-wrap:balance">Come home with 3,000 photos. Leave with your 50 best.</h1>
     <p style="margin-top:26px;max-width:62ch;font-size:18px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Point Photo Curator at a folder of JPEG, PNG, iPhone HEIC or RAW files. It drops the blurry frames, collapses burst duplicates and surfaces your keepers. Everything runs on your own machine.</p>
 
-    <div style="margin-top:40px;display:flex;gap:12px;flex-wrap:wrap">
-      <a href="https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Mac-AppleSilicon-Offline-v7.0.zip" style="display:flex;flex-direction:column;gap:2px;padding:14px 22px;border-radius:12px;background:var(--acc);color:var(--acc-ink);min-width:200px" class="h0">
-        <span style="font-weight:600;font-size:16px">Download for Mac</span>
-        <span style="font-family:'JetBrains Mono',monospace;font-size:12px;opacity:0.8">Apple Silicon M1–M6 · 76 MB</span>
-      </a>
-      <a href="https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Windows-x64-Offline-v7.0.zip" style="display:flex;flex-direction:column;gap:2px;padding:14px 22px;border-radius:12px;border:1px solid var(--ink3);background:color-mix(in oklab,var(--bg) 60%,transparent);min-width:200px" class="h1">
-        <span style="font-weight:600;font-size:16px">Download for Windows</span>
-        <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink2)">x64 · 86 MB</span>
-      </a>
-      <a href="https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Linux-x64-Offline-v7.0.tar.gz" style="display:flex;flex-direction:column;gap:2px;padding:14px 22px;border-radius:12px;border:1px solid var(--ink3);background:color-mix(in oklab,var(--bg) 60%,transparent);min-width:200px" class="h2">
-        <span style="font-weight:600;font-size:16px">Download for Linux</span>
-        <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink2)">x86_64 · 124 MB</span>
-      </a>
-    </div>
-    <p style="margin-top:16px;font-size:14px;color:var(--ink2)">Offline bundles, nothing to install. <a href="#download" style="color:var(--acc);border-bottom:1px solid currentColor">Install steps, requirements and run from source ↓</a></p>
+    <p style="margin-top:40px;font-size:16px;color:var(--ink2)">Runs from source on macOS, Windows and Linux. <a href="#download" style="color:var(--acc);border-bottom:1px solid currentColor">Requirements and install steps ↓</a></p>
   </div>
 </section>
 
@@ -408,7 +386,7 @@ h1,h2,h3,p{margin:0}
       <p style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--acc);letter-spacing:0.08em;text-transform:uppercase;margin-bottom:14px">The pipeline</p>
       <h2 style="font-size:clamp(32px,4vw,52px);line-height:1.02;letter-spacing:-0.03em;font-weight:600;text-wrap:balance">Three steps to your best shots, and a fourth to export them.</h2>
     </div>
-    <p style="font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">A long shoot is mostly noise: near-identical frames, blurred misfires, a handful of keepers buried in the middle. Photo Curator does the first pass in seconds per hundred photos, and every decision stays reversible. Nothing is deleted or moved until you say so.</p>
+    <p style="font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">A long shoot is mostly noise: near-identical frames, blurred misfires, a handful of keepers buried in the middle. Photo Curator does the first pass in seconds per hundred photos, and every decision stays reversible. Nothing in your photo folder is ever deleted or moved.</p>
   </div>
 
   <div style="display:grid;gap:16px">
@@ -417,7 +395,7 @@ h1,h2,h3,p{margin:0}
         <div style="padding:36px;display:flex;flex-direction:column;gap:18px">
           <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--acc)">Step 1 · Cull</span>
           <h3 style="font-size:28px;line-height:1.1;letter-spacing:-0.02em;font-weight:600;text-wrap:balance">Drop the out-of-focus shots first.</h3>
-          <p style="font-size:15px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Sharpness is measured as var(Laplacian) / var(image) on a normalized copy, so it judges real focus, not contrast. Big skies, haze and night scenes are kept, not punished.</p>
+          <p style="font-size:15px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Sharpness is measured as var(Laplacian) / var(image), so it judges real focus, not contrast. It is measured for each part of a small copy, and the sharpest parts count. Big skies, haze and night scenes are kept, not punished.</p>
           <ul style="margin:4px 0 0;padding:0;list-style:none;display:grid;gap:8px;font-size:14px;color:var(--ink2)">
             
               <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Sorted into Sharp · Soft (recoverable) · Blurry</span></li>
@@ -426,7 +404,7 @@ h1,h2,h3,p{margin:0}
             
               <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>One-click Sharp ⇄ Blurry override on any frame</span></li>
             
-              <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Adjustable strictness; blurry shots move only when you press the button</span></li>
+              <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Adjustable strictness; blurry shots are only labelled, never moved</span></li>
             
           </ul>
         </div>
@@ -468,7 +446,7 @@ h1,h2,h3,p{margin:0}
             
               <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Adjustable scoring weights</span></li>
             
-              <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>Skip Dedup? Ranking folds the clustering in automatically</span></li>
+              <li style="display:flex;gap:10px;align-items:baseline"><span style="width:6px;height:6px;border-radius:50%;background:var(--acc);flex:none;transform:translateY(-2px)"></span><span>If you skip Dedup, several photos of one burst can be in the TOP N</span></li>
             
           </ul>
         </div>
@@ -509,7 +487,7 @@ h1,h2,h3,p{margin:0}
       
         <div style="padding:26px;border:1px solid var(--line);border-radius:14px;background:color-mix(in oklab,var(--panel) 88%,transparent);backdrop-filter:blur(8px)">
           <h3 style="font-size:18px;font-weight:600;letter-spacing:-0.01em">Every major RAW format</h3>
-          <p style="margin-top:10px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Canon CR2 / CR3, Nikon NEF, Sony ARW, Adobe DNG, Fuji RAF, Olympus ORF, Panasonic RW2, Pentax PEF and more. The embedded JPEG preview is used for thumbnails, analysis and display, with a half-size RAW develop as fallback. Exports always copy the untouched original.</p>
+          <p style="margin-top:10px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Canon CR2 / CR3, Nikon NEF, Sony ARW, Adobe DNG, Fuji RAF, Olympus ORF, Panasonic RW2, Pentax PEF and more. The embedded JPEG preview is used for thumbnails, analysis and display, with a half-size RAW develop as fallback. Export exact copies of the originals, or JPEGs that are ready to share.</p>
         </div>
       
         <div style="padding:26px;border:1px solid var(--line);border-radius:14px;background:color-mix(in oklab,var(--panel) 88%,transparent);backdrop-filter:blur(8px)">
@@ -538,7 +516,7 @@ h1,h2,h3,p{margin:0}
     <div>
       <p style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--acc);letter-spacing:0.08em;text-transform:uppercase;margin-bottom:14px">Private by architecture</p>
       <h2 style="font-size:clamp(32px,4vw,52px);line-height:1.02;letter-spacing:-0.03em;font-weight:600;text-wrap:balance">Your photos never leave your machine.</h2>
-      <p style="margin-top:18px;font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Not a policy, a design. There is no cloud and nothing to sign into. The app runs a small server bound to <code style="font-family:'JetBrains Mono',monospace;font-size:14px;color:var(--ink)">127.0.0.1</code> and opens a browser tab against it.</p>
+      <p style="margin-top:18px;font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Not a policy, a design. There is no cloud and nothing to sign into. The app runs a small server bound to <code style="font-family:'JetBrains Mono',monospace;font-size:14px;color:var(--ink)">127.0.0.1</code>, and you open it in your browser.</p>
     </div>
     <div style="display:grid;gap:12px">
       
@@ -562,7 +540,7 @@ h1,h2,h3,p{margin:0}
           <span style="width:44px;height:44px;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--acc)">↩</span>
           <div>
             <h3 style="font-size:17px;font-weight:600">Always reversible</h3>
-            <p style="margin-top:6px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Nothing is deleted or moved without your say-so. Rejects relocate to Blurred/, Duplicates/ or TOP_N/ only when you press the button.</p>
+            <p style="margin-top:6px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Your photo folder is only ever read: nothing in it is moved, changed or deleted. Every decision is a label that you can undo.</p>
           </div>
         </div>
       
@@ -574,76 +552,26 @@ h1,h2,h3,p{margin:0}
 <section id="download" style="border-top:1px solid var(--line);background:var(--bg2)">
   <div style="max-width:1200px;margin:0 auto;padding:96px 24px">
     <p style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--acc);letter-spacing:0.08em;text-transform:uppercase;margin-bottom:14px">Get started</p>
-    <h2 style="font-size:clamp(32px,4vw,52px);line-height:1.02;letter-spacing:-0.03em;font-weight:600">Download.</h2>
-    <p style="margin-top:18px;max-width:60ch;font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Grab the offline package for your platform, or run it from source. Everything runs locally and opens in your browser at <code style="font-family:'JetBrains Mono',monospace;font-size:14px;color:var(--ink)">127.0.0.1:5014</code>.</p>
+    <h2 style="font-size:clamp(32px,4vw,52px);line-height:1.02;letter-spacing:-0.03em;font-weight:600">Install.</h2>
+    <p style="margin-top:18px;max-width:60ch;font-size:17px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Packages of this version are not published yet, so Photo Curator runs from source. Everything runs locally: start it, then open <code style="font-family:'JetBrains Mono',monospace;font-size:14px;color:var(--ink)">127.0.0.1:5014</code> in your browser.</p>
 
-    <div style="margin-top:48px;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px">
-      
-        <div style="display:flex;flex-direction:column;padding:28px;border:1px solid var(--line);border-radius:16px;background:var(--panel)">
-          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
-            <h3 style="font-size:20px;font-weight:600;letter-spacing:-0.01em">Mac · Apple Silicon</h3>
-            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink3);white-space:nowrap">~76 MB</span>
-          </div>
-          <span style="margin-top:10px;align-self:flex-start;font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--acc);border:1px solid var(--acc);padding:4px 8px;border-radius:999px">Recommended</span>
-          <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Python and every image library, RAW and HEIC included, are bundled inside. No install, no terminal, no internet needed.</p>
-          <ol style="margin:18px 0 0;padding-left:20px;display:grid;gap:8px;font-size:14px;line-height:1.5;color:var(--ink2)">
-            <li>Unzip and keep the PhotoCurator folder together.</li><li>Right-click “Start Photo Curator.command” → Open (first time only).</li><li>A boot animation plays, then your browser opens automatically.</li>
-          </ol>
-          <a href="https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Mac-AppleSilicon-Offline-v7.0.zip" style="margin-top:24px;display:block;text-align:center;padding:13px 18px;border-radius:10px;background:var(--ink);color:var(--bg);font-weight:600;font-size:15px" class="h3">Download · Apple Silicon</a>
-          <span style="margin-top:12px;font-family:'JetBrains Mono',monospace;font-size:11px;line-height:1.6;color:var(--ink3)">M1–M6 · macOS 11+ · runs entirely offline</span>
-        </div>
-      
-        <div style="display:flex;flex-direction:column;padding:28px;border:1px solid var(--line);border-radius:16px;background:var(--panel)">
-          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
-            <h3 style="font-size:20px;font-weight:600;letter-spacing:-0.01em">Windows</h3>
-            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink3);white-space:nowrap">~86 MB</span>
-          </div>
-          
-          <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">The same app with its own private Python 3.11 inside. Nothing is installed into Windows, nothing touches an existing Python.</p>
-          <ol style="margin:18px 0 0;padding-left:20px;display:grid;gap:8px;font-size:14px;line-height:1.5;color:var(--ink2)">
-            <li>Unzip and keep the PhotoCurator-Win folder together.</li><li>Double-click “Start Photo Curator.bat”.</li><li>SmartScreen may ask once: More info → Run anyway.</li>
-          </ol>
-          <a href="https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Windows-x64-Offline-v7.0.zip" style="margin-top:24px;display:block;text-align:center;padding:13px 18px;border-radius:10px;background:var(--ink);color:var(--bg);font-weight:600;font-size:15px" class="h4">Download · Windows x64</a>
-          <span style="margin-top:12px;font-family:'JetBrains Mono',monospace;font-size:11px;line-height:1.6;color:var(--ink3)">Windows 10 / 11 · 64-bit Intel or AMD · runs entirely offline</span>
-        </div>
-      
-        <div style="display:flex;flex-direction:column;padding:28px;border:1px solid var(--line);border-radius:16px;background:var(--panel)">
-          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
-            <h3 style="font-size:20px;font-weight:600;letter-spacing:-0.01em">Linux</h3>
-            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink3);white-space:nowrap">~124 MB</span>
-          </div>
-          
-          <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">Bundled CPython 3.11 and every library inside. No sudo, no system Python, nothing installed outside the folder.</p>
-          <ol style="margin:18px 0 0;padding-left:20px;display:grid;gap:8px;font-size:14px;line-height:1.5;color:var(--ink2)">
-            <li>Extract and keep the PhotoCurator-Linux folder together.</li><li>Run ./start-photo-curator.sh from a terminal.</li><li>Open the printed 127.0.0.1:5014 link in your browser.</li>
-          </ol>
-          <a href="https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Linux-x64-Offline-v7.0.tar.gz" style="margin-top:24px;display:block;text-align:center;padding:13px 18px;border-radius:10px;background:var(--ink);color:var(--bg);font-weight:600;font-size:15px" class="h5">Download · Linux x64</a>
-          <span style="margin-top:12px;font-family:'JetBrains Mono',monospace;font-size:11px;line-height:1.6;color:var(--ink3)">x86_64 · glibc 2.28+ (Ubuntu 20.04+, Debian 10+, RHEL 8+) · runs entirely offline</span>
-        </div>
-      
-    </div>
-
-    <div style="margin-top:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;border:1px solid var(--line);border-radius:16px;background:var(--panel);overflow:hidden">
+    <div style="margin-top:48px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;border:1px solid var(--line);border-radius:16px;background:var(--panel);overflow:hidden">
       <div style="padding:28px">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
-          <h3 style="font-size:20px;font-weight:600;letter-spacing:-0.01em">Run from source</h3>
-          <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink3)">~120 KB</span>
-        </div>
-        <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">For developers, or anyone comfortable with Python. Tiny download; you install the libraries yourself. Python 3.9+ · macOS / Windows / Linux · MIT licensed. RAW and HEIC need <code style="font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--ink)">pip install rawpy pillow-heif</code>.</p>
-        <a href="https://github.com/kotyzap/Photo-Curator/raw/main/photo-curator-7.zip" style="margin-top:22px;display:inline-block;padding:12px 18px;border-radius:10px;border:1px solid var(--ink3);font-weight:600;font-size:15px" class="h6">Download source</a>
+        <h3 style="font-size:20px;font-weight:600;letter-spacing:-0.01em">Run from source</h3>
+        <p style="margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink2);text-wrap:pretty">For developers, or anyone comfortable with Python. Get the source code from the repository that this page belongs to, with Code → Download ZIP on GitHub or with git clone; you install the libraries yourself. This version is a fork: the link “Original project” at the bottom of this page leads to a different version, not to this source code. Tested with Python 3.9 and 3.11 · macOS / Windows / Linux · MIT licensed.</p>
       </div>
-      <pre style="margin:0;padding:28px;background:var(--code);color:#e6e1da;font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.7;overflow:auto"># requires Python 3.9+
-unzip photo-curator-7.zip &amp;&amp; cd photo-curator-7
-pip install -r requirements.txt
+      <pre style="margin:0;padding:28px;background:var(--code);color:#e6e1da;font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.7;overflow:auto"># tested with Python 3.9 and 3.11
+# run this in the folder with the source code
+pip install -r requirements.txt -c packaging/constraints.txt
 python photo_curator.py</pre>
     </div>
-    <p style="margin-top:24px;font-size:14px;color:var(--ink3);line-height:1.6;max-width:70ch">Not sure which? Pick the offline package for your platform. All builds run on port 5014 (“50mm f/1.4”) because macOS reserves port 5000 for AirPlay.</p>
+    <p style="margin-top:24px;font-size:14px;color:var(--ink3);line-height:1.6;max-width:70ch">Photo Curator runs on port 5014 (“50mm f/1.4”) because macOS reserves port 5000 for AirPlay.</p>
   </div>
 </section>
 
 <footer style="border-top:1px solid var(--line)">
   <div style="max-width:1200px;margin:0 auto;padding:36px 24px;display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;font-size:14px;color:var(--ink2)">
-    <span>Photo Curator · Free &amp; open source · MIT · <a href="https://github.com/kotyzap/Photo-Curator" style="color:var(--ink2);border-bottom:1px solid var(--line)">GitHub</a> · <a href="https://ko-fi.com/B3S720JCU6" style="color:var(--ink2);border-bottom:1px solid var(--line)">Ko-fi</a></span>
+    <span>Photo Curator · Free &amp; open source · MIT · <a href="https://github.com/kotyzap/Photo-Curator" style="color:var(--ink2);border-bottom:1px solid var(--line)">Original project</a> · <a href="https://ko-fi.com/B3S720JCU6" style="color:var(--ink2);border-bottom:1px solid var(--line)">Ko-fi</a></span>
     <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink3)">Made for photographers who shoot a lot and keep a little.</span>
   </div>
 </footer>

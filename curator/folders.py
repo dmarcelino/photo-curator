@@ -1,18 +1,12 @@
 """Finding the photos in a folder, and which folders can't be used."""
 
+import os
 import shutil
-import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-from .export import is_inside
+from . import paths
 from .images import HAS_HEIF, HAS_RAWPY, HEIF_EXTS, RAW_EXTS, is_heif, is_raw
-from .store import data_folder
-
-# Where the page keeps its own files.
-RECENTS_FILE = Path.home() / '.photo_curator_recents.json'
-THUMB_DIR = Path(tempfile.gettempdir()) / 'photocurator_thumbs'
-FACE_DIR = THUMB_DIR / 'faces'       # on their own, so that they can be deleted
 
 IMG_EXTS = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}
 if HAS_RAWPY:
@@ -85,25 +79,53 @@ def list_images(folder):
                   and not f.name.startswith('.'))
 
 
-def folder_problem(folder, cache=THUMB_DIR, recents=RECENTS_FILE):
-    """Why this folder can't be used as a photo folder, or None. The app would
-    write into it if its own cache, settings or data were in there."""
-    if not folder:
-        return None
-    data = data_folder()
-    if is_inside(data, folder):
+def folder_problem(folder):
+    """Why this folder can't be used as a photo folder, or None. Besides one that doesn't exist,
+    that is one with the app's own cache, settings or data, because the app writes there."""
+    if not folder or not isinstance(folder, str):
+        return 'Say which folder'
+    if not os.path.isdir(folder):
+        return f'The photo folder does not exist: {folder}'
+    data = paths.data_folder()
+    if paths.is_inside(data, folder):
         return (f'Photo Curator keeps its own data in {data}, which is in this folder, and it '
                 'never writes to a photo folder. Please choose a more specific folder, or '
                 'another data folder with PHOTOCURATOR_DATA.')
-    if is_inside(cache, folder) or is_inside(recents, folder):
+    if (paths.is_inside(paths.cache_folder(), folder)
+            or paths.is_inside(paths.recents_file(), folder)):
         return ('Photo Curator keeps its own settings or cache in this folder, and it '
                 'never writes to a photo folder. Please choose a more specific folder.')
     return None
 
 
-def delete_face_thumbnails():
-    """Returns whether there were any."""
-    if not FACE_DIR.exists():
+def same_folder(a, b):
+    """Whether two names are of the same folder: also with a separator at the end, through a link,
+    or in another case where the system ignores it. It looks where they point to now, so for a
+    folder of earlier, give its realpath() of then. Names that are equal are not looked up. A
+    folder that is gone only has the one name, and no name is no folder."""
+    if not a or not b:
         return False
-    shutil.rmtree(FACE_DIR)
+    a, b = str(a), str(b)
+    if a == b:
+        return True
+    try:
+        # realpath() keeps the case of the name as it was typed, so the system has to compare too.
+        return os.path.realpath(a) == os.path.realpath(b) or os.path.samefile(a, b)
+    except (OSError, ValueError):            # one is gone, or no folder can have such a name
+        return False
+
+
+def delete_face_thumbnails():
+    """Returns whether there were any. Raises an OSError, and deletes nothing, if the cache folder
+    or the one in it for faces is a link or belongs to someone else: what is in there can be
+    anything."""
+    faces = paths.face_folder()
+    for folder in (faces.parent, faces):
+        try:
+            paths.check_own(folder)
+        except FileNotFoundError:
+            return False
+        except OSError as e:
+            raise OSError(f'{folder} was left as it is, because {e.strerror or e}') from e
+    shutil.rmtree(faces)
     return True

@@ -19,7 +19,8 @@ REQUIREMENTS:
 - Nothing else. Python 3.11 and every library are inside this folder, and nothing
   is installed on your system.
 - ARM Linux (Raspberry Pi, ARM VMs) is not covered by this bundle — run from
-  source there: pip install -r requirements.txt
+  source there: get the source code, which is not in this folder, and follow
+  "Run from source" in its README.md.
 
 FORMATS READ:
 JPEG, PNG, HEIC/HEIF/HIF, TIFF, BMP, WebP, and every RAW format LibRaw

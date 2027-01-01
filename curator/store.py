@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import sqlite3
-import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -17,6 +16,7 @@ from dataclasses import astuple, dataclass
 from pathlib import Path
 from typing import Optional
 
+from . import paths
 from .brighter import Brighter
 from .images import is_heif, is_raw
 
@@ -29,26 +29,6 @@ _WAIT = 10       # seconds, for another program that is writing
 
 class StoreError(Exception):
     """The saved data can't be used. The message is meant for the user."""
-
-
-# --------------------------------------------------------------------------- #
-#  Data folder
-# --------------------------------------------------------------------------- #
-def default_data_folder(system=sys.platform, env=os.environ, home=None):
-    home = Path(home or Path.home())
-    if system == 'darwin':
-        return home / 'Library' / 'Application Support' / 'Photo Curator'
-    if system == 'win32':
-        return Path(env.get('LOCALAPPDATA') or home / 'AppData' / 'Local') / 'Photo Curator'
-    base = env.get('XDG_DATA_HOME', '')      # to be ignored if it is relative
-    return Path(base if os.path.isabs(base) else home / '.local' / 'share') / 'photo-curator'
-
-
-def data_folder():
-    chosen = os.environ.get('PHOTOCURATOR_DATA')
-    if chosen:
-        return Path(os.path.abspath(os.path.expanduser(chosen)))
-    return default_data_folder()
 
 
 # --------------------------------------------------------------------------- #
@@ -128,7 +108,7 @@ _notices = {}          # file: what the user has to know about it
 
 def notice():
     """What the user has to know about the saved data, or ''."""
-    return _notices.get(data_folder() / FILE_NAME, '')
+    return _notices.get(paths.data_folder() / FILE_NAME, '')
 
 
 def _is_damage(error):
@@ -238,7 +218,7 @@ def open_store():
     use it, and all have to be done before it is closed. Raises StoreError.
 
     Creates the data folder, so check first that it isn't in the photo folder."""
-    folder = data_folder()
+    folder = paths.data_folder()
     file = folder / FILE_NAME
     try:
         with _open_lock:
@@ -643,7 +623,7 @@ def _folder_key(folder):
 def delete_measured(prefix):
     """Delete what steps whose name starts with `prefix` measured, if there is saved data at
     all: opening it would create it. Returns how many there were."""
-    if not (data_folder() / FILE_NAME).exists():
+    if not (paths.data_folder() / FILE_NAME).exists():
         return 0
     with open_store() as store:
         return store.delete_measurements(prefix)
@@ -651,4 +631,4 @@ def delete_measured(prefix):
 
 def damaged_files():
     """The damaged files that were kept, and can still contain anything."""
-    return sorted(data_folder().glob('*-damaged-*.db'))
+    return sorted(paths.data_folder().glob('*-damaged-*.db'))

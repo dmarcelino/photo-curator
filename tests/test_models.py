@@ -3,6 +3,7 @@
 import dataclasses
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
@@ -17,12 +18,14 @@ from pathlib import Path
 
 import pytest
 from fake_faces import a_face, body_entry, finder_entry
-from helpers import save, scene
+from helpers import save, scene, wait_until
+from page_helpers import wait_until_done
 
-from curator import bodies, cli, faces, folders, models, store
+from curator import bodies, cli, faces, folders, models, paths, store
 from curator.brighter import Brighter
 from curator.faces import Entry, ModelFile
-from curator.store import data_folder, open_store
+from curator.paths import data_folder
+from curator.store import open_store
 from curator.workers import Stopped
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -491,28 +494,15 @@ def test_a_file_is_not_replaced_while_it_is_read(server, installed, monkeypatch)
 
 # ------------------------------------------------------------------------- on the page
 
-def wait_for_install(client):
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        progress = client.get('/api/progress/install').json
-        if not progress['running']:
-            return progress
-        time.sleep(0.01)
-    pytest.fail(f'the installation did not finish: {progress}')
-
-
 def wait_for_request(server, count=1):
-    deadline = time.monotonic() + 30
-    while len(server.requests) < count:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
+    wait_until(lambda: len(server.requests) >= count, server.requests)
 
 
 def test_installing_on_the_page(server, client):
     assert client.get('/api/people/problem').json['can_install'] and server.requests == []
     assert client.post('/api/install/people').json == {'ok': True}
-    assert wait_for_install(client) == {'running': False, 'progress': 100, 'status': 'Installed',
-                                        'error': None}
+    assert wait_until_done(client, 'install') == {
+        'running': False, 'progress': 100, 'status': 'Installed', 'error': None}
     assert in_folder() == CONTENTS
     assert client.get('/api/people/problem').json == {'problem': None, 'can_install': False}
 
@@ -524,7 +514,7 @@ def test_two_requests_start_one_download(server, client):
     wait_for_request(server)
     assert client.get('/api/progress/install').json['running']
     server.go_on.set()
-    assert wait_for_install(client)['status'] == 'Installed'
+    assert wait_until_done(client, 'install')['status'] == 'Installed'
     assert [path for path, _ in server.requests] == ['/finder.onnx', '/teller.onnx']
 
 
@@ -540,7 +530,7 @@ def test_a_request_cannot_choose_what_is_downloaded(server, client):
     address = server.url + 'other.onnx'
     client.post(f'/api/install/people?url={address}&name=other.onnx',
                 json={'url': address, 'name': 'other.onnx', 'files': [{'url': address}]})
-    assert wait_for_install(client)['status'] == 'Installed'
+    assert wait_until_done(client, 'install')['status'] == 'Installed'
     assert [path for path, _ in server.requests] == ['/finder.onnx', '/teller.onnx']
     assert in_folder() == CONTENTS
 
@@ -552,11 +542,11 @@ def test_stopping_on_the_page(server, client, monkeypatch):
     wait_for_request(server)
     assert client.post('/api/stop/install').json == {'ok': True}
     server.go_on.set()
-    progress = wait_for_install(client)
+    progress = wait_until_done(client, 'install')
     assert progress['status'].startswith('Stopped') and progress['error'] is None
     assert in_folder() == {} and client.get('/api/people/problem').json['can_install']
     client.post('/api/install/people')
-    assert wait_for_install(client)['status'] == 'Installed' and in_folder() == CONTENTS
+    assert wait_until_done(client, 'install')['status'] == 'Installed' and in_folder() == CONTENTS
 
 
 def test_stopping_a_connection_that_hangs(server, client):
@@ -566,7 +556,7 @@ def test_stopping_a_connection_that_hangs(server, client):
     wait_for_request(server)
     client.post('/api/stop/install')
     start = time.monotonic()
-    progress = wait_for_install(client)
+    progress = wait_until_done(client, 'install')
     assert time.monotonic() - start < 5
     assert progress['status'].startswith('Stopped') and progress['error'] is None
     assert in_folder() == {}
@@ -586,7 +576,7 @@ def test_an_error_on_the_page(server, client, problem, says):
         server.files['finder.onnx'] = CONTENTS['finder.onnx'][:1000]
         server.promised['finder.onnx'] = len(CONTENTS['finder.onnx'])
     client.post('/api/install/people')
-    progress = wait_for_install(client)
+    progress = wait_until_done(client, 'install')
     assert says in progress['error'] and progress['error'].endswith('.') and in_folder() == {}
     # The folder for installing by hand is there, and says how.
     answer = client.get('/api/people/problem').json
@@ -604,7 +594,7 @@ def test_a_step_can_run_meanwhile(server, client, cull, tmp_path):
     assert cull(tmp_path / 'photos') == {'a.jpg': 'sharp'}
     assert client.get('/api/progress/install').json['running']
     server.go_on.set()
-    assert wait_for_install(client)['status'] == 'Installed'
+    assert wait_until_done(client, 'install')['status'] == 'Installed'
 
 
 # ------------------------------------------------------- what is left, and from a folder
@@ -678,8 +668,8 @@ def used(tmp_path, installed, cull, client, monkeypatch):
                 saved.save_measurement(photo, 'faces:other', version, found)
                 pieces += [f['vector'][start:start + 24].encode()
                            for f in found for start in (0, 200, 600)]
-    folders.FACE_DIR.mkdir()
-    (folders.FACE_DIR / 'face.jpg').write_bytes(b'a face')
+    paths.face_folder().mkdir()
+    (paths.face_folder() / 'face.jpg').write_bytes(b'a face')
     return folder, pieces
 
 
@@ -693,16 +683,32 @@ def saved_rows():
 def test_remove(used, command, app):
     _, pieces = used
     (models.models_folder() / 'finder.onnx.part').write_bytes(b'left by a killed installation')
-    thumbs, before = app.THUMB_DIR / 'thumb.jpg', saved_rows()
+    thumbs, before = paths.cache_folder() / 'thumb.jpg', saved_rows()
     thumbs.write_bytes(b'a photo')
     assert in_data_folder(pieces[-1]) and len(before[0]) == 1 and len(before[2]) == 12
     code, text = command('models', 'remove', 'people')
     assert code == 0 and 'the model files, the face data, the face thumbnails' in text
-    assert not models.models_folder().exists() and not folders.FACE_DIR.exists()
+    assert not models.models_folder().exists() and not paths.face_folder().exists()
     assert [p for p in pieces if in_data_folder(p)] == []
     assert saved_rows() == before and thumbs.exists()
     code, text = command('models', 'remove', 'people')
     assert code == 0 and 'nothing to delete' in text
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='links need a special permission there')
+def test_remove_does_not_follow_a_link(used, command, tmp_path, monkeypatch, capsys):
+    """Another user of the computer could have put it in place of the cache folder."""
+    link = tmp_path / 'link'
+    link.symlink_to(paths.cache_folder())
+    face = paths.face_folder() / 'face.jpg'
+    monkeypatch.setattr(paths, 'cache_folder', lambda: link)
+    capsys.readouterr()
+    code = cli.main(['models', 'remove', 'people'])
+    out, err = capsys.readouterr()
+    assert code == 1 and out == ''
+    assert 'Deleted: the model files, the face data. Everything else was kept' in err
+    assert f'Not everything could be deleted: {link} was left as it is, because it is a link' in err
+    assert face.read_bytes() == b'a face'
 
 
 def ignored_rows():
@@ -835,7 +841,7 @@ def test_removing_what_crops_measured(with_older_files, command, included):
     assert rows('measurement', "step LIKE 'bodies%'") == [] and len(rows('crop')) == 1
     assert len(rows('brighter')) == 1
     assert rows('measurement', "step LIKE 'faces%'") == face_data and face_data
-    assert saved_rows()[:2] == before[:2] and len(before[0]) == 1 and folders.FACE_DIR.exists()
+    assert saved_rows()[:2] == before[:2] and len(before[0]) == 1 and paths.face_folder().exists()
     assert {p.name: p.read_bytes() for p in included.iterdir()} == PART_OF_APP
     code, text = command('models', 'remove', 'crops')
     assert code == 0 and 'nothing to delete' in text

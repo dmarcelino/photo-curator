@@ -139,6 +139,15 @@ class BodyModel:
         return [body_below(face) for face in ColourModel()(bgr)]
 
 
+def distant_photos(folder):
+    """Two photos of people far away, one of someone near, and one without anybody."""
+    distant_photo(folder / 'far1.png', 'red', seed=1)
+    distant_photo(folder / 'far2.png', 'red', 'green', seed=2)
+    distant_photo(folder / 'near.png', 'blue', seed=3, size=(700, 300), start=300)
+    save(folder / 'view.png', scene(10, (400, 300)).convert('L'))
+    return folder
+
+
 def body_below(face):
     left, top, width, height = face.box
     return (max(0, left - width / 2), top, min(2 * width, 1), min(6 * height, 1 - top))

@@ -23,7 +23,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image, ImageCms, UnidentifiedImageError
 
-from . import images, workers
+from . import images, paths, workers
 from .brighter import Correction
 from .crops import pixels as pixels_of
 from .images import is_raw, open_image_pil
@@ -61,30 +61,13 @@ PROFILES = {p.id: p for p in (
 # --------------------------------------------------------------------------- #
 #  Output folder
 # --------------------------------------------------------------------------- #
-def is_inside(path, folder):
-    """True if `path` is `folder` or lies in it. Asks the system whether two
-    folders are the same one, so links and other spellings of a path (`photos`
-    for `Photos` on macOS and Windows) count too. `path` need not exist."""
-    current = os.path.realpath(path)
-    while True:
-        try:
-            if os.path.samefile(current, folder):
-                return True
-        except OSError:       # missing
-            pass
-        parent = os.path.dirname(current)
-        if parent == current:
-            return False
-        current = parent
-
-
 def output_problem(output, photo_folder):
     """Why exports of `photo_folder` can't go to `output`, or None."""
     if not output:
         return 'Choose an output folder first.'
     if not os.path.isdir(output):
         return f'The output folder does not exist: {output}'
-    if is_inside(output, photo_folder):
+    if paths.is_inside(output, photo_folder):
         return ('The output folder is your photo folder, or lies inside it. Photo Curator '
                 'never writes there. Please choose a folder outside it.')
     return None
@@ -375,7 +358,7 @@ def export_photos(paths, photo_folder, output, profile,
                                                   crops.get(str(source)),
                                                   brighter.get(str(source)))
             except Exception as e:        # each image library raises its own kinds
-                logger.warning(f'export failed for {source}: {e}')
+                logger.warning(f'export failed for {source}: {e}', exc_info=True)
                 if not folder.is_dir():
                     gone.set()
                     results[rank] = 'the export folder is no longer there', []

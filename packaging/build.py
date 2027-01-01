@@ -3,7 +3,7 @@
 
     python packaging/build.py {mac,windows,linux,source} [--version 7.0] [--out dist]
 
-The version defaults to the one in the app's <title>; an explicit --version
+The version defaults to __version__ in curator/__init__.py; an explicit --version
 (e.g. a release tag) must agree with it. Needs Python 3.11+ with pip, and
 internet access. Any target builds on any OS, but only the matching OS can run
 the result: see smoke_test.py.
@@ -11,6 +11,7 @@ the result: see smoke_test.py.
 
 import argparse
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -23,6 +24,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / 'packaging'
+
+# What the app consists of, next to the Python files in the root.
+PACKAGES = ('curator', 'web')
+NOT_COPIED = ('__pycache__', '.DS_Store', 'Thumbs.db')
+TEXT = ('.py', '.txt', '.html', '.css', '.js')             # get the same line endings everywhere
 
 # Self-contained CPython for the Windows and Linux bundles. To update, change
 # all of these together; the digests are listed on the GitHub release page.
@@ -37,7 +43,7 @@ BUNDLES = {
         'folder': 'PhotoCurator',
         'archive': 'PhotoCurator-Mac-AppleSilicon-Offline-v{version}.zip',
         'launcher': 'Start Photo Curator.command',
-        'readme': ROOT / 'READ ME.txt',
+        'readme': PACKAGING / 'mac' / 'READ ME.txt',
         'python': '3.9',
         'platforms': ['macosx_11_0_arm64'],
     },
@@ -67,10 +73,10 @@ BUNDLES = {
 
 
 def resolve_version(requested):
-    source = (ROOT / 'photo_curator.py').read_text(encoding='utf-8')
-    match = re.search(r'<title>Photo Curator v(\d+(?:\.\d+)*)</title>', source)
+    source = (ROOT / 'curator' / '__init__.py').read_text(encoding='utf-8')
+    match = re.search(r"^__version__ = '(\d+(?:\.\d+)*)'$", source, re.M)
     if not match:
-        sys.exit('No version found in the <title> of photo_curator.py')
+        sys.exit('No __version__ found in curator/__init__.py')
     app = match.group(1)
     if not requested:
         return app
@@ -78,7 +84,7 @@ def resolve_version(requested):
     if not re.fullmatch(r'\d+(\.\d+)*(-[A-Za-z0-9.]+)?', version):
         sys.exit(f'Not a version: {requested!r} (expected something like v7.0 or v7.1-rc1)')
     if version.split('-')[0] != app:
-        sys.exit(f'Version {requested} does not match photo_curator.py, which says v{app}')
+        sys.exit(f'Version {requested} does not match curator/__init__.py, which says v{app}')
     return version
 
 
@@ -88,7 +94,8 @@ def write_text(source, dest, version=None, newline='\n'):
     if version:
         text = text.replace('@VERSION@', version)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(text, encoding='utf-8', newline=newline)
+    with dest.open('w', encoding='utf-8', newline=newline) as out:
+        out.write(text)
 
 
 def write_readme(source, dest, version, newline='\n'):
@@ -96,16 +103,45 @@ def write_readme(source, dest, version, newline='\n'):
     write_text(source, dest, version, newline)
     title, rest = dest.read_text(encoding='utf-8').split('\n', 1)
     title = re.sub(r'\bv\d+(\.\d+)*(?![\w.-])', f'v{version}', title, count=1)
-    dest.write_text(f'{title}\n{rest}', encoding='utf-8', newline=newline)
+    with dest.open('w', encoding='utf-8', newline=newline) as out:
+        out.write(f'{title}\n{rest}')
+
+
+def app_files():
+    """The start file, and the packages with everything in them."""
+    sources = list(ROOT.glob('*.py'))
+    for package in PACKAGES:
+        for folder, folders, names in os.walk(ROOT / package):
+            folders[:] = [name for name in folders if name not in NOT_COPIED]
+            sources += [Path(folder, name) for name in names if name not in NOT_COPIED]
+    return sorted(sources)
+
+
+def check_app_files():
+    """Stop if a file would be published that git doesn't track, such as notes or a file with
+    settings. A source archive has no list to compare with."""
+    if not (ROOT / '.git').exists():
+        return
+    listing = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, check=True,
+                             stdout=subprocess.PIPE)
+    tracked = set(listing.stdout.decode('utf-8').split('\0'))
+    extra = [name for name in (file.relative_to(ROOT).as_posix() for file in app_files())
+             if name not in tracked]
+    if extra:
+        sys.exit("Not built: git doesn't track these files, and they would be in the bundle:\n  "
+                 + '\n  '.join(extra)
+                 + '\nAdd them to git if they are part of the app. Otherwise move them away.')
 
 
 def copy_app(dest):
-    included = ROOT / 'curator' / 'included'
-    for source in sorted([*ROOT.glob('*.py'), *(ROOT / 'curator').glob('*.py'),
-                          *included.glob('LICENSE-*.txt')]):
-        write_text(source, dest / source.relative_to(ROOT))
-    for source in sorted(included.glob('*.onnx')):         # exactly as they are
-        shutil.copyfile(source, dest / source.relative_to(ROOT))
+    """Copy the app. A test compares the result with the files in git."""
+    for source in app_files():
+        target = dest / source.relative_to(ROOT)
+        if source.suffix in TEXT:
+            write_text(source, target)
+        else:                                              # such as a model: exactly as it is
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
 
 
 def install_libs(dest, bundle):
@@ -178,9 +214,9 @@ def build_source(version, stage, out):
     # Named after the major version alone when it can be: photo-curator-7.zip.
     folder = stage / ('photo-curator-' + re.sub(r'^(\d+)\.0(?=-|$)', r'\1', version))
     copy_app(folder)
-    for name in ('README.md', 'LICENSE', 'requirements.txt'):
+    # README.md says how to install and start it, and its command needs both lists of libraries.
+    for name in ('README.md', 'LICENSE', 'requirements.txt', 'packaging/constraints.txt'):
         write_text(ROOT / name, folder / name)
-    write_readme(ROOT / 'READ ME.txt', folder / 'READ ME.txt', version)
     archive = out / f'{folder.name}.zip'
     make_zip(folder, archive)
     return archive
@@ -194,6 +230,7 @@ def main():
     args = parser.parse_args()
 
     version = resolve_version(args.version)
+    check_app_files()
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         if args.target == 'source':

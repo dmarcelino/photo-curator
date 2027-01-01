@@ -8,7 +8,7 @@ from collections import defaultdict
 import pytest
 from fake_faces import a_face
 
-from curator import coverage, decide
+from curator import decide
 from curator.coverage import BLURRED, LEFT_OUT, NO_PLACE, Photo, cover
 from curator.pipeline import DEFAULT_WEIGHTS, Settings, with_everyone
 from curator.ranking import PhotoScoreV3

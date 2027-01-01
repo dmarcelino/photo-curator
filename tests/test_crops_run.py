@@ -6,17 +6,14 @@ import shutil
 from pathlib import Path
 
 import pytest
-import test_people_run
 from fake_faces import distant_photo
-from helpers import save, scene
+from helpers import save, scene, selected
 from PIL import Image
-from test_people_run import selected
 
 from curator import bodies, cli, faces, images, measure, models
 from curator.folders import list_images
-from curator.store import data_folder, open_store
-
-command = test_people_run.command            # the fixture
+from curator.paths import data_folder
+from curator.store import open_store
 
 
 @pytest.fixture

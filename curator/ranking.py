@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Photo Curator v3 — Advanced Ranking Engine
+Photo Curator — Advanced Ranking Engine
 =============================================================================
 A pure-CV (cv2 / numpy / Pillow only — no ML model, fully offline) photo
 quality estimator that approximates the criteria a photography magazine's
@@ -11,8 +11,9 @@ judging panel actually names in a critique:
   TECHNICAL     highlight & shadow clipping, dynamic range, tonal
                 distribution (zone-system style), white-balance neutrality,
                 and noise.
-  SHARPNESS     contrast-normalized focus (same measure used by v3 Cull, so
-                scores are consistent across steps).
+  SHARPNESS     contrast-normalized focus of the whole frame. Not the measure
+                that Cull uses, which takes the sharpest parts of the photo:
+                see region_sharpness() in sharpness.py.
   COLOR         colorfulness (Hasler–Süsstrunk) and hue harmony.
   AESTHETIC     a transparent weighted blend of the above — an explainable
                 stand-in for a learned "taste" score (NIMA can slot in later
@@ -284,8 +285,8 @@ class AdvancedPhotoAnalyzer:
     # --------------------------------------------------------------- sharpness
     @staticmethod
     def _sharpness(gray):
-        """Contrast-normalized focus measure (matches v3 Cull). Mapped to a
-        0–100 perceptual-ish scale."""
+        """Contrast-normalized focus of the whole frame, not of the sharpest
+        parts as in Cull. Mapped to a 0–100 perceptual-ish scale."""
         lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
         img_var = float(gray.astype(np.float32).var()) + 1e-6
         norm = lap_var / img_var * 1000.0

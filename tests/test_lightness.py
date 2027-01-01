@@ -8,9 +8,8 @@ import cv2
 import numpy as np
 import pytest
 from fake_faces import ColourModel, a_face, dark_photo, face_photo, finder_entry
-from helpers import save
+from helpers import display_p3_profile, save
 from PIL import Image, ImageCms, ImageDraw
-from test_convert import display_p3_profile
 
 from curator import brighter, faces, images
 from curator.pipeline import Analysis, Settings

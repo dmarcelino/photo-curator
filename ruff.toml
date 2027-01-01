@@ -1,0 +1,6 @@
+# Only mistakes: code that can't run, unused or undefined names, and pylint's errors. No rules
+# about style. The version of ruff is in .github/workflows/test.yml and AGENTS.md.
+target-version = "py39"
+
+[lint]
+select = ["E9", "F", "PLE"]

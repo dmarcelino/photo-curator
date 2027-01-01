@@ -15,19 +15,18 @@ import time
 from collections import Counter
 from dataclasses import asdict
 
-from . import __version__, bodies, dates, faces, folders, images, models
+from . import (__version__, bodies, dates, faces, folders, images, improvements, models,
+               paths)
 from .decide import WITHOUT_DATE, weighted_overall
 from .export import PROFILES, export_photos, output_problem
 from .folders import folder_problem
 from .models import IncludedError, ModelError
-from .pipeline import DEFAULT_WEIGHTS, Settings, run
-from .store import StoreError, damaged_files, data_folder, delete_measured, notice, open_store
+from .pipeline import (DEFAULT_WEIGHTS, FILE_TYPES, SETTINGS, Settings, defaults, file_type,
+                       limits_of, run)
+from .store import StoreError, damaged_files, delete_measured, notice, open_store
 from .workers import Stopped
 
 OK, FAILED, MISUSED, INCOMPLETE, INTERRUPTED = 0, 1, 2, 3, 130
-
-# What the page's controls allow.
-STRICTNESS, SIMILARITY, WEIGHT, TOP = (0.6, 1.6), (0.5, 0.95), (0, 50), (1, 500)
 
 STEPS = {'dates': 'Reading when the photos were taken', 'cull': 'Culling',
          'dedup': 'Finding duplicates', 'rank': 'Ranking',
@@ -75,14 +74,10 @@ def _number(kind, limits):
 
 
 def _file_type(text):
-    formats = {e.lstrip('.') for e in images.RAW_EXTS | images.HEIF_EXTS} | {
-        'jpg', 'png', 'tif', 'tiff', 'bmp', 'webp'}
-    value = text.lower()
-    if value in ('all', 'raw', 'jpg', 'heic') or (
-            value.startswith('ext:') and value[4:] in formats):
+    value = file_type(text)
+    if value:
         return value
-    raise argparse.ArgumentTypeError(
-        f'{printable(text)} is not all, raw, jpg, heic or a format such as ext:nef')
+    raise argparse.ArgumentTypeError(f'{printable(text)} is not {FILE_TYPES}')
 
 
 def _weight(text):
@@ -91,7 +86,7 @@ def _weight(text):
         raise argparse.ArgumentTypeError(
             f'{printable(text)} is not like sharpness=20, with one of: '
             + ', '.join(DEFAULT_WEIGHTS))
-    return name, _number(int, WEIGHT)(value)
+    return name, _number(int, limits_of('weights'))(value)
 
 
 def _limit(end):
@@ -106,7 +101,7 @@ def _limit(end):
 
 
 def _parser():
-    default = Settings()
+    default = defaults()
     parser = argparse.ArgumentParser(
         prog='python -m curator', description='Select the best photos of a folder.')
     commands = parser.add_subparsers(dest='command', metavar='COMMAND')
@@ -122,7 +117,8 @@ def _parser():
                         'they are only listed')
     p.add_argument('--profile', choices=list(PROFILES), default=default.profile,
                    help='what to export (default: %(default)s)')
-    p.add_argument('--top', type=_number(int, TOP), default=default.top, metavar='N',
+    p.add_argument('--top', type=_number(int, limits_of('top')), default=default.top,
+                   metavar='N',
                    help='how many photos to select (default: %(default)s)')
     p.add_argument('--from', dest='start', type=_limit(end=False), metavar='DATE',
                    help='only photos that were taken from this day on, such as 2026-06-01, or '
@@ -130,31 +126,33 @@ def _parser():
                         'without a date')
     p.add_argument('--to', dest='end', type=_limit(end=True), metavar='DATE',
                    help='only photos that were taken until the end of this day or minute')
-    p.add_argument('--strictness', type=_number(float, STRICTNESS), default=default.strictness,
-                   metavar='X', help='of the sharpness check, from {} to {} '
-                                     '(default: %(default)s)'.format(*STRICTNESS))
+    p.add_argument('--strictness', type=_number(float, limits_of('strictness')),
+                   default=default.strictness, metavar='X',
+                   help='of the sharpness check, from {} to {} '
+                        '(default: %(default)s)'.format(*limits_of('strictness')))
     p.add_argument('--no-adaptive', dest='adaptive', action='store_false',
                    help="don't adapt the sharpness limits to the folder")
     p.add_argument('--no-rescue', dest='rescue', action='store_false',
                    help="don't keep soft photos that are good otherwise")
-    p.add_argument('--similarity', type=_number(float, SIMILARITY), default=default.similarity,
-                   metavar='X', help='from which photos count as duplicates, from {} to {} '
-                                     '(default: %(default)s)'.format(*SIMILARITY))
+    p.add_argument('--similarity', type=_number(float, limits_of('similarity')),
+                   default=default.similarity, metavar='X',
+                   help='from which photos count as duplicates, from {} to {} '
+                        '(default: %(default)s)'.format(*limits_of('similarity')))
     p.add_argument('--type', type=_file_type, default=default.type, metavar='TYPE',
-                   help='all, raw, jpg, heic or a format such as ext:nef (default: %(default)s)')
-    p.add_argument('--pairs', choices=['both', 'raw', 'jpg'], default=default.pairs,
+                   help=f'{FILE_TYPES} (default: %(default)s)')
+    p.add_argument('--pairs', choices=list(SETTINGS['pairs'].choices), default=default.pairs,
                    help='what to keep of a RAW+JPG pair (default: %(default)s)')
     p.add_argument('--weight', type=_weight, action='append', default=[], metavar='NAME=N',
                    help='how much a score counts, from {} to {}; repeat it for more than one '
-                        '(default: {})'.format(*WEIGHT, ' '.join(
-                            f'{k}={v}' for k, v in DEFAULT_WEIGHTS.items())))
+                        '(default: {})'.format(*limits_of('weights'), ' '.join(
+                            f'{k}={v}' for k, v in default.weights.items())))
     p.add_argument('--people-coverage', action='store_true',
                    help='select photos so that everyone who is recognised appears, except the '
                         'people you ignored on the page; needs people recognition (see: models)')
-    p.add_argument('--alike', type=_number(float, faces.CURRENT.alike_range), metavar='X',
+    p.add_argument('--alike', type=_number(float, limits_of('alike')), metavar='X',
                    help='with --people-coverage: how alike two faces must be to be the same '
                         'person, from {} to {} (default: {})'.format(
-                            *faces.CURRENT.alike_range, faces.CURRENT.alike))
+                            *limits_of('alike'), default.alike))
     p.add_argument('--suggest-crops', action='store_true',
                    help='say which of the selected photos could get a closer crop, to review '
                         'them on the page')
@@ -294,7 +292,7 @@ def _run(args):
         weights={**DEFAULT_WEIGHTS, **dict(args.weight)}, top=args.top, profile=args.profile,
         people_coverage=args.people_coverage, suggest_crops=args.suggest_crops,
         suggest_brighter=args.suggest_brighter,
-        alike=faces.CURRENT.alike if args.alike is None else args.alike,
+        alike=defaults().alike if args.alike is None else args.alike,
         start=args.start, end=args.end)
     folder = os.path.abspath(args.photos)
     output = os.path.abspath(args.output) if args.output is not None else None
@@ -306,13 +304,12 @@ def _run(args):
         document['warnings'].append(text)
         say(text)
 
-    loaded, problems = [], []
-    crops, brighter = 'Crop suggestions', 'Suggestions for brighter faces'
-    for entry, needed_for in (
-            (faces.CURRENT, {'People Coverage': settings.people_coverage}),
-            (faces.FINDER, {crops: settings.suggest_crops, brighter: settings.suggest_brighter}),
-            (bodies.CURRENT, {crops: settings.suggest_crops})):
-        those = [what for what, needed in needed_for.items() if needed]
+    loaded, problems, kinds = [], [], improvements.asked_for(settings)
+    needed = [(faces.CURRENT, ['People Coverage'] if settings.people_coverage else [])]
+    # Crops come first in all messages, although they are looked for last.
+    needed += [(entry, [kind.feature for kind in reversed(kinds) if entry in kind.entries()])
+               for entry in improvements.entries_of(kinds)]
+    for entry, those in needed:
         try:
             loaded.append(models.load(entry) if those else None)
         except ModelError as error:
@@ -379,7 +376,8 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         progress.show(step, done, total, photo.name)
 
     try:
-        result = run(store, document['folder'], settings, watch, *loaded)
+        model, *for_improvements = loaded
+        result = run(store, document['folder'], settings, watch, model, for_improvements)
         if interrupt.asked:
             raise Stopped
     except Stopped:
@@ -392,9 +390,9 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         if d.rank:
             paths[d.rank] = score.path
         # Only whether there is one: more would say where people are, or how light they are.
-        crop = d.rank and _state(result.crops.get(score.path), d.name in result.suggested)
+        crop = d.rank and _state(result.crops.get(score.path), d.name in result.suggested('crops'))
         light = d.rank and _state(result.brighter.get(score.path),
-                                  d.name in result.suggested_brighter)
+                                  d.name in result.suggested('brighter'))
         crops[crop] += 1
         brighter[light] += 1
         document['photos'].append({
@@ -408,17 +406,15 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         for kind in ('accepted', 'suggested'):
             if those[kind] or on:
                 document['counts'][f'{what} {kind}'] = those[kind]
-    if result.no_faces:
-        progress.clear()
-        warn(f'{_photos(len(result.no_faces))} could not be searched for faces.')
-    if result.no_lightness:
-        progress.clear()
-        warn(f'{_photos(len(result.no_lightness))} could not be checked for dark faces, so there '
-             'is no suggestion for a brighter version.')
-    if result.no_bodies:
-        progress.clear()
-        warn(f'{_photos(len(result.no_bodies))} could not be searched for whole bodies, so there '
-             'is no suggestion for a crop.')
+    for names, what in (
+            (result.no_faces, 'searched for faces.'),
+            (result.not_searched('brighter'), 'checked for dark faces, so there is no suggestion '
+                                              'for a brighter version.'),
+            (result.not_searched('crops'), 'searched for whole bodies, so there is no suggestion '
+                                           'for a crop.')):
+        if names:
+            progress.clear()
+            warn(f'{_photos(len(names))} could not be {what}')
     outside = counts['other date']
     if not paths:
         return FAILED, 'failed', (
@@ -527,22 +523,23 @@ def _checks():
         if notice():
             yield 'Data folder', 'warning', notice()
         else:
-            yield 'Data folder', 'ok', str(data_folder())
+            yield 'Data folder', 'ok', str(paths.data_folder())
     except StoreError as error:
         text = str(error)
-        folder = str(data_folder())
+        folder = str(paths.data_folder())
         yield 'Data folder', 'failed', text if folder in text else f'{folder}: {text}'
     try:
         yield 'People recognition', 'ok', 'installed' if models.is_installed(faces.CURRENT) else (
             f'not installed. It is optional. Install it with: {faces.CURRENT.install}')
     except ModelError as error:
         yield 'People recognition', 'warning', f"can't be used: {_with_advice(error)}"
-    try:
-        for entry in (faces.FINDER, bodies.CURRENT):
-            models.is_installed(entry)
-        yield 'Crop suggestions', 'ok', 'can be used'
-    except ModelError as error:
-        yield 'Crop suggestions', 'warning', f"can't be used: {_with_advice(error)}"
+    for kind in reversed(improvements.KINDS):        # crops first, as in all messages
+        try:
+            for entry in kind.entries():
+                models.is_installed(entry)
+            yield kind.feature, 'ok', 'can be used'
+        except ModelError as error:
+            yield kind.feature, 'warning', f"can't be used: {_with_advice(error)}"
 
 
 def _doctor(args):

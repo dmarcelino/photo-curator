@@ -6,9 +6,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from helpers import RAW_SAMPLE, save, scene, snapshot
+from fake_raw import FakeRaw
+from helpers import RAW_SAMPLE, display_p3_profile, private_photo, save, scene, snapshot
 from PIL import Image, ImageFilter
-from test_convert import FakeRaw, display_p3_profile, private_photo
 
 from curator import crops, images
 from curator import export as export_module

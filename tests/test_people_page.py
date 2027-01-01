@@ -6,17 +6,19 @@ import os
 import shutil
 import sqlite3
 import threading
-import time
 
 import numpy as np
 import pytest
 from fake_faces import PEOPLE, ColourModel, entry, face_photo, finder_entry
 from helpers import blurred, save, scene
+from page_helpers import start
 from PIL import Image, ImageDraw
 
-from curator import faces, folders, images, models, store as saved_data
+from curator import faces, images, models, paths, store as saved_data
+from curator.paths import data_folder
 from curator.pipeline import Analysis, Settings
-from curator.store import Store, StoreError, data_folder, open_store
+from curator.store import Store, StoreError, open_store
+from web import pictures
 
 
 @pytest.fixture
@@ -31,16 +33,8 @@ def folder(tmp_path):
 
 
 def run(client, folder):
-    """Start People like the page does, and wait for the end. Returns the status."""
-    response = client.post('/api/run/people', json={'folder': str(folder)})
-    assert response.json == {'ok': True}
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        progress = client.get('/api/progress/people').json
-        if not progress['running'] and progress['status'] != 'Idle':
-            return progress
-        time.sleep(0.01)
-    pytest.fail(f'People did not finish: {progress}')
+    """Start People like the page does, and wait for the end. Returns the progress."""
+    return start(client, 'people', folder)
 
 
 def rows(client, **query):
@@ -231,10 +225,31 @@ def test_thumbnails(folder, client, app, model, monkeypatch):
         for face in person:
             assert is_mostly(thumbnail(client, face['thumb']), who)
     assert len(decoded) == 3                 # once per photo with faces
-    assert len(list(folders.FACE_DIR.iterdir())) == 5
-    assert folders.FACE_DIR.parent == app.THUMB_DIR
+    assert len(list(paths.face_folder().iterdir())) == 5
+    assert paths.face_folder().parent == paths.cache_folder()
     if os.name != 'nt':
-        assert folders.FACE_DIR.stat().st_mode & 0o777 == 0o700
+        assert paths.face_folder().stat().st_mode & 0o777 == 0o700
+
+
+def test_a_cache_folder_that_the_system_removed_comes_back(folder, client, model):
+    """As private as before: the page goes on for days, and the system cleans its temporary
+    folder meanwhile."""
+    run(client, folder)
+    thumb = client.get('/api/people').json['people'][0][0]['thumb']
+    paths.cache_folder().rmdir()
+    thumbnail(client, thumb)
+    if os.name != 'nt':
+        for place in paths.cache_folder(), paths.face_folder():
+            assert place.stat().st_mode & 0o777 == 0o700
+
+
+def test_the_cache_folder_of_this_run_does_not_come_back(folder, client, model, monkeypatch):
+    """It was removed because the app ends. A new one would stay."""
+    run(client, folder)
+    thumb = client.get('/api/people').json['people'][0][0]['thumb']
+    monkeypatch.setattr(paths, '_instead', paths.cache_folder())
+    paths.cache_folder().rmdir()
+    assert client.get(thumb).status_code == 404 and not paths.cache_folder().exists()
 
 
 def test_a_rotated_photo_and_a_face_at_the_edge(tmp_path, client, model):
@@ -257,8 +272,8 @@ def test_a_rotated_photo_and_a_face_at_the_edge(tmp_path, client, model):
     ((0.45, 0.3, 0.1, 0.4), (340, 40, 120)), ((0, 0, 0.1, 0.3), (0, 0, 120)),
     ((0.9, 0.7, 0.1, 0.3), (680, 80, 120)), ((0, 0, 1, 1), (300, 0, 200)),
     ((0.5, 0.5, 0, 0), (400, 100, 1))], ids=['middle', 'top left', 'bottom right', 'all', 'tiny'])
-def test_the_square_around_a_face(app, box, expected):
-    assert app._around(box, 800, 200) == expected
+def test_the_square_around_a_face(box, expected):
+    assert pictures._around(box, 800, 200) == expected
 
 
 def test_what_is_not_served(folder, client, app, model, tmp_path):
@@ -417,7 +432,7 @@ def test_ignoring_that_cannot_be_saved(folder, client, model, monkeypatch):
     run(client, folder)
     red = client.get('/api/people').json['people'][0]
     monkeypatch.setattr(saved_data, '_WAIT', 0.1)
-    other = sqlite3.connect(saved_data.data_folder() / saved_data.FILE_NAME, isolation_level=None)
+    other = sqlite3.connect(data_folder() / saved_data.FILE_NAME, isolation_level=None)
     other.execute('BEGIN IMMEDIATE')
     response = ignore(client, *red)
     assert response.status_code == 500 and 'another program' in response.json['error']
@@ -456,15 +471,15 @@ def test_deleting_face_data(folder, client, app, cull, model):
     run(client, folder)
     red, *_ = client.get('/api/people').json['people']
     ignore(client, *red)
-    assert client.get(red[0]['thumb']).status_code == 200 and list(folders.FACE_DIR.iterdir())
+    assert client.get(red[0]['thumb']).status_code == 200 and list(paths.face_folder().iterdir())
     assert saved('ignored_face') and len(saved('measurement')) > len(measured)
 
     assert delete(client).json == {'deleted': True, 'damaged': []}
-    assert saved('ignored_face') == [] and not folders.FACE_DIR.exists()
+    assert saved('ignored_face') == [] and not paths.face_folder().exists()
     assert saved('measurement') == measured and saved('mark') == marks
     # Nor is anything left in the running app.
     assert client.get('/api/people').json == {'people': [], 'ignored': [], 'partly': [], 'small': []}
-    assert client.get(red[0]['thumb']).status_code == 404 and not folders.FACE_DIR.exists()
+    assert client.get(red[0]['thumb']).status_code == 404 and not paths.face_folder().exists()
     assert ignore(client, *red).status_code == 404 and saved('ignored_face') == []
     assert client.get('/api/progress/people').json['stats'] == {'images': 0, 'faces': 0}
 
@@ -485,12 +500,7 @@ def test_deleting_face_data_after_rank(folder, client, app, cull, dedup, model):
     cull(folder), dedup(folder)
 
     def ranked():
-        client.post('/api/run/rank', json={'folder': str(folder), 'people_coverage': True})
-        deadline = time.monotonic() + 30
-        while (answer := client.get('/api/progress/rank').json)['running']:
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
-        return answer
+        return start(client, 'rank', folder, people_coverage=True)
     before = ranked()
     assert before['coverage']['applied']
     assert delete(client).status_code == 200
@@ -536,7 +546,7 @@ def test_face_data_that_cannot_be_deleted(folder, client, model, monkeypatch):
     response = delete(client)
     assert response.status_code == 500 and 'Another program is using' in response.json['error']
     # The rest is gone.
-    assert not folders.FACE_DIR.exists() and client.get('/api/people').json['people'] == []
+    assert not paths.face_folder().exists() and client.get('/api/people').json['people'] == []
 
 
 def test_a_damaged_file_can_still_have_face_data(folder, client, model):
@@ -546,11 +556,13 @@ def test_a_damaged_file_can_still_have_face_data(folder, client, model):
     assert delete(client).json == {'deleted': True, 'damaged': [str(damaged)]} and damaged.exists()
 
 
-def test_a_thumbnail_that_is_being_made_does_not_come_back(folder, client, model, monkeypatch):
+def test_a_thumbnail_that_is_being_made_does_not_come_back(folder, client, model, monkeypatch,
+                                                           in_worker):
     run(client, folder)
     thumb = client.get('/api/people').json['people'][0][0]['thumb']
     decoding, go_on, read = threading.Event(), threading.Event(), images.imread_bgr
 
+    @in_worker
     def slowly(*args, **options):
         decoding.set()
         assert go_on.wait(30)
@@ -565,4 +577,4 @@ def test_a_thumbnail_that_is_being_made_does_not_come_back(folder, client, model
     go_on.set()
     for thread in threads:
         thread.join(30)
-    assert not folders.FACE_DIR.exists() and client.get(thumb).status_code == 404
+    assert not paths.face_folder().exists() and client.get(thumb).status_code == 404

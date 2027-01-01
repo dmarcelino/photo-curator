@@ -3,66 +3,26 @@
 import io
 import json
 import shutil
-import time
 from pathlib import Path
 
 import numpy as np
 import pytest
-from fake_faces import distant_photo
-from helpers import save, scene
+from fake_faces import distant_photos
+from helpers import display_p3_profile, save, scene
+from page_helpers import (accept_crop as accept, choose, crop_marks as marks, god_mode, image,
+                          names, photo, restart, start, wait_for_export)
 from PIL import Image
 
-import photo_curator as app
-from curator import bodies, cli, crops, faces, models, store
+from curator import bodies, cli, crops, faces, models, paths, store
 from curator.export import PROFILES, convert
 from curator.folders import list_images
 from curator.store import StoreError, open_store
-from test_convert import display_p3_profile
-from test_people_coverage_page import choose, god_mode as up_to_rank, names, start
+from web import app, pictures
 
 
 @pytest.fixture
 def folder(tmp_path, body_model):
-    folder = tmp_path / 'photos'
-    distant_photo(folder / 'far1.png', 'red', seed=1)
-    distant_photo(folder / 'far2.png', 'red', 'green', seed=2)
-    distant_photo(folder / 'near.png', 'blue', seed=3, size=(700, 300), start=300)
-    save(folder / 'view.png', scene(10, (400, 300)).convert('L'))
-    return folder
-
-
-def god_mode(client, folder, **options):
-    """All steps like God Mode runs them. Finish only looks for crops if they are switched on."""
-    ranked = up_to_rank(client, folder, **options)
-    return start(client, 'finish', folder) if options.get('suggest_crops') else ranked
-
-
-def photo(answer, name):
-    (found,) = [p for p in answer['photos'] if p['name'] == name]
-    return found
-
-
-def marks(answer):
-    """{name: whether it is cropped} of the photos with any crop."""
-    return {p['name']: p['cropped'] for p in answer['photos'] if 'crops' in p}
-
-
-def accept(client, folder, name, kind='same', status=200):
-    response = client.post('/api/crop', json={'path': str(folder / name), 'kind': kind})
-    assert response.status_code == status
-    return response.json
-
-
-def image(client, url):
-    response = client.get(url)
-    assert response.status_code == 200 and response.mimetype == 'image/jpeg'
-    return Image.open(io.BytesIO(response.data))
-
-
-def restart():
-    app.state['rank'].update(scores=[], left_out=[], photos={}, crops={},
-                             search=app._no_search())
-    store._checked.clear()
+    return distant_photos(tmp_path / 'photos')
 
 
 # ------------------------------------------------------------------------- the switch
@@ -224,15 +184,6 @@ def test_the_page_shows_what_is_exported(folder, client, tmp_path):
         assert Image.open(file).size == expected.size
 
 
-def wait_for_export(client):
-    for _ in range(2000):
-        progress = client.get('/api/progress/export').json
-        if not progress['running'] and progress.get('result'):
-            return progress['result']
-        time.sleep(0.01)
-    pytest.fail('the export did not finish')
-
-
 def test_accepted_crops_after_a_restart_without_the_switch(folder, client, monkeypatch):
     god_mode(client, folder, suggest_crops=True)
     accept(client, folder, 'far1.png')
@@ -325,7 +276,7 @@ def test_the_cache_keeps_only_what_was_asked_for(folder, client):
     answer = god_mode(client, folder, suggest_crops=True)
     first = photo(answer, 'far1.png')['crops'][0]['image']
     image(client, first)
-    assert len(list(app.THUMB_DIR.glob('*_crop.jpg'))) == 1
+    assert len(list(paths.cache_folder().glob('*_crop.jpg'))) == 1
     urls = [c['image'] for p in answer['photos'] for c in p.get('crops', [])]
     assert len(set(urls)) == len(urls)
 
@@ -348,7 +299,7 @@ def preview(folder, name, img, **options):
     img.save(folder / name, **options)
     with open_store() as db:
         listed = {p.name: p for p in db.photos(folder, list_images(folder))}
-    file = app.crop_file(listed[name], (0.25, 0.25, 0.5, 0.5))
+    file = pictures.crop_file(listed[name], (0.25, 0.25, 0.5, 0.5))
     exported, _ = convert(folder / name, PROFILES['whatsapp-hd'], (0.25, 0.25, 0.5, 0.5))
     return Image.open(file), exported
 
@@ -367,7 +318,7 @@ def test_the_colours_of_a_preview(folder):
 
 def test_no_request_gets_half_of_a_preview(folder, client, monkeypatch):
     url = photo(god_mode(client, folder, suggest_crops=True), 'far1.png')['crops'][0]['image']
-    write, other = app.write_preview, []
+    write, other = pictures.write_preview, []
 
     def slowly(path, dest, *options):
         dest.write_bytes(b'half')
@@ -375,10 +326,10 @@ def test_no_request_gets_half_of_a_preview(folder, client, monkeypatch):
             other.append(None)
             other[0] = client.get(url).data                     # while the first one is written
         write(path, dest, *options)
-    monkeypatch.setattr(app, 'write_preview', slowly)
+    monkeypatch.setattr(pictures, 'write_preview', slowly)
     first = client.get(url).data
     assert Image.open(io.BytesIO(first)).size == Image.open(io.BytesIO(other[0])).size
-    assert not list(app.THUMB_DIR.glob('*.part'))
+    assert not list(paths.cache_folder().glob('*.part'))
 
 
 def test_the_whole_photo_in_the_comparison(folder, client):

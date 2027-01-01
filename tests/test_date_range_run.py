@@ -2,7 +2,6 @@
 
 import errno
 import json
-import logging
 import re
 import shutil
 
@@ -10,9 +9,10 @@ import pytest
 from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene
 
-from curator import cli, dates, decide, faces, images, measure
+from curator import dates, decide, faces, images, measure
+from curator.paths import data_folder
 from curator.pipeline import Analysis, Settings, run
-from curator.store import data_folder, open_store
+from curator.store import open_store
 
 DINNER = {'start': '2024-06-01T19:00', 'end': '2024-06-01T22:47'}
 
@@ -160,22 +160,6 @@ def test_the_reasons(folder):
 
 
 # ---------------------------------------------------------------------- the command line
-
-@pytest.fixture
-def command(capsys):
-    """Run a command with --json. Returns the exit code, the document and the messages."""
-    def call(*args):
-        capsys.readouterr()
-        try:
-            code = cli.main(['run', *map(str, args), '--json'])
-        except SystemExit as end:
-            code = end.code
-        out, err = capsys.readouterr()
-        return code, json.loads(out) if out else None, err
-    yield call
-    logging.getLogger().handlers[:] = [
-        h for h in logging.getLogger().handlers if not isinstance(h.formatter, cli._Printable)]
-
 
 def inside(document):
     return {p['name'].split('.')[0] for p in document['photos'] if p['reason'] != 'other date'}

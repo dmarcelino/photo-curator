@@ -128,7 +128,7 @@ The app SHALL look for improvements only when the user starts this in Finish, or
 - **THEN** Finish offers no search, and the photos can be exported
 
 ### Requirement: God Mode ends in Finish
-After ranking, God Mode SHALL go on to Finish, and look for improvements there if any are switched on. It SHALL NOT accept an improvement or start an export.
+God Mode SHALL go on to the next step only after a step that finished. After a Rank that finished, it SHALL go on to Finish, and look for improvements there if any are switched on. After a step that failed, was stopped, or that the app refused to start, God Mode SHALL stop in that step and say which step it was and why. It SHALL also stop in a step that the page couldn't start or could no longer follow, because the app answered with an error or the connection failed, and say so. It SHALL NOT accept an improvement or start an export.
 
 #### Scenario: Without improvements
 - **WHEN** God Mode runs and no improvement is switched on
@@ -149,6 +149,42 @@ After ranking, God Mode SHALL go on to Finish, and look for improvements there i
 #### Scenario: Nothing to rank
 - **WHEN** Rank finds no photo that can be selected
 - **THEN** God Mode ends in Rank, which says so
+
+#### Scenario: A step fails
+- **WHEN** Dedup fails during God Mode, for example because a measurement can't be saved
+- **THEN** God Mode stops in Dedup, starts neither Rank nor the search, and says that Dedup failed and why
+- **AND** it doesn't say that God Mode is complete
+
+#### Scenario: The search fails
+- **WHEN** the search for improvements fails during God Mode
+- **THEN** God Mode says that Finish failed and why, and the TOP N can still be exported
+
+#### Scenario: Another step is running
+- **WHEN** the user starts God Mode in a window that follows no step, while a step that another window started still runs
+- **THEN** God Mode stops, and the page follows the running step
+
+#### Scenario: Reloaded during God Mode
+- **WHEN** God Mode runs Cull, and the user reloads the page
+- **THEN** the page follows the Cull to its end, and starts no further step, because God Mode belonged to the page from before
+- **AND** both buttons can be used again when the Cull has ended
+
+#### Scenario: Nothing in the selected dates
+- **WHEN** God Mode runs with a range of dates in which no photo was taken
+- **THEN** every step finishes and says so, and God Mode ends in Rank as before
+
+#### Scenario: A step can't be started
+- **WHEN** God Mode starts Dedup, and the app answers with an error that is not a refusal
+- **THEN** God Mode stops in Dedup, starts no further step, and says that Dedup couldn't be started
+- **AND** its button no longer says Stop, and it doesn't say that God Mode is complete
+
+#### Scenario: Connection lost during God Mode
+- **WHEN** God Mode runs Cull, and the page can no longer get its progress
+- **THEN** God Mode stops in Cull, says that the connection was lost, and both buttons can be used again
+
+#### Scenario: God Mode can't ask for what it needs
+- **WHEN** the user starts God Mode with People Coverage or an improvement switched on, and the app was closed, answers with an error, or doesn't answer within about 10 seconds
+- **THEN** God Mode starts nothing, and the page says that it couldn't be started and asks whether Photo Curator is still running
+- **AND** both buttons can be used again
 
 ### Requirement: Remaining time of the search
 While it looks for improvements, the app SHALL say about how long this still takes. It SHALL estimate that from how many photos still have to be measured, including those that need another look for a kind of improvement, and from how long the last of them took. Photos with saved results SHALL NOT count for either. Before enough photos were measured to estimate it, the app SHALL give no remaining time.
@@ -236,3 +272,26 @@ The filters SHALL stay as they are when the user opens another step, changes the
 #### Scenario: God Mode
 - **WHEN** a filter was on, and the user then runs God Mode
 - **THEN** it ends in Finish with the whole TOP N, and no filter is on
+
+### Requirement: Ranking without the last Dedup
+If Rank left the last Dedup of the folder aside and ranked any photo, Rank and Finish SHALL say why, that the TOP N can have duplicates, and to run Dedup and then Rank again, until Rank runs again. They SHALL say so wherever they show that TOP N, like the note about a change in Cull: also in Finish after God Mode, and on a page that was loaded again. Without an earlier Dedup of the folder that kept something, there SHALL be no such note.
+
+#### Scenario: A setting that changes during God Mode
+- **WHEN** God Mode runs Dedup, and the user changes the RAW+JPG setting before Rank is started
+- **THEN** God Mode goes on and ends in Finish, which shows a note that the RAW+JPG setting changed since Dedup, so the TOP N can have duplicates, and to run Dedup and then Rank again
+
+#### Scenario: Loaded again
+- **WHEN** Rank left a Dedup aside because of the file type, and the user reloads the page
+- **THEN** Rank shows the TOP N with that note, and so does Finish
+
+#### Scenario: Cull changed before Rank
+- **WHEN** the user marked a kept photo blurry in Cull after Dedup, and then ran Rank
+- **THEN** Rank and Finish show the same kind of note, with the change in Cull as the reason
+
+#### Scenario: Dedup and Rank again
+- **WHEN** the user then runs Dedup and Rank with the same settings
+- **THEN** the note is gone
+
+#### Scenario: Never deduped
+- **WHEN** the user runs Cull and Rank for a folder without Dedup
+- **THEN** there is no such note, as before

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from helpers import RAW_SAMPLE, blurred, raw_photo, save, scene
+from helpers import RAW_SAMPLE, blurred, raw_photo, save, scene, the_entry
 
 from curator import images, measure
 from curator.pipeline import Settings, run
@@ -164,6 +165,21 @@ def test_a_step_that_fails_does_not_end_the_run(folder, monkeypatch):
     monkeypatch.setitem(measure._STEPS, 'rank', fail)
     result = process(folder)
     assert {d.reason for d in result.decisions} == {'unreadable'}
+
+
+def test_the_log_says_where_a_step_failed(folder, monkeypatch, caplog):
+    """A defect in the app looks like a damaged photo to the user, so it has to be found there."""
+    def defect(path):
+        return {}['no such key']
+    monkeypatch.setitem(measure._STEPS, 'cull', defect)
+    with open_store() as store:
+        photo, *_ = store.photos(folder, [folder / 'a.jpg'])
+        with pytest.raises(measure.PhotoProblem, match=re.escape(measure.UNREADABLE)):
+            measure.measure(store, photo, 'cull')
+    entry = the_entry(caplog, 'curator.measure')
+    assert entry.getMessage() == f"could not measure {folder / 'a.jpg'}: 'no such key'"
+    assert entry.levelname == 'WARNING' and entry.exc_info[0] is KeyError
+    assert 'in defect' in caplog.text
 
 
 def test_a_cut_off_jpeg_is_still_used(folder, steps):

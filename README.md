@@ -11,7 +11,7 @@ Built for photographers who come home from a trip with a few thousand frames and
   <img src="https://img.shields.io/badge/pipeline-Cull%20→%20Dedup%20→%20Rank%20→%20Finish-blue" alt="pipeline: Cull → Dedup → Rank → Finish">
   <img src="https://img.shields.io/badge/RAW-CR2%20·%20CR3%20·%20NEF%20·%20ARW%20·%20DNG%20%2B%20more-8a2be2" alt="RAW support">
   <img src="https://img.shields.io/badge/HEIC-iPhone%20·%20HEIF%20·%20HIF-0d9488" alt="HEIC support">
-  <img src="https://img.shields.io/badge/python-3.9+-blue" alt="Python 3.9+">
+  <img src="https://img.shields.io/badge/tested%20with-Python%203.9%20·%203.11-blue" alt="Tested with Python 3.9 and 3.11">
   <img src="https://img.shields.io/badge/runs-100%25%20local-16a34a" alt="100% local">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
   <a href="https://ko-fi.com/B3S720JCU6"><img src="https://img.shields.io/badge/☕%20Support-Ko--Fi-FF5E5B" alt="Support on Ko-Fi"></a>
@@ -54,7 +54,7 @@ Photo Curator now reads **HEIC/HEIF** straight from an iPhone import — no conv
 - **Mixed folders just work** — a card or folder holding JPEG + HEIC + RAW is culled, deduped and ranked in one pass, and every card is tagged with its real format (HEIC, CR2, PNG, TIFF…).
 
 **Full format list:** JPEG · PNG · HEIC / HEIF / HIF · TIFF · BMP · WebP · every RAW format LibRaw reads. PNG, TIFF and BMP carry no EXIF, so those frames get no capture time or location — dedup falls back to hash-only clustering for them, everything else works the same.
-- Bundled in the offline packages. Running from source? It's in `requirements.txt`; without it the app keeps working and says so in the sidebar.
+- `pillow-heif` is in `requirements.txt`; without it the app keeps working and says so in the sidebar.
 
 ## RAW support (since v6.0)
 
@@ -64,7 +64,7 @@ Photo Curator also curates your **RAW files** alongside JPEGs:
 - **Fast by design** — instead of demosaicing every file, the full-size JPEG preview your camera embeds in each RAW is used for thumbnails, analysis and on-screen display. EXIF (date, lens, GPS, orientation) comes along with it. Files without a usable preview fall back to a half-size RAW develop.
 - **Shoot RAW+JPG?** Two tools keep pairs under control:
   - **Cull filter chips** — view **All types · RAW only · JPG only**; every card carries a **RAW** (purple) or **JPG** (gray) tag. The filter carries into Dedup and Rank, and the app tells you when only one format continues.
-  - **RAW+JPG pair setting** (Dedup panel) — collapse same-frame pairs (`IMG_0001.CR2` + `IMG_0001.JPG`) to one file before deduping: keep both, keep RAW, or keep JPG. Applies in Rank too, so no more duplicate keepers.
+  - **RAW+JPG pair setting** (Dedup panel) — collapse same-frame pairs (`IMG_0001.CR2` + `IMG_0001.JPG`) to one file before deduping: keep both, keep RAW, or keep JPG. Applies in Rank too, so no more duplicate keepers. If you change this setting or the file type after Dedup, Rank uses what Cull kept instead, or all photos if you skipped Cull, and Rank and Finish ask you to run Dedup again.
 - **Originals stay originals** — the *Original files* export copies the untouched RAW file, never a converted preview.
 - Powered by [`rawpy`](https://pypi.org/project/rawpy/) (LibRaw). It's in `requirements.txt`; without it the app keeps working JPEG-only and says so in the sidebar.
 
@@ -97,7 +97,7 @@ Good to know:
 <img width="2157" height="963" alt="Dedup-Japan" src="https://github.com/user-attachments/assets/a7a7eb2d-f68e-4ec0-9b0b-efc50769c0b2" />
 
 ## 3. Rank and find TOP Photos
-- **3 · Rank** — scores each photo on composition, lighting, focus, color, and contrast, then shows your **TOP N** with a per-photo hexagonal radar chart and a TOP-N average "metric profile". Ranking shows live per-photo progress with **percentage, elapsed time, and ETA**. If you skip Dedup, ranking folds the clustering in automatically so a one-click run still gives a burst-free result.
+- **3 · Rank** — scores each photo on composition, lighting, focus, color, and contrast, then shows your **TOP N** with a per-photo hexagonal radar chart and a TOP-N average "metric profile". Ranking shows live per-photo progress with **percentage, elapsed time, and ETA**. Rank doesn't look for similar photos itself: if you skip Dedup, several photos of one burst can be in the TOP N.
 <div align="center">
 <img width="800" height="450" alt="PhotoCuratorv3 4-ezgif com-video-to-gif-converter (2)" src="https://github.com/user-attachments/assets/1a5a205a-9358-4422-9da4-c1d1e64e3416" />
 </div>
@@ -142,7 +142,7 @@ Every export goes to a new folder. In Downloads, it has the date: `2026-12-29_Ph
 
 ## ⚡️God Mode
 
-- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing in **Finish** with your ranked TOP N. If you switched [crop suggestions](#crop-suggestions) or [brighter faces](#brighter-faces) on, it looks for them too. It accepts none of them and exports nothing: review the result, and then [export](#4-finish-and-export) it.
+- **⚡ God Mode** — one button runs the whole pipeline automatically: **Cull → Dedup → Rank**, advancing through each stage and landing in **Finish** with your ranked TOP N. If you switched [crop suggestions](#crop-suggestions) or [brighter faces](#brighter-faces) on, it looks for them too. It accepts none of them and exports nothing: review the result, and then [export](#4-finish-and-export) it. If a step fails, it stops there and says which step it was and why.
 
 - **Built for big libraries** — live preview (newest first) with pagination for huge sets, per-stage progress with elapsed time and **ETA**, EXIF-orientation-correct thumbnails, light/dark theme, and a lightbox with arrow-key review.
 
@@ -150,45 +150,17 @@ Every export goes to a new folder. In Downloads, it has the date: `2026-12-29_Ph
 
 ## Install
 
-### 📦 Offline package for Mac (recommended)
-
-No Python, no terminal, no internet needed — everything is bundled (RAW and HEIC support included).
-
-➡️ **[Download · Apple Silicon](https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Mac-AppleSilicon-Offline-v7.0.zip)** — ~76 MB · M1–M6 · macOS 11+
-
-Unzip, keep the **PhotoCurator** folder together, right-click **"Start Photo Curator.command"** → **Open** (first time only) — your browser opens automatically.
-
-### 📦 Offline package for Windows
-
-Self-contained Python 3.11 and every library included — nothing is installed into Windows.
-
-➡️ **[Download · Windows x64](https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Windows-x64-Offline-v7.0.zip)** — ~86 MB · Windows 10 / 11 (64-bit)
-
-Unzip the folder, keep it together, double-click **"Start Photo Curator.bat"**. SmartScreen may ask once: *More info → Run anyway*.
-
-### 📦 Offline package for Linux
-
-Bundled CPython 3.11 and every library included — no `sudo`, no system Python, nothing installed outside the folder.
-
-➡️ **[Download · Linux x64](https://github.com/kotyzap/Photo-Curator/releases/download/v7.0/PhotoCurator-Linux-x64-Offline-v7.0.tar.gz)** — ~124 MB · x86_64 · glibc 2.28+ (Ubuntu 20.04+, Debian 10+, RHEL/Rocky 8+)
-
-```bash
-tar -xzf PhotoCurator-Linux-x64-Offline-v7.0.tar.gz
-cd PhotoCurator-Linux
-./start-photo-curator.sh
-```
-
-> x86_64 only — ARM (Raspberry Pi, Ampere) and musl distros (Alpine) are not covered by this bundle; run from source there instead.
+Packages of this version are not published yet, so Photo Curator runs from source: get it from this repository with **Code → Download ZIP** or `git clone`, and run the commands below in its folder.
 
 ### 🛠️ Run from source
 
-Requires **Python 3.9+**.
+Tested with **Python 3.9 and 3.11**. With 3.13 or newer, the command below may fail or take long, because the `numpy` version used here has no ready-made package for them.
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.txt -c packaging/constraints.txt
 ```
 
-> RAW support comes from `rawpy` and HEIC support from `pillow-heif` (both in `requirements.txt`). Installing on an older setup? Run `pip install rawpy pillow-heif`. Without either one Photo Curator keeps working on the remaining formats and shows a notice in the sidebar.
+> RAW support comes from `rawpy` and HEIC support from `pillow-heif` (both in `requirements.txt`). If your setup is older and has no RAW or HEIC support, run the command above again. Without either one Photo Curator keeps working on the remaining formats and shows a notice in the sidebar.
 
 ## Run
 
@@ -197,6 +169,8 @@ python photo_curator.py
 ```
 
 Then open <http://127.0.0.1:5014> (note 50 mm, F1.4 in the port) in your browser. Pick a folder (or paste a path), choose a step, and press **Start**.
+
+If you reload the page or open it in a second window, it shows the folder you chose with **Browse** or started a step for, the settings of all steps, and the last TOP N of that folder, without the photos you removed. If you started Cull or Dedup again since, run Rank again first. It also follows a step that is running; if that was part of God Mode, the next steps don't start. Only the [selected dates](#choosing-dates) start anew. Once you close Photo Curator, it forgets all of this.
 
 ## Workflow
 
@@ -218,7 +192,7 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 
 ## People
 
-The **People** tab shows who is in which photos of a folder. It is separate from the four steps: it can run at any time, looks at every readable photo in the [dates](#choosing-dates) of Cull, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank, Finish or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
+The **People** tab shows who is in which photos of a folder. It is separate from the four steps: it can run before or after any of them, but not while Cull, Dedup, Rank or Finish runs, and none of them starts while People runs. It looks at every readable photo in the [dates](#choosing-dates) of Cull, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank, Finish or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
 
 - **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window.
 - **In one photo** — people who were not recognised in another photo.
@@ -279,7 +253,7 @@ python3 -m curator run ~/Pictures/Christmas --top 30 --people-coverage --alike 0
 
 People and People Coverage are optional. They need one file that is not part of Photo Curator, because it isn't documented what it was trained with: SFace, which tells people apart. Photo Curator never downloads it by itself.
 
-Open **People**, or switch **People Coverage** on in Rank. The page says what is missing, how large it is, where it comes from and under which licence. Press **Install**, and when it is done, press **Start**. You can stop the download, and use the other steps meanwhile. This works in the offline packages too. If you [run from source](#%EF%B8%8F-run-from-source), this command does the same:
+Open **People**, or switch **People Coverage** on in Rank. The page says what is missing, how large it is, where it comes from and under which licence. Press **Install**, and when it is done, press **Start**. You can stop the download, and use the other steps meanwhile. If you [run from source](#%EF%B8%8F-run-from-source), this command does the same:
 
 ```bash
 python3 -m curator models install people
@@ -449,7 +423,7 @@ Press Ctrl-C to stop. The same command then continues where it stopped. With `--
 
 `models install people` installs what [People](#people) and [People Coverage](#people-coverage) need, and `models remove people` deletes it and the face data. `models remove crops` deletes what was measured for [crop suggestions](#crop-suggestions) and [brighter faces](#brighter-faces). With `--people-coverage`, `run` selects photos so that everyone appears. With `--suggest-crops`, it says which photos could get a closer crop, and with `--suggest-brighter`, which ones could get a brighter version.
 
-To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used, crop suggestions work, and people recognition is installed:
+To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used, suggestions for crops and brighter faces work, and people recognition is installed:
 
 ```bash
 python3 -m curator doctor
@@ -471,7 +445,7 @@ python3 -m curator doctor
 |------|--------|-------|
 | RAW decode | Embedded JPEG preview via `rawpy`/LibRaw (fallback: half-size demosaic) | ~50× faster than developing the sensor data; EXIF/GPS/orientation preserved. Exports develop the RAW at full size when the preview is too small. |
 | HEIC decode | `pillow-heif`/libheif, registered as a Pillow plugin | EXIF/GPS/orientation preserved. OpenCV can't read HEIF, so analysis routes through Pillow; the browser gets a cached JPEG transcode. |
-| Cull | `var(Laplacian) / var(image)` on a 1024px copy | Resolution-independent; normalizes out contrast so haze ≠ blur. Threshold is adjustable. |
+| Cull | `var(Laplacian) / var(image)` for each of about 8×8 tiles of a 1024px copy, and of these values the 90th percentile | Resolution-independent; normalizes out contrast so haze ≠ blur. The sharpest parts count, so a soft background doesn't make a photo blurry. Threshold is adjustable. With **Quality rescue**, a photo a little below the limit for Blurry is still Soft if it is among the best 30% of the folder in detail, contrast and colour. |
 | Dedup | 192-bit perceptual hash (avg + dual difference hash) + ORB confirm | Global clustering; EXIF-timed bursts get a relaxed bar; keeps the sharpest frame. RAW+JPG pairs can pre-collapse to one. |
 | Rank | Weighted focus / lighting / contrast / color / composition | Per-photo radar + TOP-N average profile. |
 | People Coverage | `var(Laplacian) / var(image)` of each face, reduced to 40 px on its shorter side, without the outermost pixels | Optional. Tells whether a face is sharp enough to count, apart from the rest of the photo. |
@@ -501,11 +475,11 @@ Photo Curator keeps what it measured, the tiers you set by hand and a record of 
 - If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.
 - To use another folder, set the environment variable `PHOTOCURATOR_DATA` before you start Photo Curator. It must be on a local disk, not on a network drive, and outside your photo folder.
 
-Thumbnails, also of faces, and previews are in your system's temporary folder, because they are quick to make again. The list of recent folders is in `.photo_curator_recents.json` in your home folder.
+Thumbnails, also of faces, and previews are in your system's temporary folder, because they are quick to make again. On macOS and Linux, only your user account can open their folder. The list of recent folders is in `.photo_curator_recents.json` in your home folder.
 
 ## Platform notes
 
-Tested on **macOS** (Apple Silicon), **Windows 10/11 x64** and **Linux x86_64**. On macOS the native folder picker uses `osascript` and SD-card detection scans `/Volumes`; on Windows it uses the standard folder dialog and scans drive letters for `DCIM`. On Linux those two conveniences are skipped, but you can paste a folder path into the field and everything else works the same.
+Tested on **macOS** (Apple Silicon), **Windows 10/11 x64** and **Linux x86_64**. On macOS the native folder picker uses `osascript` and SD-card detection scans `/Volumes`; on Windows it uses the standard folder dialog and scans drive letters for `DCIM`. On Linux SD-card detection scans the folders in `/media`, `/mnt`, `/media/$USER` and `/run/media/$USER`. There is no folder dialog, but you can paste a folder path into the field and everything else works the same.
 
 ## ☕ Support the project
 

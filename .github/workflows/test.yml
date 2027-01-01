@@ -14,17 +14,18 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.runner }}
+    name: ${{ matrix.runner }}, Python ${{ matrix.python }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # The Python versions the offline bundles run on.
+        # The Python versions the offline bundles run on: 3.9 on a Mac, 3.11 elsewhere.
+        # macOS itself has a workflow of its own, test-macos.yml.
         include:
           - { runner: ubuntu-24.04, python: '3.11' }
+          - { runner: ubuntu-24.04, python: '3.9' }
           - { runner: windows-2025, python: '3.11' }
-          - { runner: macos-15, python: '3.9' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,5 +33,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+      # For the test that checks the syntax of the page's script. In CI, it fails without Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
       - run: pip install -r requirements-dev.txt -c packaging/constraints.txt
-      - run: python -m pytest
+      - run: python -m pytest -rs
+      # Once is enough. Also after a failed test, to show both results. AGENTS.md has the command
+      # with the same version.
+      - name: Linter
+        if: ${{ !cancelled() && matrix.runner == 'ubuntu-24.04' && matrix.python == '3.11' }}
+        run: |
+          pip install ruff==0.17.8
+          ruff check --output-format=github

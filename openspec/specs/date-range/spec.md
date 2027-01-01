@@ -4,6 +4,7 @@
 Lets the user restrict a photo folder to a period of time, so that sessions that were taken at other times are neither processed nor selected.
 
 ## Requirements
+
 ### Requirement: Choosing a period in Cull
 Cull SHALL offer a slider with two handles, for the start and the end of the period, once the app knows when the photos in the chosen folder were taken. This SHALL NOT need a run of any step. At first, the full range SHALL be selected.
 
@@ -118,7 +119,7 @@ A step with a range SHALL give the same result as in a folder that has only the 
 - **THEN** the photo still has the tier that the user set
 
 ### Requirement: One range for all steps
-Dedup, Rank and People SHALL use the range of the last complete Cull of the folder. Without one, Rank SHALL use the range of the Dedup that it builds on, and otherwise each step SHALL use the selected range. These steps SHALL show which range they use.
+Dedup, Rank and People SHALL use the range of the last complete Cull of the folder. Without one, Rank SHALL use the range of the Dedup that it builds on, and otherwise each step SHALL use the selected range. Rank builds on a Dedup only if that Dedup still fits, which includes that it was made with the same file type and RAW+JPG setting. These steps SHALL show which range they use.
 
 #### Scenario: God Mode
 - **WHEN** the user selects a range and starts God Mode
@@ -131,6 +132,11 @@ Dedup, Rank and People SHALL use the range of the last complete Cull of the fold
 #### Scenario: Stopped Cull
 - **WHEN** the user stops Cull, selects another range and starts Dedup
 - **THEN** Dedup uses the range that is selected now
+
+#### Scenario: A Dedup that Rank doesn't build on
+- **WHEN** a folder was never culled, Dedup ran with the range of one session, and the user selects another session and starts Rank with another file type
+- **THEN** Rank uses the range that is selected now, because it doesn't build on that Dedup
+- **AND** with the file type that Dedup had, Rank uses the range of that Dedup, as before
 
 ### Requirement: Range changed after a step
 If the selected range is no longer the one that a step used or would use, Dedup, Rank, Finish and People SHALL say so and name the step to run again. They SHALL go on working with the range they have.

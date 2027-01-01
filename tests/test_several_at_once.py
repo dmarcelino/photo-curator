@@ -10,15 +10,18 @@ import sys
 import threading
 import time
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene, snapshot
+from step_helpers import run_here
 
 from curator import cli, images, measure, pipeline, workers
+from curator.paths import data_folder
 from curator.pipeline import Analysis, Settings, run
-from curator.store import FILE_NAME, Store, StoreError, data_folder, open_store
+from curator.store import FILE_NAME, Store, StoreError, open_store
 from curator.workers import Stopped, photos_at_once
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -99,10 +102,11 @@ def test_no_more_photos_are_taken_on_than_allowed(small, monkeypatch, count, mos
 # ---------------------------------------------------------------- in their order
 
 @pytest.mark.parametrize('step', ['cull', 'dedup', 'rank'])
-def test_a_later_photo_is_ready_first(small, monkeypatch, step):
+def test_a_later_photo_is_ready_first(small, monkeypatch, in_worker, step):
     """The first photo is only ready after all others that were taken on with it."""
     function, done, others_done = measure._STEPS[step], [], threading.Event()
 
+    @in_worker
     def first_is_last(path):
         if path.name == '00.jpg':
             assert others_done.wait(30)
@@ -234,7 +238,7 @@ def test_a_failure_to_save(small, cull, app, monkeypatch, at_once, no_worker_lef
         save_measurement(self, photo, step, version, values)
     monkeypatch.setattr(Store, 'save_measurement', fail)
     at_once(count)
-    app.run_cull(str(small), 1.0, True, False)
+    run_here('cull', small, replace(app.state['settings'], rescue=False))
     assert app.state['cull']['status'] == 'Error: the disk is full at 05.jpg'
     assert not app.state['cull']['running']
     assert saved_steps('cull') == {f'0{i}.jpg' for i in range(5)}
@@ -402,23 +406,23 @@ sys.exit(cli.main(['run', sys.argv[1]]))
 
 _CLOSED = _BUSY + '''
 import signal, socket
-import photo_curator
+from web.app import PORT, app
 signal.signal(signal.SIGINT, signal.default_int_handler)      # as in a terminal
 def happens():
     signal.raise_signal(signal.SIGINT)
 def cull():
-    client = photo_curator.app.test_client()
-    client.environ_base['HTTP_HOST'] = f'127.0.0.1:{photo_curator.PORT}'
+    client = app.test_client()
+    client.environ_base['HTTP_HOST'] = f'127.0.0.1:{PORT}'
     while True:                       # until the server answers
         try:
-            socket.create_connection(('127.0.0.1', photo_curator.PORT), 1).close()
+            socket.create_connection(('127.0.0.1', PORT), 1).close()
             break
         except OSError:
             time.sleep(0.05)
     assert client.post('/api/run/cull', json={'folder': sys.argv[1]}).json == {'ok': True}
 threading.Thread(target=cull, daemon=True).start()
 try:
-    photo_curator.app.run(host='127.0.0.1', port=photo_curator.PORT, threaded=True)
+    app.run(host='127.0.0.1', port=PORT, threaded=True)
 finally:
     print('closed', len(calls), flush=True)
 '''

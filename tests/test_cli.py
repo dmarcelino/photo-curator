@@ -1,5 +1,6 @@
 """The command line: the same result as the page, for people and for scripts."""
 
+import dataclasses
 import json
 import logging
 import os
@@ -14,13 +15,14 @@ import time
 from pathlib import Path
 
 import pytest
-from helpers import blurred, raw_photo, save, scene
+from helpers import blurred, raw_photo, save, scene, selected, wait_until
 
 import curator
-import photo_curator
-from curator import cli, export, images, measure, store
+from curator import cli, export, images, measure, pipeline, store
+from curator.folders import folder_problem
+from curator.paths import data_folder
 from curator.pipeline import DEFAULT_WEIGHTS, Settings
-from curator.store import data_folder, open_store
+from curator.store import open_store
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -73,11 +75,6 @@ def as_json(command):
     return run
 
 
-def selected(document):
-    photos = [p for p in document['photos'] if p['rank']]
-    return [p['name'] for p in sorted(photos, key=lambda p: p['rank'])]
-
-
 def reasons(document):
     return {p['name']: p['reason'] for p in document['photos']}
 
@@ -113,25 +110,32 @@ def test_marks_from_the_page_count(folder, cull, client, as_json):
     assert (photo['reason'], photo['tier'], photo['marked']) == ('blurry', 'blurry', True)
 
 
-def test_the_defaults_and_ranges_are_those_of_the_page():
-    html = Path(photo_curator.__file__).read_text(encoding='utf-8')
-    (strictness, similarity) = re.findall(
-        r'id="opt" min="([\d.]+)" max="([\d.]+)" step="[\d.]+" value="([\d.]+)"', html)
-    (top,) = re.findall(r'id="topn" min="(\d+)" max="(\d+)" value="(\d+)"', html)
-    default = Settings()
-    assert [float(v) for v in strictness] == [*cli.STRICTNESS, default.strictness]
-    assert [float(v) for v in similarity] == [*cli.SIMILARITY, default.similarity]
-    assert [int(v) for v in top] == [*cli.TOP, default.top]
-    assert re.findall(r'type="range" min="(\d+)" max="(\d+)" value="\$\{weights',
-                      html) == [tuple(map(str, cli.WEIGHT))]
-    for box, value in (('cAdaptive', default.adaptive), ('cRescue', default.rescue)):
-        (tag,) = re.findall(rf'<input[^>]*id="{box}"[^>]*>', html)
-        assert ('checked' in tag) == value
-    for name, value in (('cullType', default.type), ('pairMode', default.pairs)):
-        assert re.search(rf"\b{name}='{value}'", html)
-    (page_weights,) = re.findall(r'const DEFAULTS=\{(.*?)\};', html)
-    assert {k: int(v) for k, v in re.findall(r'(\w+):(\d+)', page_weights)} == DEFAULT_WEIGHTS
-    assert next(iter(export.PROFILES)) == default.profile
+def test_the_page_has_the_definition_of_the_app(tmp_path, client, command, monkeypatch):
+    def on_the_page():
+        html = client.get('/').get_data(as_text=True)
+        return json.loads(re.search(r'const SETTINGS=(.*);', html)[1])
+    assert on_the_page() == json.loads(json.dumps(pipeline.described()))
+    monkeypatch.setitem(pipeline.SETTINGS, 'top', dataclasses.replace(
+        pipeline.SETTINGS['top'], limits=(1, 7)))
+    assert on_the_page()['topn'] == {'default': 50, 'min': 1, 'max': 7}
+    assert client.post('/api/weights', json={'topn': 8}).status_code == 400
+    assert client.post('/api/weights', json={'topn': 7}).status_code == 200
+    assert command('run', tmp_path, '--top', 8)[0] == 2
+
+
+def test_the_page_has_no_copy_of_the_definition():
+    """What a wrong default in a variable of the script does is in browser_smoke.py."""
+    html = ''.join((ROOT / 'web' / file).read_text(encoding='utf-8')
+                   for file in ('templates/page.html', 'static/page.js'))
+    controls = [(re.search(r'id="(.*?)"', tag)[1], tag) for tag in re.findall(r'<input[^>]*>', html)]
+    assert {'opt', 'topn', 'w_${k}', 'alike', 'cAdaptive', 'cRescue'} <= {c for c, _ in controls}
+    for name, tag in controls:
+        if name != '${id}':                  # the two for the dates, which count sessions
+            assert not re.search(r'\b(min|max|value)="[\d.]|\schecked\b', tag), tag
+    assert 'DEFAULTS' not in html
+    (pairs,) = re.findall(r'<select id="pairMode".*?</select>', html, re.DOTALL)
+    assert tuple(re.findall(r'<option value="(\w+)"', pairs)) == pipeline.SETTINGS['pairs'].choices
+    assert next(iter(export.PROFILES)) == Settings().profile
     assert f'<title>Photo Curator v{curator.__version__}</title>' in html
 
 
@@ -181,6 +185,7 @@ def test_an_output_folder_in_the_photo_folder_is_refused(folder, command, inside
 def test_a_missing_photo_folder_is_refused(tmp_path, command):
     code, out, err = command('run', tmp_path / 'missing')
     assert (code, out) == (2, '') and str(tmp_path / 'missing') in err
+    assert err == f"{folder_problem(str(tmp_path / 'missing'))}\n"
 
 
 def test_a_photo_folder_with_the_data_is_refused(folder, command, monkeypatch):
@@ -283,6 +288,19 @@ def test_messages_from_the_modules_are_escaped(command, capsys, monkeypatch):
     assert 'export failed for \\x1b[2J' in capsys.readouterr().err
 
 
+def test_an_error_has_no_traceback(folder, command, monkeypatch):
+    """The log of the page has it, but the command only prints the message."""
+    rank = measure._STEPS['rank']
+
+    def defect(path):
+        return {}['no such key'] if path.name == '2.jpg' else rank(path)
+    monkeypatch.setattr(logging.getLogger(), 'handlers', [])     # as in a new process
+    monkeypatch.setitem(measure._STEPS, 'rank', defect)
+    code, _, err = command('run', folder)
+    assert code == 3 and "Traceback" not in err and 'in defect' not in err
+    assert f"could not measure {folder / '2.jpg'}: 'no such key'" in err.splitlines()
+
+
 def test_photos_that_this_computer_cannot_read(folder, as_json, monkeypatch):
     monkeypatch.setattr(images, 'HAS_RAWPY', False)
     monkeypatch.setattr('curator.folders.IMG_EXTS', {'.jpg', '.png', '.heic'})
@@ -374,10 +392,7 @@ def interrupt(tmp_path, during, *args, times=1):
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8',
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0)
     try:
-        deadline = time.monotonic() + 60
-        while not (control / 'ready').exists() and process.poll() is None:
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
+        wait_until(lambda: (control / 'ready').exists() or process.poll() is not None)
         for _ in range(times):
             process.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGINT)
             time.sleep(0.5)
@@ -427,10 +442,10 @@ def test_a_second_ctrl_c_ends_it_at_once(folder, tmp_path):
 def test_doctor(command, as_json):
     code, out, err = command('doctor')
     assert (code, err) == (0, '')
-    assert [line.split()[0] for line in out.splitlines()] == ['ok'] * 7
+    assert [line.split()[0] for line in out.splitlines()] == ['ok'] * 8
     assert curator.__version__ in out and str(data_folder()) in out
     code, document = as_json('doctor')
-    assert code == 0 and document['ok'] and len(document['checks']) == 7
+    assert code == 0 and document['ok'] and len(document['checks']) == 8
 
 
 @pytest.mark.parametrize('flag, library', [('HAS_RAWPY', 'rawpy'), ('HAS_HEIF', 'pillow-heif')])

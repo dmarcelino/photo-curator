@@ -1,14 +1,21 @@
 """Rank starts, and empties the last ranking, while a request is reading it."""
 
 import threading
-import time
 
 import pytest
+from fake_faces import distant_photos
+from helpers import wait_until
+from page_helpers import accept_crop, choose, god_mode, names, wait_until_done
 from PIL import Image
+from step_helpers import run_here
 
 from curator import models
-from test_crops_page import accept, folder, god_mode
-from test_people_coverage_page import choose, names
+from web import session, steps
+
+
+@pytest.fixture
+def folder(tmp_path, body_model):
+    return distant_photos(tmp_path / 'photos')
 
 
 @pytest.fixture
@@ -23,17 +30,18 @@ def rank_starts_after(app, monkeypatch):
         return False
 
     def arrange(name, folder):
-        function = getattr(app, name)
+        function = getattr(session, name)
 
         def then_start(*args, **options):
             result = function(*args, **options)
             if not threads:
-                threads.append(threading.Thread(target=app.run_rank, args=(str(folder),)))
+                threads.append(threading.Thread(target=run_here, args=(
+                    'rank', folder, app.state['settings'])))
                 threads[0].start()
                 emptied.wait(0.5)            # in vain if Rank has to wait for the request
             return result
-        monkeypatch.setattr(app, name, then_start)
-    monkeypatch.setattr(app, '_narrow', wait)
+        monkeypatch.setattr(session, name, then_start)
+    monkeypatch.setattr(steps, '_narrow', wait)
     yield arrange
     assert emptied.wait(30)                  # after the request, nothing holds Rank up
     go_on.set()
@@ -44,7 +52,7 @@ def rank_starts_after(app, monkeypatch):
 @pytest.fixture
 def ranked(folder, client):
     answer = god_mode(client, folder, people_coverage=True, suggest_crops=True)
-    accept(client, folder, 'far1.png')
+    accept_crop(client, folder, 'far1.png')
     return answer
 
 
@@ -70,18 +78,22 @@ def test_an_export_keeps_the_accepted_crops(ranked, folder, client, export, tmp_
 
 def stopped(client):
     """Whether Rank ended because of Stop."""
-    deadline = time.monotonic() + 30
-    while client.get('/api/progress/rank').json['running']:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
-    return client.get('/api/progress/rank').json['status'].startswith('Stopped')
+    return wait_until_done(client, 'rank')['status'].startswith('Stopped')
 
 
 def test_stop_while_rank_waits_for_a_request(ranked, folder, client, app):
-    with app._ranking_lock:                  # as if a request was reading the last ranking
-        assert client.post('/api/run/rank', json={'folder': str(folder)}).json == {'ok': True}
+    answers = []
+
+    def begin():
+        answers.append(client.post('/api/run/rank', json={'folder': str(folder)}).json)
+    starting = threading.Thread(target=begin)
+    with session._ranking_lock:              # as if a request was reading the last ranking
+        starting.start()
+        wait_until(lambda: app.state['rank']['running'])
         assert client.post('/api/stop/rank').json == {'ok': True}
-    assert stopped(client)
+        assert app.state['rank']['scores'] and not answers           # it does wait
+    starting.join(30)
+    assert answers == [{'ok': True}] and stopped(client)
 
 
 def test_stop_while_rank_loads_the_model(ranked, folder, client, monkeypatch):

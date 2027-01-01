@@ -5,33 +5,29 @@ import threading
 import time
 
 import pytest
-from fake_faces import distant_photo
+from fake_faces import distant_photo, distant_photos
 from helpers import save, scene
+from page_helpers import (choose, crop_marks as marks, names, photo, start, up_to_rank,
+                          wait_until_done)
 
-import photo_curator as app
 from curator import bodies, faces, images, models
 from curator.measure import CHANGED
-from curator.pipeline import Analysis, Settings
+from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings
 from curator.store import open_store
-from test_crops_page import marks, photo
-from test_people_coverage_page import choose, god_mode as up_to_rank, names, start
+from web import app, session, steps as web_steps, system
 
 
 @pytest.fixture
 def folder(tmp_path, body_model):
-    folder = tmp_path / 'photos'
-    distant_photo(folder / 'far1.png', 'red', seed=1)
-    distant_photo(folder / 'far2.png', 'red', 'green', seed=2)
-    distant_photo(folder / 'near.png', 'blue', seed=3, size=(700, 300), start=300)
-    save(folder / 'view.png', scene(10, (400, 300)).convert('L'))
-    return folder
+    return distant_photos(tmp_path / 'photos')
 
 
 @pytest.fixture
-def held(monkeypatch, body_model):
+def held(monkeypatch, body_model, in_worker):
     """Let the model for bodies wait. Returns (it was reached, go on)."""
     reached, go_on, load = threading.Event(), threading.Event(), models.load
 
+    @in_worker
     def wait(bgr):
         reached.set()
         assert go_on.wait(30)
@@ -42,18 +38,11 @@ def held(monkeypatch, body_model):
     go_on.set()
 
 
-def refusal(client, folder, **options):
+def refusal(client, folder, status=400, **options):
     response = client.post('/api/run/finish', json={
         'folder': str(folder), 'suggest_crops': True, **options})
-    assert response.status_code == 400
+    assert response.status_code == status
     return response.json['error']
-
-
-def wait_until_done(client, step='finish'):
-    deadline = time.monotonic() + 30
-    while client.get(f'/api/progress/{step}').json['running']:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
 
 
 def selection(answer):
@@ -118,7 +107,7 @@ def test_the_selection_stays_the_same(folder, client, held):
     assert during['running'] and not during['crop_suggestions']['complete']
     assert 'Press Start' not in during['not_searched']
     go_on.set()
-    wait_until_done(client)
+    wait_until_done(client, 'finish')
     after = client.get('/api/progress/finish').json
     assert selection(before) == selection(during) == selection(after)
     assert before['removed'] == during['removed'] == after['removed'] == 1
@@ -178,7 +167,7 @@ def test_other_weights_and_the_search(folder, client, model):
     first = names(up_to_rank(client, folder, topn=1))
     start(client, 'finish', folder, suggest_crops=True)
     for weight in ('composition', 'technical', 'sharpness', 'color', 'aesthetic'):
-        page = choose(client, weights={w: 100 if w == weight else 0 for w in (
+        page = choose(client, weights={w: 50 if w == weight else 0 for w in (
             'composition', 'technical', 'sharpness', 'color', 'aesthetic')})
         assert searched(page) == (names(page) == first)
         if names(page) != first:
@@ -192,16 +181,16 @@ def test_the_search_is_for_the_selection_in_its_request(folder, client, model):
     its way."""
     first = names(up_to_rank(client, folder, topn=1))
     for weight in ('composition', 'technical', 'sharpness', 'color', 'aesthetic'):
-        weights = {w: 100 if w == weight else 0 for w in (
+        weights = {w: 50 if w == weight else 0 for w in (
             'composition', 'technical', 'sharpness', 'color', 'aesthetic')}
         best = names(choose(client, weights=weights))
-        choose(client, weights=dict(app.DEFAULT_WEIGHTS))
+        choose(client, weights=DEFAULT_WEIGHTS)
         if best != first:
             break
     else:
         pytest.fail('every weight selects the same photo, so this tests nothing')
     assert names(start(client, 'rank', folder, weights=weights)) == best    # the same for Rank
-    choose(client, weights=dict(app.DEFAULT_WEIGHTS))
+    choose(client, weights=DEFAULT_WEIGHTS)
     answer = start(client, 'finish', folder, suggest_crops=True, weights=weights)
     assert names(answer) == best and set(measured()) == set(best) and searched(answer)
     answer = start(client, 'finish', folder, topn=3)
@@ -218,7 +207,7 @@ def test_the_top_n_changes_during_the_search(folder, client, held, body_model):
     assert reached.wait(30)
     choose(client, topn=4)
     go_on.set()
-    wait_until_done(client)
+    wait_until_done(client, 'finish')
     answer = client.get('/api/progress/finish').json
     assert len(answer['photos']) == 4 and not searched(answer)
     assert ' in 3 photos' in answer['status'] and searched(choose(client, topn=3))
@@ -229,16 +218,16 @@ def test_a_stopped_search_does_not_count_for_the_others(folder, client, monkeypa
     up_to_rank(client, folder, topn=1)
     assert searched(start(client, 'finish', folder, suggest_crops=True))
     choose(client, topn=4)
-    say = app._say
+    say = web_steps._say
 
     def stop(s, text):
         say(s, text)
         s['cancel'] = '(3/4)' in text
-    monkeypatch.setattr(app, '_say', stop)
+    monkeypatch.setattr(web_steps, '_say', stop)
     stopped = start(client, 'finish', folder)
     assert stopped['status'].startswith('Stopped') and not searched(stopped)
     assert searched(choose(client, topn=1)) and model.calls == 3
-    monkeypatch.setattr(app, '_say', say)
+    monkeypatch.setattr(web_steps, '_say', say)
     choose(client, topn=4)
     assert searched(start(client, 'finish', folder)) and model.calls == 4
 
@@ -268,7 +257,7 @@ class Clock:
 def times(monkeypatch, model, body_model, one_at_a_time):
     """Finding faces takes 2 seconds, measuring how light they are 10, and finding bodies 30.
     Returns what the page says about the remaining time: (the step, its photo, the time)."""
-    clock, said, say = Clock(), [], app._say
+    clock, said, say = Clock(), [], web_steps._say
 
     def note(s, text):
         if s is app.state['finish'] and '/' in text.split(' · ')[0]:
@@ -276,8 +265,8 @@ def times(monkeypatch, model, body_model, one_at_a_time):
             said.append((what.split()[2], place[:-1],
                          text.split(' · ETA ')[1] if ' · ETA ' in text else None))
         say(s, text)
-    monkeypatch.setattr(app, 'time', clock)
-    monkeypatch.setattr(app, '_say', note)
+    monkeypatch.setattr(web_steps, 'time', clock)
+    monkeypatch.setattr(web_steps, '_say', note)
     monkeypatch.setattr(models, 'load', lambda entry: (
         clock.slow(30, body_model) if entry is bodies.CURRENT else clock.slow(2, model)))
     monkeypatch.setattr(faces, 'upright_in_srgb', clock.slow(10, faces.upright_in_srgb))
@@ -336,8 +325,22 @@ def test_the_remaining_time_with_both_kinds(folder, client, times):
     assert times[-1][1] == '2/2' and times[-1][2] is not None
 
 
+def test_the_remaining_time_of_the_first_kind_includes_the_second(tmp_path, client, times):
+    """All four photos are looked at twice more, and each time counts as half of the first one."""
+    folder = tmp_path / 'far'
+    for i in range(4):
+        distant_photo(folder / f'{i}.png', 'red', seed=i)
+    up_to_rank(client, folder)
+    start(client, 'finish', folder, suggest_crops=True, suggest_brighter=True)
+    left = [(step, int(eta[:-1])) for step, _, eta in times[4:]]
+    assert left == [('brighter', int(2 * 4)), ('brighter', int(28 / 5 * 3.5)),
+                    ('brighter', int(48 / 6 * 3)), ('brighter', int(68 / 7 * 2.5)),
+                    ('crops', int(88 / 8 * 2)), ('crops', int(148 / 9 * 1.5)),
+                    ('crops', int(208 / 10 * 1)), ('crops', int(268 / 11 * 0.5))]
+
+
 def test_no_remaining_time_until_there_is_a_pace():
-    pace = app._Pace(at_once=3)
+    pace = web_steps._Pace(at_once=3)
     for look in (1, 0, 1, 1):
         pace.next(look)
         assert pace.eta(100) == ''
@@ -360,7 +363,7 @@ def test_crops_can_be_accepted_during_the_search(folder, client, held, one_at_a_
     assert client.get('/api/progress/finish').json['running']
     assert photo(answer, 'far1.png')['cropped']
     go_on.set()
-    wait_until_done(client)
+    wait_until_done(client, 'finish')
     assert photo(client.get('/api/progress/finish').json, 'far1.png')['cropped']
 
 
@@ -370,46 +373,47 @@ def test_it_needs_a_ranking(folder, client, model, body_model):
     assert refusal(client, folder) == 'Rank this folder first'
     start(client, 'cull', folder)
     assert refusal(client, folder) == 'Rank this folder first'
-    assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert model.calls == body_model.calls == 0 and app.state['finish'] == session._blank()
 
 
 def test_another_folder(folder, client, tmp_path, model, body_model):
     save(tmp_path / 'other' / 'one.png', scene(1))
     up_to_rank(client, folder)
     assert refusal(client, tmp_path / 'other') == 'Rank this folder first'
-    assert app.state['folder'] == str(folder) and app.load_recents() == [str(folder)]
-    assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert app.state['folder'] == str(folder) and system.load_recents() == [str(folder)]
+    assert model.calls == body_model.calls == 0 and app.state['finish'] == session._blank()
 
 
 def test_nothing_is_switched_on(folder, client, model, body_model):
     up_to_rank(client, folder)
     assert 'Switch on' in refusal(client, folder, suggest_crops=False)
-    assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert model.calls == body_model.calls == 0 and app.state['finish'] == session._blank()
 
 
 def test_while_the_search_is_running(folder, client, held, body_model):
     up_to_rank(client, folder)
     client.post('/api/run/finish', json={'folder': str(folder), 'suggest_crops': True})
     # At once, whether or not it has begun.
-    assert 'still running' in refusal(client, folder)
+    assert 'still running' in refusal(client, folder, status=409)
     held[1].set()
-    wait_until_done(client)
+    wait_until_done(client, 'finish')
     assert body_model.calls == 2
 
 
-def test_while_rank_is_running(folder, client, monkeypatch, body_model):
+def test_while_rank_is_running(folder, client, monkeypatch, body_model, in_worker):
     up_to_rank(client, folder)
-    go_on, run = threading.Event(), app.run_rank
+    go_on, run = threading.Event(), web_steps.run_rank
 
+    @in_worker
     def late(*options):
         assert go_on.wait(30)
         run(*options)
-    monkeypatch.setattr(app, 'run_rank', late)
+    monkeypatch.setattr(web_steps, 'run_rank', late)
     client.post('/api/run/rank', json={'folder': str(folder)})
-    assert 'still running' in refusal(client, folder)
+    assert 'still running' in refusal(client, folder, status=409)
     go_on.set()
     wait_until_done(client, 'rank')
-    assert body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert body_model.calls == 0 and app.state['finish'] == session._blank()
 
 
 @pytest.mark.parametrize('damaged', ['FINDER', 'bodies'])
@@ -428,7 +432,7 @@ def test_a_damaged_model(folder, client, monkeypatch, model, body_model, damaged
     assert error == ('a.onnx is part of Photo Curator, but is missing or damaged. '
                      'Download Photo Curator again.')
     assert client.get('/api/crops/problems').json == {'problems': [error]}
-    assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert model.calls == body_model.calls == 0 and app.state['finish'] == session._blank()
     assert choose(client)['photos'] == ranked['photos']
 
 
@@ -452,15 +456,18 @@ def test_nothing_that_is_saved_describes_a_face(folder, client):
 
 
 def test_a_search_for_an_earlier_ranking(folder, client, held, tmp_path):
-    """It ends after Rank has run again, for a folder with a photo of the same name."""
+    """Another folder can only be ranked after the search. If it has a photo of the same name,
+    what was found is not used for that one."""
     up_to_rank(client, folder)
     client.post('/api/run/finish', json={'folder': str(folder), 'suggest_crops': True})
     reached, go_on = held
     assert reached.wait(30)
     save(tmp_path / 'other' / 'far1.png', scene(1))
-    ranked = start(client, 'rank', tmp_path / 'other')
+    refused = client.post('/api/run/rank', json={'folder': str(tmp_path / 'other')})
+    assert refused.status_code == 409 and refused.json['folder'] == str(folder)
     go_on.set()
-    wait_until_done(client)
+    assert 'far1.png' in marks(wait_until_done(client, 'finish'))
+    ranked = start(client, 'rank', tmp_path / 'other')
     answer = client.get('/api/progress/finish').json
     assert names(answer) == ['far1.png'] and answer['photos'] == ranked['photos']
     assert marks(answer) == {} and not answer['crop_suggestions']['complete']
@@ -471,8 +478,8 @@ def test_a_search_for_an_earlier_ranking(folder, client, held, tmp_path):
 @pytest.mark.parametrize('covering', [False, True])
 def test_the_progress_of_rank(folder, client, monkeypatch, covering):
     """Four photos to score, and with People Coverage twice as many steps for faces."""
-    said, say = [], app._say
-    monkeypatch.setattr(app, '_say', lambda s, text: (
+    said, say = [], web_steps._say
+    monkeypatch.setattr(web_steps, '_say', lambda s, text: (
         said.append((s['progress'], text)) if s is app.state['rank'] else None) or say(s, text))
     answer = up_to_rank(client, folder, suggest_crops=True, people_coverage=covering)
     steps = [progress for progress, _ in said[:-1]]
@@ -584,37 +591,37 @@ def test_who_appears_without_a_photo_removed_in_finish(folder, client):
 
 # ------------------------------------------------------------- a Rank that ended early
 
-def test_a_rank_that_was_stopped_says_so(folder, client, app, monkeypatch, one_at_a_time):
+def test_a_rank_that_was_stopped_says_so(folder, client, monkeypatch, one_at_a_time):
     """After two of four photos. Finish could export those as if they were the best."""
-    say, asked = app._say, []
+    say, asked = web_steps._say, []
 
     def stop_at_the_third(s, text):
         say(s, text)
         if text.startswith('Ranking'):
             asked.append(client.get('/api/progress/rank').json['only_scored'])
             s['cancel'] = len(asked) == 2
-    monkeypatch.setattr(app, '_say', stop_at_the_third)
+    monkeypatch.setattr(web_steps, '_say', stop_at_the_third)
     stopped = start(client, 'rank', folder)
     assert len(stopped['photos']) == 2 and stopped['status'].startswith('Stopped')
     assert stopped['only_scored'] == {'scored': 2, 'total': 4}
     assert client.get('/api/progress/finish').json['only_scored'] == stopped['only_scored']
     assert asked == [None, None]             # while it runs, the progress says it
 
-    monkeypatch.setattr(app, '_say', say)
+    monkeypatch.setattr(web_steps, '_say', say)
     complete = start(client, 'rank', folder)
     assert len(complete['photos']) == 4 and complete['only_scored'] is None
 
 
-def test_the_selection_is_final_before_the_photos_that_are_left_out(folder, client, app,
+def test_the_selection_is_final_before_the_photos_that_are_left_out(folder, client,
                                                                     monkeypatch):
     """Stopping while Rank scores those leaves nothing out of the TOP N."""
     start(client, 'cull', folder)
     client.post('/api/toggle-status', json={'path': str(folder / 'near.png'), 'tier': 'blurry'})
-    say = app._say
+    say = web_steps._say
 
     def stop(s, text):
         say(s, text)
         s['cancel'] = s['cancel'] or 'also scoring' in text
-    monkeypatch.setattr(app, '_say', stop)
+    monkeypatch.setattr(web_steps, '_say', stop)
     page = start(client, 'rank', folder)
     assert len(page['photos']) > 0 and page['only_scored'] is None

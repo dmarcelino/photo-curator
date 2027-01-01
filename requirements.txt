@@ -1,9 +1,11 @@
-# Photo Curator — pinned dependencies (v7)
-# Versions match the tested macOS offline bundle. Pinning exact versions makes
-# installs reproducible and lets `pip-audit` / `safety` check a known set.
+# Photo Curator — the libraries it needs
+# The versions are exact, except for rawpy and pillow-heif, which have a range.
+# packaging/constraints.txt has the exact versions of those two, and of libraries that only
+# some systems need. Use both files, so that installs are reproducible and a vulnerability scan
+# checks the versions that you get.
 #
-#   pip install -r requirements.txt
-#   pip install pip-audit && pip-audit -r requirements.txt   # vuln scan
+#   pip install -r requirements.txt -c packaging/constraints.txt
+#   pip install pip-audit && pip-audit -r requirements.txt -r packaging/constraints.txt
 #
 # The app imports cv2 only for image decoding/analysis (no GUI), so the
 # lighter "headless" OpenCV build is used. If you prefer the full build,
