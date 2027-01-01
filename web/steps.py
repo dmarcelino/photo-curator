@@ -421,16 +421,7 @@ def run_dedup(folder, settings):
                 # During the live run, cap to the most-recent GRID_CAP so the browser
                 # stays responsive. When finished, show ALL survivors so every kept
                 # photo can be reviewed (rendered once, with lazy-loading images).
-                # Each card knows how many frames collapsed into it → "Best of N".
-                clusters = analysis.groups.clusters
-                shown = clusters if final else clusters[-GRID_CAP:]
-                s['photos'] = [
-                    {'name': c.best, 'path': path_of(c.best),
-                     'thumb': pictures.thumb_url(path_of(c.best)),
-                     'score': f"{c.sharpness:.0f}", 'group': len(c.members),
-                     'badge': 'KEPT', 'badgeType': 'good', 'kept': True}
-                    for c in reversed(shown)]   # most-recently-kept first
-                s['groups'] = len(clusters)
+                session.show_dedup(analysis.groups, None if final else GRID_CAP)
                 last_refresh[0] = time.time()
 
             def watch(done, total, photo):

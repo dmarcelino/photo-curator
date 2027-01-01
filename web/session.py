@@ -274,6 +274,24 @@ def set_tier(path, tier):
                 'sharp': s['sharp'], 'soft': s['soft'], 'blurry': s['blurry']}, 200
 
 
+def show_dedup(groups, cap=None):
+    """Publish what Dedup keeps of these groups: a card for the best photo of each group, the
+    newest group first. With `cap`, while Dedup runs, only the cards of the last groups: the
+    browser gets slow with thousands of them."""
+    s = state['dedup']
+    clusters = groups.clusters
+
+    def path_of(name):
+        return str(Path(s['src_folder']) / name)
+    # Each card knows how many frames collapsed into it → "Best of N".
+    s['photos'] = [{'name': c.best, 'path': path_of(c.best),
+                    'thumb': pictures.thumb_url(path_of(c.best)),
+                    'score': f"{c.sharpness:.0f}", 'group': len(c.members),
+                    'badge': 'KEPT', 'badgeType': 'good', 'kept': True}
+                   for c in reversed(clusters[-cap:] if cap else clusters)]
+    s['groups'] = len(clusters)
+
+
 # --------------------------------------------------------------------------- #
 #  THE RANKING, FOR RANK AND FINISH
 # --------------------------------------------------------------------------- #
