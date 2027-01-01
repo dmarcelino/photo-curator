@@ -185,8 +185,13 @@ def _save(content, file):
 
 def _trusted():
     """The certificates to check a server with: those of the system. The Python in the Linux
-    package was built elsewhere, so it can look for them in places that have none here."""
+    package was built elsewhere, so it can look for them in places that have none here.
+
+    Since Python 3.13, a certificate also has to follow rules that those of some company networks
+    break. That isn't needed here: who signed it and the name of the server are still checked, and
+    so is the content of each file."""
     context = ssl.create_default_context()
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
     own = ssl.get_default_verify_paths()
     if (not own.cafile and not _has_certificates(own.capath)
             and _OTHER_CERTIFICATES.is_file()):
