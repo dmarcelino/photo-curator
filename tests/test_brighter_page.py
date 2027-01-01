@@ -163,7 +163,7 @@ def test_stopping(folder, client, monkeypatch, one_at_a_time):
 
 def test_stopping_while_looking_for_the_second_kind(folder, client, monkeypatch, body_model,
                                                     one_at_a_time):
-    """What the first kind found stays, and it isn't looked for again."""
+    """The search for the first kind stays complete, with what it found."""
     def stops(bgr):
         app.state['finish']['cancel'] = True
         return body_model(bgr)
