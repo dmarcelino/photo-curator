@@ -521,6 +521,27 @@ let cullFilter='all', lastFmtSig='';
 /* Whether the page has all photos of the chosen folder, and so knows which file types there are. */
 const knowsTypes=()=>culledAll&&!!folder&&folder===culledFolder;
 const fmtSig=()=>[knowsTypes(),...new Set(photos.map(p=>p.raw?p.fmt||'RAW':p.heic?'HEIC':'').sort())].join();
+/* The order of the photos that Finish shows, and of the faces of a person in People. Exactly one
+   is selected. It only changes what is shown: the ranks and an export stay the same. The browser
+   remembers both, like the profile of the export. */
+const ORDERS=[['rank','By rank','The best photos first'],['date','By date','In the order in which the photos were taken']];
+const rememberedOrder=key=>remembered(key)==='date'?'date':'rank';
+let finishOrder=rememberedOrder('finishOrder'), peopleOrder=rememberedOrder('peopleOrder');
+function orderChips(selected,ranked=true){
+  return ORDERS.map(([k,label,title])=>{const off=k==='rank'&&!ranked;
+    return `<button class="chip${k===selected?' active':''}" data-order="${k}" aria-pressed="${k===selected}"`
+      +` title="${off?'Rank this folder first':title}"${off?' disabled':''}>${label}</button>`;}).join('');
+}
+const byDate=(a,b)=>(!a.taken)-(!b.taken)||(a.taken<b.taken?-1:a.taken>b.taken?1:0)||a.rank-b.rank;
+/* A list of photos of the ranking that nothing else uses, in the order that the step shows. */
+const inShownOrder=list=>currentStep==='finish'&&finishOrder==='date'?list.sort(byDate):list;
+/* People: the app says which order it used, and whether the folder is ranked. */
+function showPeopleOrder(d){
+  const bar=document.getElementById('filterBar');
+  bar.innerHTML=orderChips(d.order,d.ranked);bar.style.display='flex';
+  bar.querySelectorAll('.chip[data-order]').forEach(c=>c.onclick=()=>{peopleOrder=c.dataset.order;
+    remember('peopleOrder',peopleOrder);loadPeople();});
+}
 function setupFilterBar(){
   const bar=document.getElementById('filterBar');
   if(currentStep==='cull'){
@@ -550,8 +571,14 @@ function setupFilterBar(){
   }
   // In Finish, renderRanking() shows them together with the photos. Each one is a switch.
   bar.innerHTML=currentStep!=='finish'?'':Object.entries(SUGGESTED).map(([kind,{label}])=>
-    `<button class="chip${finishFilter.has(kind)?' active':''}" data-kind="${kind}" aria-pressed="${finishFilter.has(kind)}">${label}</button>`).join('');
-  bar.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{
+    `<button class="chip${finishFilter.has(kind)?' active':''}" data-kind="${kind}" aria-pressed="${finishFilter.has(kind)}">${label}</button>`).join('')
+    +'<span class="chip-sep"></span>'+orderChips(finishOrder);
+  bar.querySelectorAll('.chip[data-order]').forEach(c=>c.onclick=()=>{finishOrder=c.dataset.order;
+    remember('finishOrder',finishOrder);
+    bar.querySelectorAll('.chip[data-order]').forEach(x=>{const on=x.dataset.order===finishOrder;
+      x.classList.toggle('active',on);x.setAttribute('aria-pressed',on);});
+    renderRank(ranked);});
+  bar.querySelectorAll('.chip[data-kind]').forEach(c=>c.onclick=()=>{
     const kind=c.dataset.kind,on=!finishFilter.has(kind);
     if(on)finishFilter.add(kind);else finishFilter.delete(kind);
     c.classList.toggle('active',on);c.setAttribute('aria-pressed',on);
@@ -613,6 +640,7 @@ function showRunning(step,f){
     gPage=0;lastGallerySig='';document.getElementById('pager').style.display='none';
     peopleShown=false;
     clearRanking();
+    if(step==='people')document.getElementById('filterBar').style.display='none';   // its faces are gone
     if(step==='people')peopleFolder=null;else rankedFolder=null;
     if(step==='cull')culledFolder=null;
     selectRequest++;                       // an answer about the last ranking is outdated
@@ -961,7 +989,7 @@ const NOT_SHOWN=()=>`No photo here has the label ${[...finishFilter].map(kind=>`
 let rankView=[];                           // the photos of the TOP N that are shown
 function renderRank(items){drawRank(items);markIncluded();}
 function drawRank(items){
-  photos=items;rankView=items.filter(isShown);const g=document.getElementById('gallery');
+  photos=items;rankView=inShownOrder(items.filter(isShown));const g=document.getElementById('gallery');
   if(lastStep!==currentStep){g.innerHTML='';lastRankSig='';lastStep=currentStep;}
   const filtered=currentStep==='finish'&&finishFilter.size&&items.length;
   document.getElementById('sShowing').textContent=filtered?`${rankView.length} of ${items.length}`:items.length;
@@ -1099,7 +1127,7 @@ function deleteFaces(){
 }
 function loadPeople(){
   const n=++peopleRequest;
-  fetch('/api/people?alike='+alike).then(r=>r.json()).then(d=>{
+  fetch('/api/people?alike='+alike+'&order='+peopleOrder).then(r=>r.json()).then(d=>{
     if(n!==peopleRequest||currentStep!=='people'||isRunning)return;   // outdated
     if(d.error)toast(d.error,'bad');else{takeDecisions('people',d);renderPeople(d);}});
 }
@@ -1142,7 +1170,9 @@ function renderPeople(d){
   const open=new Set([...g.querySelectorAll('.person.open .face')].map(b=>b.dataset.src));
   document.getElementById('sPeople').textContent=d.people.length;
   if(!d.people.length&&!d.ignored.length&&!d.partly.length&&!d.small.length){
+    document.getElementById('filterBar').style.display='none';
     g.innerHTML='<div class="empty"><div class="icon">👥</div><div>No faces found</div></div>';return;}
+  showPeopleOrder(d);
   const add=(parent,tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;
     if(text!=null)e.textContent=text;parent.appendChild(e);return e;};
   // Faces that are already on the page move to their new place without loading again.
@@ -1276,7 +1306,7 @@ let lbSkip=new Set();                      // those whose brightness was decided
 let lbPart='crop';                         // which kind is compared, if the photo has both
 let lbHad=new Set();                       // those it has had: they stay, whatever is decided
 let lbGone=null;                           // the photo removed here, until the user goes on
-const lbPhotos=()=>photos.filter(p=>lbHad.has(p.path)||isShown(p)&&(!lbReview||improvable(p)));
+const lbPhotos=()=>inShownOrder(photos.filter(p=>lbHad.has(p.path)||isShown(p)&&(!lbReview||improvable(p))));
 /* The kinds of improvements of a photo. That of the filter comes first if only one is on. */
 const lbParts=p=>{
   const parts=currentStep==='finish'&&p?[p.crops&&'crop',p.brighter&&'light'].filter(Boolean):[];

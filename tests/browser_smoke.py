@@ -555,6 +555,132 @@ def test_an_included_photo_and_original_names(started):
         assert window.sent[-1][1]['choice'] is None
 
 
+def test_the_order_by_date_and_the_large_view(started):
+    with started() as app:
+        window = app.open_window()
+        page = window.page
+        window.run_god_mode()
+        order = page.locator('#filterBar .chip[data-order]')
+        chosen = page.locator('#filterBar .chip[data-order].active')
+        taken = dict(page.evaluate('ranked.map(p => [p.name, p.taken])'))
+        ranks = dict(page.evaluate('ranked.map(p => [p.name, String(p.rank)])'))
+
+        # Finish: by rank first, then by date. Each photo keeps its rank.
+        by_rank = window.names()
+        expect(order).to_have_text(['By rank', 'By date'])
+        expect(chosen).to_have_text(['By rank'])
+        order.nth(1).click()
+        expect(chosen).to_have_text(['By date'])
+        expect(order.nth(0)).to_have_attribute('aria-pressed', 'false')
+        by_date = sorted(by_rank, key=lambda name: (taken[name], int(ranks[name])))
+        assert all(taken.values()) and by_date != by_rank
+        expect(page.locator('#gallery .photo-name')).to_have_text(by_date)
+        expect(page.locator('#gallery .rank-num')).to_have_text([ranks[name] for name in by_date])
+
+        # The large view goes on in the same order, also after a decision in it.
+        page.locator('#gallery .photo-img').first.click()
+        expect(page.locator('#lbName')).to_have_text(f'#{ranks[by_date[0]]}  {by_date[0]}')
+        page.keyboard.press('ArrowRight')
+        expect(page.locator('#lbName')).to_have_text(f'#{ranks[by_date[1]]}  {by_date[1]}')
+        for pressed in 'true', 'false':      # included, and no longer
+            with page.expect_response('**/api/decision'):
+                page.keyboard.press('i')
+            expect(page.locator('#lbInclude')).to_have_attribute('aria-pressed', pressed)
+            expect(page.locator('#lbCount')).to_have_text(f'2 / {len(by_date)}')
+        page.keyboard.press('ArrowRight')
+        expect(page.locator('#lbName')).to_have_text(f'#{ranks[by_date[2]]}  {by_date[2]}')
+        page.click('#lbClose')
+
+        # It only has buttons for its photo, also when photos are removed.
+        window.remove(by_date[-1])
+        expect(page.locator('#removedN')).to_have_text('1')
+        page.locator('#gallery .photo-img').first.click()
+        buttons = page.locator('.lb-actions button:visible')
+        expect(page.locator('#lbInclude')).to_be_visible()
+        expect(page.locator('#lbRemove')).to_be_visible()
+        assert 'Restore' not in ' '.join(buttons.all_inner_texts())
+        page.click('#lbClose')
+
+        # Rank stays in the order of the ranks, without the choice, and Finish keeps it.
+        window.open_step('rank')
+        window.shows_photos()
+        expect(page.locator('#filterBar')).to_be_hidden()
+        expect(page.locator('#gallery .photo-name')).to_have_text(
+            [name for name in by_rank if name != by_date[-1]])
+        page.locator('#gallery .photo-img').first.click()
+        expect(page.locator('#lbRemove')).to_be_visible()
+        assert 'Restore' not in ' '.join(buttons.all_inner_texts())
+        page.click('#lbClose')
+        with page.expect_response('**/api/decision'):
+            page.click('#restoreAll')                    # the one next to the number stays
+        expect(page.locator('#removedBox')).to_be_hidden()
+        window.open_step('finish')
+        expect(chosen).to_have_text(['By date'])
+        expect(page.locator('#gallery .photo-name')).to_have_text(by_date)
+
+        # An export is the same with either order: the files have their ranks in front.
+        page.click('#exportBtn')
+        expect(page.locator('#exportResult')).to_contain_text('Saved in')
+        exported = sorted(file.name for file in app.downloads.rglob('*') if file.is_file())
+        assert len(exported) == len(by_rank)
+        for place, (file, name) in enumerate(zip(exported, by_rank), 1):
+            assert int(file.split('_')[0]) == place and name.rsplit('.', 1)[0] in file, exported
+
+        # People: the faces of each row in the order that is chosen, and the rows stay.
+        def rows():
+            return page.evaluate("""[...document.querySelectorAll('.person')].map(row =>
+                [...row.querySelectorAll('.face')].map(face => face.title))""")
+        def answer(order):                   # what the app says for an order, row by row
+            return page.evaluate("""order => fetch(`/api/people?alike=${alike}&order=${order}`)
+                .then(r => r.json())
+                .then(d => d.people.filter(p => p.length > 1).map(p => p.map(f => f.name)))""", order)
+        # With these weights, the sharpest photo of a person is not their oldest one.
+        window.open_step('rank')
+        with page.expect_response('**/api/weights'):
+            page.evaluate("""() => ['aesthetic', 'composition', 'technical', 'color'].forEach(name => {
+                const slider = document.getElementById('w_' + name);
+                slider.value = 0; slider.dispatchEvent(new Event('input', {bubbles: true})); })""")
+        window.open_step('people')
+        window.start()
+        expect(page.locator('.people')).to_be_visible()
+        window.is_ready()
+        expect(order).to_have_text(['By rank', 'By date'])
+        expect(chosen).to_have_text(['By rank'])
+        expect(order.nth(0)).to_be_enabled()
+        best_first = rows()
+        assert best_first == answer('rank') and all(len(row) > 1 for row in best_first)
+        with page.expect_response('**/api/people?*order=date'):
+            order.nth(1).click()
+        expect(chosen).to_have_text(['By date'])
+        expect(order.nth(0)).to_have_attribute('aria-pressed', 'false')
+        oldest_first = rows()
+        assert oldest_first == answer('date') != best_first
+        assert [sorted(row) for row in oldest_first] == [sorted(row) for row in best_first]
+
+        # The browser remembers both orders. After a reload, the page shows the people of a new
+        # Start.
+        def people_again(order):
+            window.reload('/api/ranges')
+            window.open_step('people')
+            with page.expect_response(f'**/api/people?*order={order}'):
+                window.start()
+            expect(page.locator('.people')).to_be_visible()
+            window.is_ready()
+        window.reload('/api/ranges')
+        window.open_step('finish')
+        window.shows_photos()
+        expect(chosen).to_have_text(['By date'])
+        expect(page.locator('#gallery .photo-name')).to_have_text(by_date)
+        people_again('date')
+        expect(chosen).to_have_text(['By date'])
+        assert rows() == oldest_first
+        with page.expect_response('**/api/people?*order=rank'):
+            order.nth(0).click()
+        people_again('rank')
+        expect(chosen).to_have_text(['By rank'])
+        assert rows() == best_first
+
+
 def test_a_second_start_leads_to_the_step_that_runs(started):
     with started() as app:
         first, second = app.open_window(), app.open_window()
@@ -707,6 +833,9 @@ def test_people_follow_what_another_window_changed(started):
         window.start()
         expect(page.locator('.people')).to_be_visible()
         window.is_ready()
+        # Nothing is ranked yet, so the faces are in the order of the dates.
+        expect(page.locator('#filterBar .chip[data-order].active')).to_have_text('By date')
+        expect(page.locator('#filterBar .chip[data-order="rank"]')).to_be_disabled()
 
         # An answer that comes while People is shown, here to a change in Rank.
         window.open_step('rank')
@@ -717,7 +846,7 @@ def test_people_follow_what_another_window_changed(started):
             window.open_step('people')
         highest = page.locator('#alike').get_attribute('max')
         app.set(alike=float(highest))
-        with page.expect_response(f'**/api/people?alike={highest}'):
+        with page.expect_response(f'**/api/people?alike={highest}&order=*'):
             held[0].continue_()
         expect(page.locator('#alike')).to_have_value(highest)
 
