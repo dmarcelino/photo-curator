@@ -35,6 +35,23 @@ jobs:
         with:
           node-version: '24'
       - run: pip install -r requirements-dev.txt -c packaging/constraints.txt
+      # One job has the model of People, which users download, so that the tests which compare
+      # what it says are not skipped everywhere. The cache keeps the file: it is downloaded again
+      # only when the cache is gone, and the app checks its size and checksum each time.
+      - name: Keep the model of People
+        if: ${{ matrix.runner == 'ubuntu-24.04' && matrix.python == '3.11' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/people/models
+          key: people-model-${{ hashFiles('curator/faces.py') }}
+          restore-keys: people-model-
+      - name: Install the model of People
+        if: ${{ matrix.runner == 'ubuntu-24.04' && matrix.python == '3.11' }}
+        env:
+          PHOTOCURATOR_DATA: ${{ runner.temp }}/people
+        run: |
+          python -m curator models install people
+          echo "PHOTOCURATOR_TEST_MODELS=$PHOTOCURATOR_DATA/models" >> "$GITHUB_ENV"
       # In as many processes as the runner has cores, and each takes the next test that is free.
       - run: python -m pytest -rs -n auto --dist worksteal
       # Once is enough. Also after a failed test, to show both results. AGENTS.md has the command
