@@ -18,12 +18,14 @@ def prepare(client, step, folder):
 
 def run_here(step, folder, *how, selected=None, **options):
     """Run a step in the thread of the test, as start_step() does in one of its own. `how` and
-    `options` are what its function gets after the folder: first its Settings, and then the loaded
-    models, if it needs any. run_finish() gets no folder, but the ranking and the names."""
+    `options` are what its function gets after the folder: first its Settings, in which empty()
+    puts the dates, and then the loaded models, if it needs any. run_finish() gets no folder, but
+    the ranking and the names, and then its Settings."""
+    at, how = 2 if step == 'finish' else 0, list(how)
     photo_curator.claim(step, folder)
-    photo_curator.empty(step, folder, selected)
+    how[at] = photo_curator.empty(step, folder, how[at], selected)
     if step != 'finish':
-        how = (str(folder), *how)
+        how.insert(0, str(folder))
     getattr(photo_curator, f'run_{step}')(*how, **options)
 
 

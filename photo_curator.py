@@ -196,7 +196,7 @@ def _safe_image_path(raw):
     return None
 
 
-# The range of dates of a step: the start and the end as in curator/dates.py.
+# A range of dates without a limit: the start and the end as in curator/dates.py.
 ALL_DATES = {'start': None, 'end': None}
 
 
@@ -207,9 +207,16 @@ NOT_RUNNING = {'running': False, 'cancel': False, 'started_for': None, 'outcome'
 
 
 def _blank():
-    """The fields that every step has. `src_folder` is the folder that its results are from."""
-    return {**NOT_RUNNING, 'progress': 0, 'status': 'Idle', 'photos': [], 'range': ALL_DATES,
+    """The fields that every step has. `settings` is the Settings that its results were made with,
+    and `src_folder` the folder that they are from. Both are None before the step has run."""
+    return {**NOT_RUNNING, 'progress': 0, 'status': 'Idle', 'photos': [], 'settings': None,
             'src_folder': None}
+
+
+def _range_of(step):
+    """The range of dates that the results of a step are from, as the answers have it."""
+    settings = state[step]['settings']
+    return {end: settings and getattr(settings, end) for end in ALL_DATES}
 
 
 def _no_dates(folder=None):
@@ -596,38 +603,42 @@ def claim(step, folder, prepare=lambda: None):
     return prepared, before
 
 
-def empty(step, folder, selected=None):
-    """Forget the last results of a claimed step. `selected` is the range of dates that is
-    selected on the page, or None for all. It only counts if there is no range_from() an earlier
-    step. A request to stop stays."""
+def empty(step, folder, settings, selected=None):
+    """Forget the last results of a claimed step, and remember the settings that the new ones are
+    made with. Returns those: `settings` with the dates that the step uses. `selected` is the range
+    of dates that is selected on the page, or None for all. It only counts if there is no
+    range_from() an earlier step. A request to stop stays."""
     new = {field: value for field, value in NEW_ENTRY[step]().items() if field not in NOT_RUNNING}
-    new.update(src_folder=str(folder), status='Scanning…' if step == 'cull' else 'Preparing…')
     if step != 'finish':                     # which has its photos from the ranking
-        new['range'] = _range_for(step, folder, selected)
+        settings = replace(settings, **_range_for(step, folder, selected))
+    new.update(src_folder=str(folder), settings=settings,
+               status='Scanning…' if step == 'cull' else 'Preparing…')
     if step in ('cull', 'dedup') and state['rank']['src_folder'] == str(folder):
         state['rank']['replaced'] = True
     if step != 'rank':
         state[step].update(new)
-        return
+        return settings
     with _ranking_lock:
         state['rank'].update(new)
         state['excluded'], state['taken_out'] = set(), set()
+    return settings
 
 
 def start_step(step, folder, data):
     """Start a step with the settings in `data`, or raise Refused. The order matters: a Stop
     counts from the claim on, also while the models are loaded, and a start that is refused
     because of a model leaves the last results as they were."""
-    (work, needed, selected), before = claim(step, folder, lambda: _asked(step, folder, data))
+    (work, settings, needed, selected), before = claim(
+        step, folder, lambda: _asked(step, folder, data))
     try:
         try:
             loaded = [models.load(entry) for entry in needed]
         except ModelError as e:
             raise Refused(_people_refusal() if step != 'finish' else
                           ' '.join(suggestion_problems(*needed)) or f'{e}.')
-        empty(step, folder, selected)
+        settings = empty(step, folder, settings, selected)
         before['outcome'] = None             # it was about the results that are gone now
-        threading.Thread(target=work, args=loaded, daemon=True).start()
+        threading.Thread(target=work, args=(settings, *loaded), daemon=True).start()
     except BaseException:                    # or no step could be started any more
         with _run_lock:
             state[step].update(before)
@@ -635,8 +646,9 @@ def start_step(step, folder, data):
 
 
 def _asked(step, folder, data):
-    """Remember what a request to start a step says. Returns what the thread has to call, with
-    the loaded models of the entries that come next, and the range of dates that is selected."""
+    """Remember what a request to start a step says. Returns what the thread has to call, with the
+    settings that come next, in which empty() puts the dates, and then the loaded models of the
+    entries after them. Last comes the range of dates that is selected."""
     if step == 'finish':                     # its folder and its dates are those of the ranking
         settings, problem = _take_options(data)
         problem = problem or finish_problem(folder, settings)
@@ -644,8 +656,8 @@ def _asked(step, folder, data):
             raise Refused(problem)
         settings = _put_options(data)
         needed = [faces.FINDER] + ([bodies.CURRENT] if settings.suggest_crops else [])
-        return partial(run_finish, dict(state['rank']),
-                       [p['name'] for p in build_topn(settings=settings)], settings), needed, None
+        names = [p['name'] for p in build_topn(settings=settings)]
+        return partial(run_finish, dict(state['rank']), names), settings, needed, None
     selected, problem = _asked_range(data)
     if problem and not range_from(step, folder):
         raise Refused(problem)
@@ -653,10 +665,12 @@ def _asked(step, folder, data):
     state['folder'] = folder
     save_recent(folder)
     if step == 'people':
-        return partial(run_people, folder, settings, faces.CURRENT), [faces.CURRENT], selected
+        entry = faces.CURRENT                # the one whose model is loaded
+        return (lambda settings, model: run_people(folder, settings, entry, model),
+                settings, [entry], selected)
     work = {'cull': run_cull, 'dedup': run_dedup, 'rank': run_rank}[step]
     needed = [faces.CURRENT] if step == 'rank' and settings.people_coverage else []
-    return partial(work, folder, settings), needed, selected
+    return partial(work, folder), settings, needed, selected
 
 
 @contextmanager
@@ -790,7 +804,7 @@ def range_from(step, folder):
 
 def _range_for(step, folder, selected):
     source = range_from(step, folder)
-    return dict(state[source]['range'] if source else selected or ALL_DATES)
+    return _range_of(source) if source else dict(selected or ALL_DATES)
 
 
 def _narrow(analysis, s):
@@ -812,12 +826,12 @@ def _narrow(analysis, s):
 
 def run_cull(folder, settings):
     """Only start_step() starts this, like the function of every step. It has claimed the step and
-    emptied its entry before, which also has the range of dates."""
+    emptied its entry before, and `settings` has the range of dates."""
     s, clock, last_shown = state['cull'], _Clock(), [0.0]
     with _ending('cull'):
         _outdate_dedup(folder)
         with open_store() as store:
-            analysis = Analysis(store, folder, replace(settings, **s['range']))
+            analysis = Analysis(store, folder, settings)
             if not _narrow(analysis, s):
                 return
 
@@ -916,7 +930,7 @@ def run_dedup(folder, settings):
     clock, last_refresh = _Clock(), [0.0]
     with _ending('dedup'):
         with open_store() as store:
-            analysis = Analysis(store, folder, replace(settings, **s['range']))
+            analysis = Analysis(store, folder, settings)
             if not _narrow(analysis, s):
                 return
             names = _culled_names(analysis)
@@ -1154,7 +1168,7 @@ def ranking():
         settings = state['settings']         # once: another request can replace it meanwhile
         photos = build_topn(settings=settings)
         return {'folder': ranked_folder(), 'photos': photos, 'coverage': who_appears(settings),
-                'range': state['rank']['range'],
+                'range': _range_of('rank'),
                 'removed': len(state['excluded'] | state['taken_out']),
                 'taken_out': len(state['taken_out']), 'cull_changed': state['rank']['cull_changed'],
                 'only_scored': only_scored(),
@@ -1166,7 +1180,7 @@ def run_rank(folder, settings, model=None):
     s, clock = state['rank'], _Clock()
     with _ending('rank'):
         with open_store() as store:
-            analysis = Analysis(store, folder, replace(settings, **s['range']))
+            analysis = Analysis(store, folder, settings)
             if not _narrow(analysis, s):
                 return
             with _accepted_lock:
@@ -1266,7 +1280,7 @@ def run_rank(folder, settings, model=None):
                             analysis.photos, can_be_selected, marks, analysis.settings, names)}
                     # So that People shows the same.
                     state['people'].update(found=with_photos, ignored=ignored,
-                                           src_folder=str(folder), range=s['range'])
+                                           src_folder=str(folder), settings=settings)
 
             gaps = ''
             if model:
@@ -1467,7 +1481,7 @@ def run_people(folder, settings, entry, model):
     s, clock, found = state['people'], _Clock(), {}
     with _ending('people'):
         with open_store() as store:
-            analysis = Analysis(store, folder, replace(settings, **s['range']))
+            analysis = Analysis(store, folder, settings)
             if not _narrow(analysis, s):
                 return
 
@@ -1877,8 +1891,8 @@ def api_ranges():
 
     def about(step):
         source = range_from(step, folder)
-        return {'used': state[step]['range'] if has_results[step] else None,
-                'next': state[source]['range'] if source else None, 'from': source}
+        return {'used': _range_of(step) if has_results[step] else None,
+                'next': _range_of(source) if source else None, 'from': source}
     return jsonify({step: about(step) for step in has_results})
 
 
@@ -1957,17 +1971,17 @@ def api_progress(step):
         answer = {'running': running, 'progress': s['progress'], 'status': s['status'],
                   'outcome': None if running else s['outcome']}
         if step == 'cull':
-            answer.update(photos=s['photos'], range=s['range'],
+            answer.update(photos=s['photos'], range=_range_of(step),
                           stats={'images': len(s['photos']), 'sharp': s['sharp'],
                                  'soft': s['soft'], 'blurry': s['blurry']})
         elif step == 'dedup':
-            answer.update(photos=s['photos'], range=s['range'], stats={'groups': s['groups']})
+            answer.update(photos=s['photos'], range=_range_of(step), stats={'groups': s['groups']})
         elif step == 'rank':
             answer.update(stats={'images': s['total']}, **ranking())
         elif step == 'finish':
             answer.update(ranking())
         elif step == 'people':
-            answer.update(range=s['range'],
+            answer.update(range=_range_of(step),
                           stats={'images': len(s['found']),
                                  'faces': sum(len(those) for _, those in s['found'].values())})
         return jsonify(answer)

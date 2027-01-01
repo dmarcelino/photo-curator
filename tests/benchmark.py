@@ -117,7 +117,9 @@ def main():
         start = time.perf_counter()
         if hasattr(app, 'claim'):        # earlier versions do this in the function of the step
             app.claim(step, folder)
-            app.empty(step, folder)
+            # Its entry remembers its settings, in earlier versions only their dates.
+            app.empty(step, folder, *([app.state['settings']] if 'settings' in app.state[step]
+                                      else []))
         if step != 'finish':
             how = (folder, *how)
         getattr(app, f'run_{step}')(*how, **options)
