@@ -194,7 +194,7 @@ When the page can't get the progress of an export, or of the download for People
 - **THEN** the page shows its progress and "Stop export", as before
 
 ### Requirement: Stop before the start is answered
-When the user presses Stop before the app has answered the start of a step, the page SHALL show that it is stopping, and SHALL send the request to stop as soon as the app has accepted the start. If the start is refused, it SHALL send none.
+When the user presses Stop before the app has answered the start of a step, the page SHALL show that it is stopping, and SHALL send the request to stop as soon as the app has accepted the start. If the start gets no answer, the page SHALL ask whether that step now runs for its folder, and send the request only then. If the start is refused, it SHALL send none.
 
 #### Scenario: Stop right after Start
 - **WHEN** the user presses Start and then Stop before the app has answered
@@ -203,6 +203,14 @@ When the user presses Stop before the app has answered the start of a step, the 
 #### Scenario: Stop while a model is loaded
 - **WHEN** the user starts Rank with People Coverage, and presses Stop while the app loads the model and has not answered yet
 - **THEN** Rank ends as `stopped` once the model is loaded
+
+#### Scenario: The answer is lost
+- **WHEN** the user presses Start and then Stop, and the app accepts the start, but the page doesn't get the answer
+- **THEN** the page finds that the step runs, sends the request to stop, and shows that the step was stopped
+
+#### Scenario: The start never arrived
+- **WHEN** the user presses Start and then Stop, and the connection fails before the app gets the start
+- **THEN** the page says that the step couldn't be started, and stops nothing, also if another step runs
 
 #### Scenario: The start is refused
 - **WHEN** the user presses Start and then Stop, and the app refuses the start because a model is missing

@@ -580,6 +580,9 @@ function startStep(step){
       pair:step==='cull'?'both':pairMode,
       ...selectedRange(),...chosenOptions()}})
     .then(async({status,d})=>{
+      if(!status&&stopWanted){               // the app can have taken the start all the same
+        const held=await readState();
+        if(held&&held.running===step&&held.running_folder===runFolder)d={};}
       if(status===409){                      // another step runs: follow it, with the app's options
         toast(d.error+(d.folder===folder?'':'. Its folder: '+d.folder),'bad');
         optionsKnown=false;changedHere.clear();

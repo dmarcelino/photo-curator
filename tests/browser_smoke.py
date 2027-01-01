@@ -475,6 +475,20 @@ def test_a_start_that_gets_no_answer(started):
         window.is_ready()
         assert [path for path, _ in window.sent].count('/api/stop/cull') == 1
 
+        # The same, but the answer is lost, although the app has accepted the start.
+        app.hold()
+        with window.page.expect_request('**/api/run/cull'):
+            window.start()
+        window.shows_stop()
+        window.page.click('#startBtn')
+        expect(window.page.locator('#startBtn')).to_have_text('Stopping…')
+        assert held[1].fetch().status == 200
+        with window.page.expect_response('**/api/stop/cull'):
+            held[1].abort()
+        app.release()
+        window.shows_progress('Stopped')
+        window.is_ready()
+
 
 def test_a_lost_connection_while_a_step_runs(started):
     with started() as app:

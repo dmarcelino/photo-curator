@@ -165,7 +165,8 @@ The package of work behind this change left open whether `loadDates()` should us
 
 `startStep` remembers that a start is on its way. `doStop` in that time sends nothing: it shows "Stopping…", disables the button and remembers that a Stop is wanted.
 - **The start is accepted:** the page sends the Stop, and follows the step, which ends as `stopped`.
-- **The start is refused for another reason, or gets no answer:** nothing is sent. `refuseStep` shows the Start button, and the wish is forgotten.
+- **The start gets no answer:** the app can have taken it all the same. The page asks what the app holds (decision 7). If this step now runs for the folder that it was started for, the page sends the Stop and follows the step, as if the start had been answered. Otherwise nothing is sent, and the page says that the step couldn't be started. Without a wish to stop, a start without an answer is as before: the next press on Start leads to the step if it runs.
+- **The start is refused for another reason:** nothing is sent. `refuseStep` shows the Start button, and the wish is forgotten.
 - **The start is refused because a step runs:** nothing is sent, and the page joins the running step. The Stop was for the step that the user started, not for one of another window. Today, a Stop in that moment stops the other window's step if it is the same one.
 
 God Mode's button calls `doStop` too, so it gets the same. A Stop during the loading of a model now arrives when the model is loaded, and no longer during it. The step ends as `stopped` in both cases, because it looks at the request before its first photo.
@@ -236,11 +237,13 @@ The index of decisions in `ARCHITECTURE.md` gets a line for this change under "S
 - [A request that ran into the time limit can still have been done] → The page says that it couldn't be saved, and the app has saved it. All these requests answer with the whole ranking or the whole state of a photo, so the next answer shows what the app has.
 - [10 seconds can be short for a large answer over a slow remote connection] → The limit is one constant. A progress answer of Cull for thousands of photos is the largest one. Three slow answers in a row are needed before the page gives up, and a press on Start then leads back to the step.
 - [A Stop during the loading of a model is sent later than today] → The step ends as `stopped` either way. The button says "Stopping…" meanwhile.
+- [A Stop after a lost answer can't tell whose step runs] → If another window has started the same step for the same folder in that moment, the Stop ends that one. The app doesn't say who started a step.
+- [A start that never answers, and doesn't fail either, keeps the button on "Stopping…"] → It has no time limit, because it can wait for a model. A reload shows what the app does.
 - [After a reload during God Mode, the steps that were left don't run] → As today. The scenario in `finish-step` now says so.
 - [After a reload, the selected dates are all dates] → As today for a reloaded page. The steps after Cull use the dates of the last Cull, and the page says when those differ from the selected ones.
 - [A folder that was only typed is not restored] → The app learns the folder from Browse and from a start. Sending every typed path to be remembered would let a half-typed path become the chosen folder.
 - [The loading code disables Start for a moment] → The answer is local and small. If the app is gone, the buttons work after about 3 seconds, and if it accepts connections and doesn't answer, after about 33.
-- [Parts of this have no automatic test] → The browser test covers a reload during a step and after Rank, a dropped answer and a Stop before the answer. The loss of an export or a download, the time limit, `autocomplete` and the browser's cache are checked by hand, and the tasks say how. The browser test can't see the cache, because looking at each request switches it off.
+- [Parts of this have no automatic test] → The browser test covers a reload during a step and after Rank, a dropped answer, a change before the page has the options, and a Stop before the answer. In the middle of a step it also covers a second window with other options: that it takes those of the app when it follows and when the step ends, and that a Stop that it wanted for its refused start isn't sent. The loss of an export or a download, the time limit, `autocomplete` and the browser's cache are checked by hand, and the tasks say how. The browser test can't see the cache, because looking at each request switches it off.
 
 ## Migration Plan
 
