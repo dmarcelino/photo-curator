@@ -110,11 +110,11 @@ function renderDates(){
     box.innerHTML=text?`<div class="dates slider-value">📅 ${esc(text)}</div>`:'';
     return;}
   const those=dates.sessions,last=those.length-1,most=Math.max(...those.map(s=>s.count));
-  const slider=(id,label)=>`<input type="range" id="${id}" min="0" max="${last}" step="1" aria-label="${label}">`;
+  const slider=(id,label)=>`<input type="range" id="${id}" min="0" max="${last}" step="1" aria-label="${label}" autocomplete="off">`;
   box.innerHTML=`<div class="wgroup dates" role="group" aria-label="When the photos were taken"><label>📅 When the photos were taken</label>
     ${last?`<div class="bars" aria-hidden="true">${those.map((s,i)=>`<i style="--at:${i/last};--of:${last+1};height:${Math.round(6+22*Math.sqrt(s.count/most))}px" title="${esc(sayTime(s.first)+' – '+sayTime(s.last)+' · '+(s.count===1?'1 photo':s.count+' photos'))}"></i>`).join('')}</div>
     <div class="handles">${slider('dateFrom','Start of the dates')}${slider('dateTo','End of the dates')}</div>`:''}
-    <div class="times"><label for="startTime">From</label><input type="datetime-local" id="startTime" aria-describedby="dateProblem"><label for="endTime">To</label><input type="datetime-local" id="endTime" aria-describedby="dateProblem"></div>
+    <div class="times"><label for="startTime">From</label><input type="datetime-local" id="startTime" aria-describedby="dateProblem" autocomplete="off"><label for="endTime">To</label><input type="datetime-local" id="endTime" aria-describedby="dateProblem" autocomplete="off"></div>
     <div class="notice" id="dateProblem" role="status"></div>
     <div class="slider-value" id="dateCount" role="status"></div></div>`;
   const from=document.getElementById('dateFrom'),to=document.getElementById('dateTo');
@@ -171,7 +171,8 @@ function showUsedDates(){
 }
 /* Settings panels per step. After going back to the page or reloading it, a browser can put earlier
    values into the controls without an event, even those of another control. `autocomplete="off"`
-   keeps it from doing so: what startStep() sends has to be what these controls show. */
+   keeps it from doing so: each control here, those of the dates and the folder field have to show
+   what the script has in its variables. */
 function settingsHTML(step){
   if(step==='cull') return `<div id="dateBox"></div><div class="wgroup"><label>Strictness <b id="optVal">1.00</b></label>
       <input type="range" id="opt" min="0.6" max="1.6" step="0.05" value="1.0" autocomplete="off">
@@ -182,36 +183,36 @@ function settingsHTML(step){
       <input type="range" id="opt" min="0.5" max="0.95" step="0.05" value="0.8" autocomplete="off">
       <div class="slider-value">Group when similarity ≥ <b id="optVal">0.80</b> · lower = more aggressive</div></div>
       <div class="wgroup" style="margin-top:10px"><label>RAW+JPG pairs (same frame)</label>
-      <select id="pairMode">
+      <select id="pairMode" autocomplete="off">
         <option value="both">Keep both</option>
         <option value="raw">Keep RAW only</option>
         <option value="jpg">Keep JPG only</option>
       </select>
       <div class="slider-value">Same-name pairs (IMG_0001.CR2 + .JPG) collapse to one before dedup</div></div>`;
   if(step==='people') return `<div class="wgroup"><label for="alike">How alike faces must be <b id="alikeVal">${alike.toFixed(2)}</b></label>
-      <input type="range" id="alike" min="${PEOPLE.min}" max="${PEOPLE.max}" step="0.01" value="${alike}">
+      <input type="range" id="alike" min="${PEOPLE.min}" max="${PEOPLE.max}" step="0.01" value="${alike}" autocomplete="off">
       <div class="slider-value">Lower = different people can become one · higher = one person can appear as two</div></div>
       <div class="slider-value" style="margin-top:10px">Looks at all photos in the folder, or in the dates you selected in Cull, also at blurry ones and duplicates. Changes nothing in the other steps, unless People Coverage is on in Rank: then this slider and the people you ignore also change the selection.</div>
       <div id="faceData" style="margin-top:14px"></div>`;
-  if(step==='finish') return `<label class="check"><input type="checkbox" id="suggestCrops" aria-describedby="cropsHelp"> Suggest crops</label>
+  if(step==='finish') return `<label class="check"><input type="checkbox" id="suggestCrops" aria-describedby="cropsHelp" autocomplete="off"> Suggest crops</label>
     <div class="slider-value" id="cropsHelp" style="margin-top:4px">For photos in which the people are far away. You compare each suggestion with the whole photo and decide. Your originals never change.</div>
     <div class="notice" id="cropsProblem" role="status"></div>
-    <label class="check" style="margin-top:10px"><input type="checkbox" id="suggestBrighter" aria-describedby="brighterHelp"> Suggest brighter faces</label>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="suggestBrighter" aria-describedby="brighterHelp" autocomplete="off"> Suggest brighter faces</label>
     <div class="slider-value" id="brighterHelp" style="margin-top:4px">For photos in which the faces are dark, and much darker than the rest. You compare each photo with two brighter versions and decide. Your originals never change.</div>
     <div class="notice" id="brighterProblem" role="status"></div>`;
   // rank
   return `<div class="sidebar-title" style="margin-bottom:4px">⚖️ Scoring weights</div>
     <div class="panel-box" id="weightPanel"></div>
     <button class="btn-ghost" id="resetWeights" style="margin-top:8px">↺ Recommended defaults</button>
-    <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" min="1" max="500" value="50"></div>
-    <label class="check"><input type="checkbox" id="peopleCoverage" aria-describedby="coverageHelp"> People Coverage: show everyone</label>
+    <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" min="1" max="500" value="50" autocomplete="off"></div>
+    <label class="check"><input type="checkbox" id="peopleCoverage" aria-describedby="coverageHelp" autocomplete="off"> People Coverage: show everyone</label>
     <div class="slider-value" id="coverageHelp" style="margin-top:4px">Selects photos so that everyone who is recognised appears, twice if possible. You can ignore people in the People tab. Run Dedup first, so that similar photos count once. Needs people recognition.</div>
     <div class="notice" id="coverageProblem"></div>`;
 }
 function renderWeights(){
   const wp=document.getElementById('weightPanel'); if(!wp)return;
   wp.innerHTML=CATS.map(([k,lab])=>`<div class="wgroup"><label>${lab} <b id="wv_${k}">${weights[k]}</b></label>
-     <input type="range" min="0" max="50" value="${weights[k]}" id="w_${k}"></div>`).join('');
+     <input type="range" min="0" max="50" value="${weights[k]}" id="w_${k}" autocomplete="off"></div>`).join('');
   CATS.forEach(([k])=>{const el=document.getElementById('w_'+k);
     el.oninput=()=>{weights[k]=parseInt(el.value);document.getElementById('wv_'+k).textContent=el.value;scheduleReweight();};});
 }
