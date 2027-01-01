@@ -20,24 +20,29 @@ class Kind:
     what: str                # in the texts of the page
     feature: str             # in the messages of the command line
     setting: str             # the field of Settings that switches it on
+    progress: str            # what `watch` of pipeline.run() gets while it is looked for
     entries: Callable        # (): the entries of the models that it needs, first faces.FINDER
     measurement: Callable    # (): the name and version of what is measured for it
     needs: Callable          # (analysis, those): whether the photo has to be measured for it
-    # (analysis, loaded, found, suggested, watch): adds to `suggested`, {name: what is suggested}.
+    # (analysis, loaded, found, suggested, watch): adds to `suggested`, as search() says.
     # `loaded` is {entry: its loaded model}.
     look_for: Callable
+    # (analysis): the names of the photos that the user wants to keep without it.
+    kept: Callable = lambda analysis: ()
 
 
 BRIGHTER = Kind(
     name='brighter', what='brighter versions', feature='Suggestions for brighter faces',
-    setting='suggest_brighter',
+    setting='suggest_brighter', progress='lightness',
     entries=lambda: (faces.FINDER,),
     measurement=lambda: (faces.FINDER.lightness_step, faces.FINDER.lightness_version),
     needs=lambda analysis, those: analysis.can_be_brighter(those),
-    look_for=lambda analysis, loaded, *how: analysis.brighter(*how))
+    look_for=lambda analysis, loaded, *how: analysis.brighter(*how),
+    kept=lambda analysis: analysis.store.kept_as_they_are(analysis.folder))
 
 CROPS = Kind(
     name='crops', what='crops', feature='Crop suggestions', setting='suggest_crops',
+    progress='bodies',
     entries=lambda: (faces.FINDER, bodies.CURRENT),
     measurement=lambda: (bodies.CURRENT.step, bodies.CURRENT.version),
     needs=lambda analysis, those: analysis.can_be_cropped(those),
@@ -55,3 +60,36 @@ def asked_for(settings):
 def entries_of(kinds):
     """The entries of all models that these kinds need, each of them once."""
     return list(dict.fromkeys(entry for kind in kinds for entry in kind.entries()))
+
+
+@dataclass(frozen=True)
+class Found:
+    """What a search for one kind found."""
+    suggested: dict          # {name: its Crops or its Brighter}
+    # {name: why} of the photos that could not be searched for it. Those in which not even the
+    # faces could be looked for are also in `no_faces`, which is the same for each kind.
+    problems: dict
+    no_faces: dict
+
+
+def search(analysis, kinds, loaded, watching, into=None):
+    """Look for these kinds of improvement in the photos of an Analysis. Yields (kind, its Found)
+    when the search for a kind is complete, before the next one begins. The caller decides what
+    happens with a photo that could not be searched, or that the user keeps as it is.
+
+    `loaded` are the loaded models of entries_of(kinds), in that order. `watching(kind, found)` is
+    called before each part, and returns its `watch`, as in Analysis. The first part, with None for
+    the kind, looks for the faces, {name: its faces}, and adds them to `found` while it runs.
+    The suggestions are added to `into[kind.name]` as soon as they are found, if it is given."""
+    if not kinds:
+        return
+    loaded, found = dict(zip(entries_of(kinds), loaded)), {}
+    analysis.where_faces_are(faces.FINDER, loaded[faces.FINDER], found, watching(None, found))
+    no_faces = analysis.problems
+    for kind in kinds:
+        # The same photo can fail for each kind, so each one starts with only these problems.
+        # Whatever happens with one kind, the other goes on.
+        analysis.problems = dict(no_faces)
+        suggested = into[kind.name] if into else {}
+        kind.look_for(analysis, loaded, found, suggested, watching(kind, found))
+        yield kind, Found(suggested, analysis.problems, no_faces)

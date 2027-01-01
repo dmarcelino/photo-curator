@@ -11,7 +11,7 @@ time either.
 from dataclasses import dataclass, field, replace
 from typing import Optional, Tuple
 
-from . import bodies, brighter, crops, dates, decide, faces, images, workers
+from . import bodies, brighter, crops, dates, decide, faces, images, improvements, workers
 from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
@@ -445,20 +445,25 @@ class Result:
     coverage: Optional[Coverage] = None      # with People Coverage
     # Names of photos that could be read, but not searched for faces.
     no_faces: list = field(default_factory=list)
-    suggested: dict = field(default_factory=dict)      # {name: its Crops}, if asked for
-    # Names of photos that could not be searched for bodies then.
-    no_bodies: list = field(default_factory=list)
-    crops: dict = field(default_factory=dict)          # as to_apply() returns them
-    # The same three for brighter versions: {name: its Brighter} without the photos that the
-    # user keeps as they are, the names of photos in which the lightness could not be
-    # measured, and what to_apply() returns.
-    suggested_brighter: dict = field(default_factory=dict)
-    no_lightness: list = field(default_factory=list)
+    # {name of a kind of improvement: its improvements.Found}, for those that were asked for.
+    # Without suggestions for the photos that the user keeps as they are.
+    searches: dict = field(default_factory=dict)
+    # What the user accepted, as to_apply() returns it.
+    crops: dict = field(default_factory=dict)
     brighter: dict = field(default_factory=dict)
 
     def selected(self):
         """Best first."""
         return sorted((d for d in self.decisions if d.rank), key=lambda d: d.rank)
+
+    def suggested(self, kind):
+        """{name: what is suggested} for a kind of improvement, by its name."""
+        return self.searches[kind].suggested if kind in self.searches else {}
+
+    def not_searched(self, kind):
+        """The names of the photos with known faces that could not be searched for this kind."""
+        found = self.searches.get(kind)
+        return [name for name in found.problems if name not in found.no_faces] if found else []
 
 
 @dataclass(frozen=True)
@@ -482,13 +487,12 @@ def to_apply(photos, accepted):
             for name, what in accepted.items() if name in photos}
 
 
-def run(store, folder, settings, watch, model=None, finder=None, body_model=None):
+def run(store, folder, settings, watch, model=None, loaded=()):
     """Cull, Dedup and Rank, and then what the settings ask for: People Coverage, and looking
-    for crops and brighter versions of the selected photos. The page doesn't use this:
-    there, also God Mode starts one step after the other. `watch(step, done, total, photo)` is
-    called as in Analysis. People Coverage needs the loaded `model` of faces.CURRENT,
-    suggestions for brighter versions that of faces.FINDER, and suggestions for crops also
-    that of bodies.CURRENT."""
+    for improvements of the selected photos. The page doesn't use this: there, also God Mode
+    starts one step after the other. `watch(step, done, total, photo)` is called as in Analysis.
+    People Coverage needs the loaded `model` of faces.CURRENT, and improvements need those of
+    improvements.entries_of() their kinds, `loaded`."""
     def step(name):
         return lambda *progress: watch(name, *progress)
 
@@ -524,26 +528,18 @@ def run(store, folder, settings, watch, model=None, finder=None, body_model=None
     chosen = sorted((d for d in decisions if d.rank), key=lambda d: d.rank)
     selected = Analysis(store, folder, settings,
                         photos={d.name: analysis.photos[d.name] for d in chosen})
-    found, suggested, suggested_brighter = {}, {}, {}
-    if settings.suggest_crops or settings.suggest_brighter:
-        selected.where_faces_are(faces.FINDER, finder, found, step('faces'))
-    # The same photo can fail for each kind, so each one starts with only these problems.
-    without_faces, no_lightness, no_bodies = dict(selected.problems), [], []
-    if settings.suggest_brighter:
-        selected.brighter(found, suggested_brighter, step('lightness'))
-        for name in store.kept_as_they_are(folder):
-            suggested_brighter.pop(name, None)
-        no_lightness = [name for name in selected.problems if name not in without_faces]
-        selected.problems = dict(without_faces)
-    if settings.suggest_crops:
-        selected.crops(bodies.CURRENT, body_model, found, suggested, step('bodies'))
-        no_bodies = [name for name in selected.problems if name not in without_faces]
+    searches = {}
+    for kind, found in improvements.search(
+            selected, improvements.asked_for(settings), loaded,
+            lambda kind, found: step(kind.progress if kind else 'faces')):
+        for name in kind.kept(selected):
+            found.suggested.pop(name, None)
+        no_faces += [name for name in found.no_faces if name not in no_faces]
+        searches[kind.name] = found
     return Result(
         decisions=decisions,
         tiers=tiers, marked=analysis.marked, groups=groups,
         scores={s.filename: s for s in scores + others}, coverage=covered,
-        no_faces=no_faces + [name for name in without_faces if name not in no_faces],
-        suggested=suggested, no_bodies=no_bodies,
+        no_faces=no_faces, searches=searches,
         crops=to_apply(analysis.photos, store.crops(folder)),
-        suggested_brighter=suggested_brighter, no_lightness=no_lightness,
         brighter=to_apply(analysis.photos, store.brighter(folder)))

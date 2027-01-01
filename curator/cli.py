@@ -376,7 +376,8 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         progress.show(step, done, total, photo.name)
 
     try:
-        result = run(store, document['folder'], settings, watch, *loaded)
+        model, *for_improvements = loaded
+        result = run(store, document['folder'], settings, watch, model, for_improvements)
         if interrupt.asked:
             raise Stopped
     except Stopped:
@@ -389,9 +390,9 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         if d.rank:
             paths[d.rank] = score.path
         # Only whether there is one: more would say where people are, or how light they are.
-        crop = d.rank and _state(result.crops.get(score.path), d.name in result.suggested)
+        crop = d.rank and _state(result.crops.get(score.path), d.name in result.suggested('crops'))
         light = d.rank and _state(result.brighter.get(score.path),
-                                  d.name in result.suggested_brighter)
+                                  d.name in result.suggested('brighter'))
         crops[crop] += 1
         brighter[light] += 1
         document['photos'].append({
@@ -405,17 +406,15 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         for kind in ('accepted', 'suggested'):
             if those[kind] or on:
                 document['counts'][f'{what} {kind}'] = those[kind]
-    if result.no_faces:
-        progress.clear()
-        warn(f'{_photos(len(result.no_faces))} could not be searched for faces.')
-    if result.no_lightness:
-        progress.clear()
-        warn(f'{_photos(len(result.no_lightness))} could not be checked for dark faces, so there '
-             'is no suggestion for a brighter version.')
-    if result.no_bodies:
-        progress.clear()
-        warn(f'{_photos(len(result.no_bodies))} could not be searched for whole bodies, so there '
-             'is no suggestion for a crop.')
+    for names, what in (
+            (result.no_faces, 'searched for faces.'),
+            (result.not_searched('brighter'), 'checked for dark faces, so there is no suggestion '
+                                              'for a brighter version.'),
+            (result.not_searched('crops'), 'searched for whole bodies, so there is no suggestion '
+                                           'for a crop.')):
+        if names:
+            progress.clear()
+            warn(f'{_photos(len(names))} could not be {what}')
     outside = counts['other date']
     if not paths:
         return FAILED, 'failed', (

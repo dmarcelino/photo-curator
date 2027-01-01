@@ -1370,9 +1370,11 @@ def run_finish(ranking, names, settings, *loaded):
     `names`, of a `ranking`, state['rank'] as it was when this was started. `loaded` are the
     loaded models of improvements.entries_of() these kinds.
     Doesn't change which photos are selected."""
-    s, search = state['finish'], ranking['search']
-    clock, found, kinds = _Clock(), {}, improvements.asked_for(settings)
-    loaded = dict(zip(improvements.entries_of(kinds), loaded))
+    s, search, clock = state['finish'], ranking['search'], _Clock()
+    kinds = improvements.asked_for(settings)
+    # What earlier searches for this ranking found. This one adds to it.
+    suggested = {kind.name: search[_SEARCH_OF[kind.name][0]] for kind in kinds}
+    searched = {kind.name: search[_SEARCH_OF[kind.name][1]] for kind in kinds}
     with _ending('finish'):
         with open_store() as store:
             analysis = Analysis(store, ranking['src_folder'], settings,
@@ -1401,42 +1403,46 @@ def run_finish(ranking, names, settings, *loaded):
                     left -= this
                 return watch
 
-            counted = needed = known = 0
+            def not_measured(kind, found):
+                """The photos with these faces that have to be measured for a kind."""
+                return analysis.not_measured(
+                    [name for name, those in found.items() if kind.needs(analysis, those)],
+                    kind.measurement())
 
-            def other_parts(done):
-                """From the faces found so far. The photos without a result yet may need as many."""
-                nonlocal counted, needed, known
-                for name in islice(found, counted, None):
+            def watch_faces(found):
+                counted = needed = known = 0
+
+                def other_parts(done):
+                    """From the faces found so far. The photos without a result yet may need as
+                    many."""
+                    nonlocal counted, needed, known
+                    new = dict(islice(found.items(), counted, None))
                     for kind in kinds:
-                        if kind.needs(analysis, found[name]):
-                            needed += 1
-                            known += len(analysis.not_measured([name], kind.measurement()))
-                counted = len(found)
-                each = needed / done if done else len(kinds)
-                return (known + each * (len(names) - done)) * _LATER_LOOK
+                        needed += sum(kind.needs(analysis, those) for those in new.values())
+                        known += len(not_measured(kind, new))
+                    counted = len(found)
+                    each = needed / done if done else len(kinds)
+                    return (known + each * (len(names) - done)) * _LATER_LOOK
 
-            analysis.where_faces_are(faces.FINDER, loaded[faces.FINDER], found, watching(
-                'looking for faces in', analysis.not_measured(names, *(
+                return watching('looking for faces in', analysis.not_measured(names, *(
                     (entry.step, entry.version) for entry in (faces.CURRENT, faces.FINDER))),
-                1, other_parts))
-            new = [analysis.not_measured(
-                [name for name in found if kind.needs(analysis, found[name])],
-                kind.measurement()) for kind in kinds]
-            no_faces, problems, gaps = analysis.problems, {}, ''
-            for i, kind in enumerate(kinds):
-                # Whatever happens with one kind, the other goes on.
-                analysis.problems = dict(no_faces)
-                later = sum(map(len, new[i + 1:])) * _LATER_LOOK
-                suggested, searched = (search[field] for field in _SEARCH_OF[kind.name])
-                kind.look_for(analysis, loaded, found, suggested, watching(
-                    f'looking for {kind.what} in', new[i], _LATER_LOOK,
-                    lambda done, later=later: later))
-                for name in analysis.problems:   # an earlier search can have had more luck
-                    suggested.pop(name, None)
-                searched.update(names)
-                problems.update(analysis.problems)
+                    1, other_parts)
+
+            def watch_part(kind, found):
+                if kind is None:
+                    return watch_faces(found)
+                new, *others = [not_measured(k, found) for k in kinds[kinds.index(kind):]]
+                later = sum(map(len, others)) * _LATER_LOOK
+                return watching(f'looking for {kind.what} in', new, _LATER_LOOK, lambda done: later)
+
+            problems, gaps = {}, ''
+            for kind, found in improvements.search(analysis, kinds, loaded, watch_part, suggested):
+                for name in found.problems:      # an earlier search can have had more luck
+                    found.suggested.pop(name, None)
+                searched[kind.name].update(names)
+                problems.update(found.problems)
                 gaps += _not_searched(sum(reason != CHANGED for reason in
-                                          analysis.problems.values()), kind.what)
+                                          found.problems.values()), kind.what)
             s['progress'] = 100
             changed = [name for name, reason in problems.items() if reason == CHANGED]
             count = len(names) - len(problems)
