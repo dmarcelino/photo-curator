@@ -1,5 +1,6 @@
 """Finding the photos in a folder, and which folders can't be used."""
 
+import os
 import shutil
 from collections import defaultdict
 from pathlib import Path
@@ -79,10 +80,12 @@ def list_images(folder):
 
 
 def folder_problem(folder):
-    """Why this folder can't be used as a photo folder, or None. The app would
-    write into it if its own cache, settings or data were in there."""
-    if not folder:
-        return None
+    """Why this folder can't be used as a photo folder, or None. Besides one that doesn't exist,
+    that is one with the app's own cache, settings or data, because the app writes there."""
+    if not folder or not isinstance(folder, str):
+        return 'Say which folder'
+    if not os.path.isdir(folder):
+        return f'The photo folder does not exist: {folder}'
     data = paths.data_folder()
     if paths.is_inside(data, folder):
         return (f'Photo Curator keeps its own data in {data}, which is in this folder, and it '

@@ -535,11 +535,13 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
 
 REFUSED = {
     'a step that does not exist': ('/api/run/nope', {}, 404),
+    'a step for a folder that does not exist': ('/api/run/cull', {'folder': 'missing'}, 400),
     'dates that are none': ('/api/run/cull', {'start': 'yesterday'}, 400),
     'a search without a ranking': ('/api/run/finish', {'suggest_crops': True}, 400),
     'how alike faces must be, for a step': ('/api/run/rank', {'alike': 7}, 400),
     'how alike faces must be': ('/api/weights', {'alike': 7}, 400),
     'the dates of no folder': ('/api/dates', {'folder': ''}, 400),
+    'the dates of a folder that does not exist': ('/api/dates', {'folder': 'missing'}, 400),
     'a mark for a photo that is gone': ('/api/toggle-status', {'path': 'gone.jpg'}, 404),
     'a crop of nothing': ('/api/crop', {}, 400),
     'a crop of a photo that is gone': ('/api/crop', {'path': 'gone.jpg', 'kind': 'same'}, 404),

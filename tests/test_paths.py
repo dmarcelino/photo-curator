@@ -111,6 +111,17 @@ def test_a_folder_of_another_user(temp, tmp_path, monkeypatch, caplog, client, a
     assert snapshot(temp / NAME) == before
 
 
+@pytest.mark.parametrize('folder', ['', None, 5, ['photos']])
+def test_no_folder_is_a_problem(folder):
+    assert folder_problem(folder) == 'Say which folder'
+
+
+def test_a_folder_that_does_not_exist_is_a_problem(tmp_path):
+    (tmp_path / 'file').write_text('no folder')
+    for folder in (str(tmp_path / 'missing'), str(tmp_path / 'file'), 'a\0b'):
+        assert folder_problem(folder) == f'The photo folder does not exist: {folder}'
+
+
 @with_permissions
 def test_a_link_is_not_followed(temp, tmp_path, caplog):
     target = tmp_path / 'target'

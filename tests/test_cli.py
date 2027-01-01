@@ -18,6 +18,7 @@ from helpers import blurred, raw_photo, save, scene, selected, wait_until
 
 import curator
 from curator import cli, export, images, measure, store
+from curator.folders import folder_problem
 from curator.paths import data_folder
 from curator.pipeline import DEFAULT_WEIGHTS, Settings, limits_of
 from curator.store import open_store
@@ -177,6 +178,7 @@ def test_an_output_folder_in_the_photo_folder_is_refused(folder, command, inside
 def test_a_missing_photo_folder_is_refused(tmp_path, command):
     code, out, err = command('run', tmp_path / 'missing')
     assert (code, out) == (2, '') and str(tmp_path / 'missing') in err
+    assert err == f"{folder_problem(str(tmp_path / 'missing'))}\n"
 
 
 def test_a_photo_folder_with_the_data_is_refused(folder, command, monkeypatch):

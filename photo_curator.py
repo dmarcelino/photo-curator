@@ -649,8 +649,7 @@ def _asked(step, folder, data):
     if problem and not range_from(step, folder):
         raise Refused(problem)
     state['folder'] = folder
-    if folder and Path(folder).is_dir():
-        save_recent(folder)
+    save_recent(folder)
     if step == 'cull':
         return partial(run_cull, folder, float(data.get('opt') or 1.0),
                        bool(data.get('adaptive', True)),
@@ -1855,8 +1854,6 @@ def api_exif():
 def api_dates():
     """Start reading when the photos in a folder were taken. Stops doing it for another one."""
     folder = (request.get_json() or {}).get('folder')
-    if not isinstance(folder, str) or not folder:
-        return jsonify({'error': 'Say which folder'}), 400
     problem = folder_problem(folder)
     if problem:
         return jsonify({'error': problem}), 400
@@ -1887,8 +1884,12 @@ def api_ranges():
 
 @app.route('/api/run/<step>', methods=['POST'])
 def api_run(step):
+    """Start a step. What is wrong with the request itself is refused first, in the same way
+    whether a step runs or not."""
     data = request.get_json() or {}
-    folder = data.get('folder', '')
+    if step not in STEPS:
+        return jsonify({'error': 'bad step'}), 404
+    folder = data.get('folder')
     problem = folder_problem(folder)
     if problem:
         return jsonify({'error': problem}), 400
@@ -1896,8 +1897,6 @@ def api_run(step):
         open_store().close()        # only now: this creates the data folder
     except StoreError as e:
         return jsonify({'error': str(e)}), 500
-    if step not in STEPS:
-        return jsonify({'error': 'bad step'}), 404
     try:
         start_step(step, folder, data)
     except Refused as e:

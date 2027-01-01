@@ -100,7 +100,7 @@ def test_the_dates_of_a_folder(folder, client, monkeypatch):
 def test_a_folder_without_dates_and_one_without_photos(tmp_path, client):
     save(tmp_path / 'some' / 'a.jpg', scene(1))
     (tmp_path / 'empty').mkdir()
-    for name, total in (('some', 1), ('empty', 0), ('missing', 0)):
+    for name, total in (('some', 1), ('empty', 0)):
         answer = read_dates(client, tmp_path / name)
         assert (answer['total'], answer['undated'], answer['sessions']) == (total, total, [])
         assert answer['error'] is None
