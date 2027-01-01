@@ -47,7 +47,7 @@ server hardening (the app is single-user and loopback-only).
 
 | Threat | Mitigation |
 |--------|------------|
-| Malicious page / DNS rebinding (1) | Every request is rejected (HTTP 403) unless its `Host` header is the app's own address: `127.0.0.1` or `localhost`, with the app's port or without a port. If it has an `Origin` header, that has to be `http://` and one of the same addresses, so requests from other websites and from a page on another port of your computer are rejected too. There is [one exception](#a-page-on-port-80-of-your-computer): port 80. A rebound attacker domain fails the `Host` check. |
+| Malicious page / DNS rebinding (1) | Every request is rejected (HTTP 403) unless its `Host` header is the app's own address: `127.0.0.1` or `localhost`, with the app's port or without a port. If it has an `Origin` header, that has to be `http://` and the app's address with the app's port, so requests from other websites and from a page on another port of your computer, also port 80, are rejected too. A rebound attacker domain fails the `Host` check. |
 | Path traversal / arbitrary read (2) | The page can only ask for crops and brighter versions of photos in the ranked folder, and only for those that the app suggested or you accepted. The image, thumbnail, and EXIF endpoints resolve the requested path with `os.path.realpath()` (collapsing `..` and following symlinks) and serve it only if it is a real image file **inside** the currently selected or a recently used folder. Everything else returns 404. |
 | Network exposure (3) | The server binds explicitly to `127.0.0.1`, never `0.0.0.0`. It is unreachable from the network. |
 | Dependency vulnerabilities (4) | `requirements.txt` has exact versions, except for `rawpy` and `pillow-heif`, which have a range there. `packaging/constraints.txt` has the exact versions of those two and of libraries that only some systems need. The install command in the README uses both files. Scan them with `pip-audit -r requirements.txt -r packaging/constraints.txt`. |
@@ -56,17 +56,6 @@ server hardening (the app is single-user and loopback-only).
 | Accidental data loss (5) | The photo folder is only ever read: the app has no operation that creates, changes, moves or deletes anything in it. "Blurry" and "duplicate" are labels. The app's data, cache and settings live elsewhere, and a photo folder that contains them is refused. Exports go to a **new** folder in an output folder that must lie outside the photo folder (symbolic links and other spellings of the path are resolved first), so nothing that already exists is overwritten or removed. |
 | Private details in shared photos | The WhatsApp HD profile writes pixels and an sRGB profile only: no GPS location, EXIF, XMP, IPTC, comments or thumbnails. The Original files profile keeps all of it, and the page warns about that. |
 | Response hardening | Security headers on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Content-Security-Policy that allows the local app only. |
-
-### A page on port 80 of your computer
-
-A browser leaves out the port in `Origin` if it is 80, and the app accepts an `Origin`
-without a port. So if another program on your computer serves a page at `http://localhost`
-or `http://127.0.0.1`, that page can send the app requests that need no JSON content. With
-them, it can stop a step or an export, open the dialog for choosing a folder, start the
-download for People, or delete the face data. It can't start a step or an export, mark
-photos or change settings: those requests need JSON content, and the browser only sends that
-to another address if the app allows it, which it doesn't. For the same reason, the page's
-script can't read the app's answers.
 
 ## What the app stores
 

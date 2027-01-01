@@ -95,12 +95,20 @@ def test_an_origin_on_another_port_is_refused(client, app, host):
     assert (response.status_code, app.state['settings'].top) == (403, before)
 
 
-@pytest.mark.parametrize('origin', ['http://127.0.0.1:{port}', 'http://localhost:{port}',
-                                    'http://127.0.0.1', 'http://localhost'])
-def test_an_origin_with_an_accepted_host(client, app, origin):
-    """Without a port too, as in the header Host."""
+@pytest.mark.parametrize('origin', ['http://127.0.0.1:{port}', 'http://localhost:{port}'])
+def test_an_origin_with_the_port_of_the_app(client, app, origin):
     headers = {'Origin': origin.format(port=app.PORT)}
     assert client.post('/api/weights', json={}, headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize('origin', ['http://127.0.0.1', 'http://localhost'])
+@pytest.mark.parametrize('address', ['/api/stop/cull', '/api/people/delete', '/api/weights'])
+def test_a_page_on_port_80_is_refused(client, app, origin, address):
+    """A browser leaves out the port 80 in Origin. Such a page is another program's, and the
+    requests that need no JSON content are refused too."""
+    before = app.state['settings'].top
+    response = client.post(address, headers={'Origin': origin})
+    assert (response.status_code, app.state['settings'].top) == (403, before)
 
 
 # ------------------------------------------------------------------- photos that can't be read
