@@ -355,7 +355,11 @@ Once Cull or Dedup was started again for the folder of the last ranking, the app
 - **THEN** the ranked folder is still that folder
 
 ### Requirement: A loaded page shows what the app holds
-When the page is loaded, it SHALL choose the folder that the app holds, and SHALL show the app's settings in its controls and use them. If a step runs, it SHALL open that step with its progress and its Stop button. If none runs and the chosen folder is ranked, it SHALL open Rank with the last ranking, without the photos that the user removed. Otherwise it SHALL open Cull. Loading the page SHALL NOT change the settings, the ranking or the removed photos.
+When the page is loaded, it SHALL choose the folder that the app holds, and SHALL show the app's settings in its controls and use them. If a step runs, it SHALL open that step with its progress and its Stop button. If none runs and the chosen folder is ranked, it SHALL open Rank with the last ranking, without the photos that the user removed. Otherwise it SHALL open Cull. If the user has opened a step before the page knows what the app holds, and no step runs, the page SHALL stay in that step, and SHALL show the last ranking there if it is Rank or Finish. Loading the page SHALL NOT change the settings, the ranking or the removed photos.
+
+#### Scenario: A step is opened while the page loads
+- **WHEN** a folder is ranked, the user reloads the page and opens Finish before the app has answered
+- **THEN** the page stays in Finish and shows the last ranking there, and doesn't open Rank
 
 #### Scenario: Reload when nothing runs
 - **WHEN** the user chose a folder with Browse, set TOP N to 20 and switched People Coverage on, and reloads the page

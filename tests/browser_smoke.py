@@ -488,10 +488,13 @@ def test_from_the_settings_to_the_export(started):
         sent = [options for path, options in window.sent[already_sent:] if path == '/api/weights']
         assert {'suggest_brighter': True} in sent
         assert all(options in ({}, {'suggest_brighter': True}) for options in sent)
-        window.shows_step('rank')
+        # The page stays in the step that the user opened meanwhile, and shows the ranking there.
+        window.shows_step('finish')
         expect(page.locator('#folderInput')).to_have_value(str(app.photos))
         expect(page.locator('#gallery .photo-name')).to_have_text(left)
         expect(page.locator('#removedN')).to_have_text('1')
+        window.open_step('rank')
+        expect(page.locator('#gallery .photo-name')).to_have_text(left)
         expect(page.locator('#topn')).to_have_value('12')
         window.open_step('finish')
         expect(page.locator('#suggestCrops')).to_be_checked()

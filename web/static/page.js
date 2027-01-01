@@ -518,9 +518,10 @@ function chooseFolder(f){
   else showUsedDates();
 }
 /* step tabs (blocked while a step is running) */
+let stepChosen=false;                      // whether the user has opened a step since the page was loaded
 document.querySelectorAll('.step').forEach(t=>t.onclick=()=>{
   if(isRunning){toast('Stop the current step first.','bad');return;}
-  activateStep(t.dataset.step);
+  stepChosen=true;activateStep(t.dataset.step);
 });
 renderSettings();
 
@@ -1648,4 +1649,5 @@ readOptions().then(held=>{
   if(held.running){
     if(held.running_folder!==folder)toast(`${stepName(held.running)} is running for another folder: ${held.running_folder}`);
     joinStep(held.running,held.running_folder,held);}
-  else if(isRanked())activateStep('rank');});
+  // The steps can be opened before the answer is here: then the page stays where the user went.
+  else if(isRanked()&&(!stepChosen||showsRanking(currentStep)))activateStep(stepChosen?currentStep:'rank');});
