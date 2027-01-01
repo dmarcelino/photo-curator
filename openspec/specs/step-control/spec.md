@@ -237,7 +237,7 @@ A step that the page starts SHALL run with the settings that the user set on the
 - **THEN** the command uses its default, because it takes its settings only from its options
 
 ### Requirement: A start or a connection that fails
-When the page gets no usable answer to a start, because the app answered with an error that is not a refusal or the connection failed, it SHALL say that the step couldn't be started, and SHALL go back to what it shows after a refusal, with the Start button. Before that, if the connection failed, it SHALL ask the app what runs, and SHALL follow the step if the app runs it for that folder: the app can have taken a start whose answer was lost. When it can't get the progress of the step it follows three times in a row, it SHALL say that the connection was lost, stop asking, and show the Start button. A small picture in a list whose download fails SHALL be asked for again, up to three times. The page SHALL NOT claim results that it didn't get.
+When the page gets no usable answer to a start, because the app answered with an error that is not a refusal or the connection failed, it SHALL say that the step couldn't be started, and SHALL go back to what it shows after a refusal, with the Start button. Before that, if the connection failed, it SHALL ask the app what runs, and SHALL follow the step if the app runs it for that folder: the app can have taken a start whose answer was lost. When it can't get the progress of the step it follows three times in a row, it SHALL say that the connection was lost, stop asking, and show the Start button. A small picture in a list whose download fails SHALL be asked for again, up to three times. The app SHALL NOT read a photo again for a small picture within a minute after it couldn't read it, unless the file has changed since. The page SHALL NOT claim results that it didn't get.
 
 #### Scenario: The app answers a start with an error
 - **WHEN** the user presses Start, and the app answers with HTTP 500 and no reason that the page can read
@@ -260,6 +260,11 @@ When the page gets no usable answer to a start, because the app answered with an
 #### Scenario: A small picture is cut off
 - **WHEN** the download of a small picture in a list of photos or faces fails
 - **THEN** the page asks for it again, up to three times with a longer wait each time, and shows it once it arrives
+
+#### Scenario: A small picture of a photo that can't be read
+- **WHEN** the page asks four times within a minute for the small picture of a damaged photo
+- **THEN** the app reads the photo once, and answers the other three requests without reading it again
+- **AND** it reads the photo again after a minute, or at once if the file was changed
 
 #### Scenario: Connection lost during a step
 - **WHEN** the page follows a running step, and the app is closed
