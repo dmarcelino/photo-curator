@@ -71,7 +71,11 @@ A request that is refused because of a setting or the folder SHALL change nothin
 - **THEN** the answer is 400, and the weight of sharpness is as before
 
 #### Scenario: A request that is no object
-- **WHEN** the JSON in a request that starts a step, changes the selection, reads the dates or starts an export is a list, a text, a number or `null`, and not an object with names
+- **WHEN** the JSON in a request that starts a step, changes the selection, removes or restores a photo, changes a tier, ignores faces, reads the dates or starts an export is a list, a text, a number or `null`, and not an object with names
+- **THEN** the answer is 400 and JSON with a reason, and everything is as before
+
+#### Scenario: A photo or a profile that is no text
+- **WHEN** a request removes or restores a photo or changes its tier, and the path of the photo is a list or a number, or a request starts an export with a profile that is a list
 - **THEN** the answer is 400 and JSON with a reason, and everything is as before
 
 #### Scenario: A start

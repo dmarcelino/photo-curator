@@ -181,6 +181,15 @@ def _request_body():
     return data
 
 
+def _photo_path(data):
+    """The `path` in a request, which can be missing. One that is no text ends the request with
+    400."""
+    path = data.get('path')
+    if path is not None and not isinstance(path, str):
+        abort(make_response({'error': 'The path of a photo must be text'}, 400))
+    return path
+
+
 @app.route('/')
 def index():
     return render_template(
@@ -428,7 +437,7 @@ def api_people():
 def api_ignore_people():
     """Ignore `faces` that the People view shows, or no longer. The page names the faces
     and not a person, because the slider can have changed who is a person meanwhile."""
-    data = request.get_json() or {}
+    data = _request_body()
     asked, ignored = data.get('faces'), data.get('ignored')
     if not isinstance(asked, list) or not asked or not isinstance(ignored, bool):
         return jsonify({'error': 'Say which faces, and whether to ignore them'}), 400
@@ -530,22 +539,22 @@ def api_weights():
 @app.route('/api/exclude', methods=['POST'])
 def api_exclude():
     """Remove a photo from the selection, in Rank or in Finish."""
-    data = request.get_json() or {}
-    return jsonify(session.remove_photo(data.get('path'), data.get('step') == 'finish'))
+    data = _request_body()
+    return jsonify(session.remove_photo(_photo_path(data), data.get('step') == 'finish'))
 
 
 @app.route('/api/restore', methods=['POST'])
 def api_restore():
-    data = request.get_json() or {}
-    return jsonify(session.restore_photos(data.get('path'), data.get('all')))
+    data = _request_body()
+    return jsonify(session.restore_photos(_photo_path(data), data.get('all')))
 
 
 @app.route('/api/toggle-status', methods=['POST'])
 def api_toggle_status():
     """Manually set a photo's tier (client cycles Sharp→Soft→Blurry). Only a
     label, which later Cull runs keep: the file stays where it is."""
-    data = request.get_json() or {}
-    path = data.get('path', '')
+    data = _request_body()
+    path = _photo_path(data)
     tier = data.get('tier', 'sharp')
     if tier not in TIERS:
         tier = 'sharp'
@@ -564,7 +573,8 @@ def api_export():
     """Start exporting the TOP N as ranked now, with a profile, to a new folder
     in the output folder. Without one, that is a folder with today's date in the downloads."""
     data = _request_body()
-    profile = PROFILES.get(data.get('profile'))
+    profile = data.get('profile')
+    profile = PROFILES.get(profile) if isinstance(profile, str) else None
     if not profile:
         return jsonify({'error': 'Unknown export profile'}), 400
     # Only TOP N is asked for here: the selection is made with the held settings. An export doesn't
