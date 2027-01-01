@@ -48,6 +48,15 @@ path: text
 thumb: text
 """
 
+# The photos that the user included or removed, in the folder of a step's results.
+DECISIONS = """
+decisions: object
+decisions.included: list
+decisions.included[]: text
+decisions.removed: list
+decisions.removed[]: text
+"""
+
 # The settings that the app holds.
 OPTIONS = """
 options: object
@@ -71,14 +80,21 @@ options.weights.technical: number
 """
 
 # What Rank and Finish show, and what every change of the selection answers.
-RANKING = RANGE + """
+RANKING = RANGE + DECISIONS + """
+all_removed: bool
 brighter_suggestions: null or object
 brighter_suggestions.complete: bool
 crop_suggestions: null or object
 crop_suggestions.complete: bool
 cull_changed: bool
 folder: null or text
+included_changed: bool
+included_out: list
+included_out[]: object
+included_out[].name: text
+included_out[].reason: text
 not_searched: text
+only_included: null or number
 only_scored: null or object
 only_scored.scored: number
 only_scored.total: number
@@ -138,6 +154,7 @@ photos[].scores.color: number
 photos[].scores.composition: number
 photos[].scores.sharpness: number
 photos[].scores.technical: number
+photos[].taken: text
 photos[].thumb: text
 photos[].whole: text, not always
 """ + ''.join(under(f'coverage.{those}[]', FACE + 'reason: text')
@@ -159,7 +176,7 @@ times[]: text
 total: number
 undated: number
 """,
-    '/api/progress/cull': STEP + OUTCOME + RANGE + """
+    '/api/progress/cull': STEP + OUTCOME + RANGE + DECISIONS + """
 photos: list
 photos[]: object
 photos[].badge: text
@@ -180,7 +197,7 @@ stats.images: number
 stats.sharp: number
 stats.soft: number
 """,
-    '/api/progress/dedup': STEP + OUTCOME + RANGE + """
+    '/api/progress/dedup': STEP + OUTCOME + RANGE + DECISIONS + """
 photos: list
 photos[]: object
 photos[].badge: text
@@ -225,15 +242,17 @@ error: null or text
     '/api/weights': RANKING + OPTIONS + """
 ok: bool
 """,
-    '/api/people': """
+    '/api/people': DECISIONS + """
 ignored: list
 ignored[]: list
 ignored[][]: object
+order: text
 partly: list
 partly[]: object
 people: list
 people[]: list
 people[][]: object
+ranked: bool
 small: list
 small[]: object
 """ + ''.join(under(those, FACE + 'ignored: bool\nnumber: number')
@@ -492,6 +511,8 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, monkeypatch, one_a
         assert start(client, 'rank', folder)['outcome'] == 'stopped'
     choose(client, people_coverage=True)
     look()
+    # Included while all dates count. God Mode then leaves it out: it has no date.
+    tell_the_selection('/api/decision', path=str(folder / 'undated.png'), choice='included')
 
     # God Mode, with a range of dates, and People.
     options = {'people_coverage': True, 'suggest_crops': True, 'suggest_brighter': True,
@@ -516,9 +537,18 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, monkeypatch, one_a
         tell_the_selection('/api/crop', path=far, kind=crop)
         tell_the_selection('/api/brighter', path=dark, kind=version)
     for step in ('rank', 'finish'):
-        tell_the_selection('/api/exclude', path=far, step=step)
-        tell_the_selection('/api/restore', path=far)
-    tell_the_selection('/api/restore', all=True)
+        tell_the_selection('/api/decision', path=far, step=step, choice='removed')
+        tell_the_selection('/api/decision', path=far, choice=None)
+    # More included photos than TOP N, and a removed one.
+    for path in (far, dark):
+        tell_the_selection('/api/decision', path=path, choice='included')
+    tell_the_selection('/api/decision', path=str(folder / 'both.png'), choice='removed')
+    choose(client, topn=1)
+    look()
+    choose(client, topn=5)
+    tell_the_selection('/api/decision', restore=True)
+    for path in (far, dark):
+        tell_the_selection('/api/decision', path=path, choice=None)
     tell('/api/toggle-status', path=dark, tier='soft')
     choose(client, suggest_crops=False, suggest_brighter=False)
     look()

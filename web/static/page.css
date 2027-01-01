@@ -95,6 +95,7 @@
   .pager button:disabled{opacity:.4;cursor:not-allowed}
   .chip{padding:5px 12px;border:1px solid var(--border);border-radius:16px;background:var(--panel);color:var(--text);cursor:pointer;font-size:12px;font-weight:600}
   .chip:hover{border-color:var(--accent)} .chip.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .chip:disabled{opacity:.5;cursor:not-allowed} .chip:disabled:hover{border-color:var(--border)}
   .chip-sep{width:1px;height:18px;background:var(--border);margin:0 4px;align-self:center}
   .ftype{flex:none;margin-left:4px;padding:1px 5px;border-radius:3px;background:#8a2be2;color:#fff;font-size:9px;font-weight:700;letter-spacing:.5px}
   .ftype.jpg{background:#64748b}
@@ -106,6 +107,10 @@
   .badge{position:absolute;top:6px;right:6px;color:#fff;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700;z-index:5}
   .badge.good{background:var(--good)} .badge.bad{background:var(--bad)}
   .badge.cover{background:#7c3aed}
+  .mine{position:absolute;top:6px;left:6px;background:#be185d;color:#fff;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700;z-index:5}
+  .rank-num~.mine{top:36px}
+  .photo-card.rejected.included{opacity:1}
+  .export-names{margin:8px 0 6px} .export-names .check{background:var(--panel)} .export-names .slider-value{margin-top:4px}
   .marks{position:absolute;left:6px;right:6px;bottom:6px;display:flex;flex-wrap:wrap;gap:4px;z-index:5}
   .marks .badge{position:static;background:#0f766e}.marks .badge.light{background:#a8480b}
   .marks .badge[hidden]{display:none}
@@ -171,8 +176,9 @@
   .lb-actions{display:flex;gap:10px;align-items:center;z-index:30}
   .lb-btn{border:none;border-radius:9px;height:38px;padding:0 14px;font-size:13px;line-height:1;font-weight:700;cursor:pointer;color:#fff;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
   .lb-btn.remove{background:rgba(220,38,38,.85)} .lb-btn.remove:hover{background:#dc2626}
-  .lb-btn.restore{background:rgba(255,255,255,.22)} .lb-btn.restore:hover{background:rgba(255,255,255,.4)}
   .lb-btn.toggle{background:rgba(37,99,235,.85)} .lb-btn.toggle:hover{background:#2563eb}
+  .lb-btn.include{background:rgba(255,255,255,.22)} .lb-btn.include:hover{background:rgba(255,255,255,.4)}
+  .lb-btn.include.on{background:#be185d} .lb-btn.include.on:hover{background:#9d174d}
   /* the photo next to its crops */
   .lb-compare{position:absolute;inset:76px 400px 24px 84px;display:flex;gap:18px;align-items:center;justify-content:center;color:#fff}
   .lb-compare[hidden],.lb-parts[hidden]{display:none}

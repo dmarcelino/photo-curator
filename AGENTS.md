@@ -32,8 +32,10 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
 They need a `.venv` with `requirements.txt` installed, and those for the tests and the linter also need `uv`. `requirements-dev.txt` says how to run the tests without it. The demo has its own photos and data. `run`, and the page started with `photo_curator.py`, save to the real data folder unless `PHOTOCURATOR_DATA` names another one.
 
 ```sh
-# one test file, or without its name all tests (a few minutes)
+# one test file
 uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q tests/test_decide.py
+# all tests, in several processes. Without the last two options they run one after another (a few minutes)
+uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with pytest-xdist==3.8.0 python -m pytest -q -n auto --dist worksteal
 uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py  # in a browser: the file says how to install it
 # the linter
 uv run --no-project --with ruff==0.17.8 ruff check
@@ -51,7 +53,7 @@ uv run --no-project --with ruff==0.17.8 ruff check
 
 ## Done means
 1. Tests for the changed part pass, then all tests and the linter.
-2. After a change of the page, run `tests/browser_smoke.py`. It runs the page's script in Chromium: the settings and God Mode up to an accepted crop and the export, a reload after that and one while a step runs, a second start, a setting that changes during God Mode, a step that fails, a start without an answer, a Stop before the answer, lost answers, small pictures that are cut off, a lost connection, an answer that arrives slowly or stops, a Stop that doesn't reach the app, a tier that is saved after another step was opened, a file type that the photos don't have, and changes that another window makes or that fail. CI runs it on every pull request, but it isn't required for merging yet. The normal tests don't include it and only check the script's syntax, addresses and ids. Try what it doesn't cover in the demo, and say what you checked.
+2. After a change of the page, run `tests/browser_smoke.py`. It runs the page's script in Chromium: the settings and God Mode up to an accepted crop and the export, a reload after that and one while a step runs, a photo that is included and an export with its original names, the order by date in Finish and People, a second start, a setting that changes during God Mode, a step that fails, a start without an answer, a Stop before the answer, lost answers, small pictures that are cut off, a lost connection, an answer that arrives slowly or stops, a Stop that doesn't reach the app, a tier that is saved after another step was opened, a file type that the photos don't have, and changes that another window makes or that fail. CI runs it on every pull request, but it isn't required for merging yet. The normal tests don't include it and only check the script's syntax, addresses and ids. Try what it doesn't cover in the demo, and say what you checked.
 3. If behaviour changed, the spec in `openspec/specs/` says so. `README.md` and `SECURITY.md` change only if users or stored data are affected.
 4. Moving code, changing behaviour and adding something are separate commits.
 

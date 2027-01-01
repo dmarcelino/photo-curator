@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import threading
+import unicodedata
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -127,6 +128,7 @@ NOTE_NOT_CROPPED = 'its crop was not applied, because this is an exact copy'
 NOTE_CHANGED = 'its crop was not applied, because the photo was changed since'
 NOTE_NOT_BRIGHTENED = 'it was not brightened, because this is an exact copy'
 NOTE_CHANGED_BRIGHTER = 'it was not brightened, because the photo was changed since'
+NOTE_RENAMED = 'exported as {name}, because a better ranked photo has the same name'
 
 
 _TRANSPOSE = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180,
@@ -295,8 +297,8 @@ def _reason(error):
     return getattr(error, 'strerror', None) or str(error) or type(error).__name__
 
 
-def _export_one(source, folder, rank, profile, crop, brighter):
-    """Export one photo under its final name. Returns notes. If that fails, nothing is left."""
+def _export_one(source, folder, rank, name, profile, crop, brighter):
+    """Export one photo under its final `name`. Returns notes. If that fails, nothing is left."""
     partial = folder / f'.{rank:03d}.part'
     try:
         applied, not_applied = {}, []
@@ -309,11 +311,11 @@ def _export_one(source, folder, rank, profile, crop, brighter):
             elif accepted:
                 not_applied.append(exact_copy if now else changed)
         if profile.kind == 'copy':
-            name, notes = source.name, _write_copy(source, partial)
+            notes = _write_copy(source, partial)
         else:
-            name, notes = f'{source.stem}.jpg', _write_jpeg(source, partial, profile, **applied)
+            notes = _write_jpeg(source, partial, profile, **applied)
         notes = [*notes, *not_applied]
-        partial.rename(folder / f'{rank:03d}_{name}')
+        partial.rename(folder / name)
         return notes
     except Exception:
         try:
@@ -323,13 +325,50 @@ def _export_one(source, folder, rank, profile, crop, brighter):
         raise
 
 
+def names_for(paths, profile, original=False):
+    """The name of the exported file of each photo, best photo first: its rank, and the photo's
+    name with the extension that the profile gives it. With `original`, only that name. Then, of
+    photos that would get the same name, the best keeps it, and each other one gets the first
+    number after it that no file of the export has: `a 2.jpg`. Decided before anything is written,
+    so the names don't depend on which photo is ready first, or fails."""
+    own = [_own_name(source, profile) for source in paths]
+    if not original:
+        return [f'{rank:03d}_{name}' for rank, name in enumerate(own, 1)]
+    taken, names = {_same_file(name) for name in own}, []
+    first = {}                               # who keeps each name
+    for place, name in enumerate(own):
+        first.setdefault(_same_file(name), place)
+    for place, name in enumerate(own):
+        if first[_same_file(name)] != place:
+            stem, extension = os.path.splitext(name)
+            number = 2
+            while _same_file(f'{stem} {number}{extension}') in taken:
+                number += 1
+            name = f'{stem} {number}{extension}'
+            taken.add(_same_file(name))
+        names.append(name)
+    return names
+
+
+def _own_name(source, profile):
+    return source.name if profile.kind == 'copy' else f'{source.stem}.jpg'
+
+
+def _same_file(name):
+    """The same for names that are one file on macOS or Windows: they ignore the case, and the
+    form in which an accent is written."""
+    return unicodedata.normalize('NFC', name).casefold()
+
+
 def export_photos(paths, photo_folder, output, profile,
                   on_progress=lambda done, total, name: None, should_stop=lambda: False,
-                  crops=None, name=None, at_once=None, brighter=None):
+                  crops=None, name=None, at_once=None, brighter=None, original_names=False):
     """Export `paths`, best photo first, to a new folder in `output`, called `name` or else
     after the photo folder and the profile: `Christmas - WhatsApp HD`. `crops` has the
     crops that the user accepted, {path: its pipeline.Accepted}, and `brighter` the same for
     brighter versions. Exact copies are never cropped or brightened, and the result says so.
+    With `original_names`, the files have the names of the photos, as names_for() says, and the
+    result names each photo that got a number.
 
     A photo gets its final name only once it is complete and checked, and one
     that fails doesn't stop the rest, unless the new folder itself is gone (an
@@ -345,6 +384,7 @@ def export_photos(paths, photo_folder, output, profile,
     folder = _new_folder(output, name or f'{photos} - {profile.name}')
     paths, results, gone = list(map(Path, paths)), {}, threading.Event()
     crops, brighter = dict(crops or {}), dict(brighter or {})
+    names = names_for(paths, profile, original_names)
 
     def export(rank):
         """In a worker thread. Each photo has its own files and its own entry in `results`,
@@ -354,7 +394,7 @@ def export_photos(paths, photo_folder, output, profile,
         elif not should_stop():
             source = paths[rank - 1]
             try:
-                results[rank] = None, _export_one(source, folder, rank, profile,
+                results[rank] = None, _export_one(source, folder, rank, names[rank - 1], profile,
                                                   crops.get(str(source)),
                                                   brighter.get(str(source)))
             except Exception as e:        # each image library raises its own kinds
@@ -382,6 +422,8 @@ def export_photos(paths, photo_folder, output, profile,
             failed.append({'name': photo, 'reason': reason})
         else:
             exported += 1
+            if original_names and names[rank - 1] != _own_name(paths[rank - 1], profile):
+                new_notes = [NOTE_RENAMED.format(name=names[rank - 1]), *new_notes]
             notes += [{'name': photo, 'note': note} for note in new_notes]
     if not exported:
         try:

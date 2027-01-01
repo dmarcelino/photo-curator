@@ -1,4 +1,5 @@
-"""The app's own permanent data: measurements, manual marks and run records.
+"""The app's own permanent data: measurements, manual marks, the photos that the user included or
+removed, and run records.
 
 Everything is in one SQLite file in the data folder. The page and the command
 line can use it at the same time: every photo is a short transaction of its own.
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 FILE_NAME = 'photo-curator.db'
 TIERS = ('sharp', 'soft', 'blurry')
+INCLUDED, REMOVED = CHOICES = ('included', 'removed')      # what the user can decide about a photo
 _WAIT = 10       # seconds, for another program that is writing
 
 
@@ -78,8 +80,16 @@ def _format_4(db):
         stops REAL, dark REAL, light REAL)''')
 
 
+def _format_5(db):
+    # What the user decided about a photo: it is always in the selection, or never. One row per
+    # photo, so a later decision replaces the earlier one.
+    db.execute('''CREATE TABLE decision (
+        photo INTEGER PRIMARY KEY REFERENCES photo (id) ON DELETE CASCADE,
+        choice TEXT NOT NULL CHECK (choice IN ('included', 'removed')))''')
+
+
 # UPGRADES[n] turns format n into n + 1. Never change one that was released.
-UPGRADES = [_format_1, _format_2, _format_3, _format_4]
+UPGRADES = [_format_1, _format_2, _format_3, _format_4, _format_5]
 
 
 def _upgrade(db):
@@ -501,18 +511,51 @@ class Store:
             'SELECT name, tier FROM mark JOIN photo ON photo.id = mark.photo WHERE folder = ?',
             _folder_key(folder))}
 
-    def set_mark(self, path, tier):
+    def _known(self, path):
+        """(folder, name) of the row of the photo at this path, which is added if the store doesn't
+        know the file yet, or None if the photo is gone."""
         path = Path(path)
         where = _folder_key(path.parent), _to_db(path.name)
         if not self._query('SELECT id FROM photo WHERE folder = ? AND name = ?', *where):
-            try:         # the data folder was deleted in the meantime
+            try:         # never measured, or the data folder was deleted in the meantime
                 info = os.stat(path)
                 self.add(Photo(path, info.st_size, info.st_mtime_ns, identity(path)))
             except OSError:
-                return   # the photo is gone too
+                return None
+        return where
+
+    def set_mark(self, path, tier):
+        where = self._known(path)
+        if where:
+            with self._transaction() as db:
+                db.execute('INSERT OR REPLACE INTO mark SELECT id, ? FROM photo '
+                           'WHERE folder = ? AND name = ?', (tier, *where))
+
+    # --------------------------------------------------------------- decisions
+    def decisions(self, folder):
+        """{file name: INCLUDED or REMOVED} of the photos that the user decided about."""
+        return {_from_db(name): choice for name, choice in self._query(
+            'SELECT name, choice FROM decision JOIN photo ON photo.id = decision.photo '
+            'WHERE folder = ?', _folder_key(folder))}
+
+    def set_decision(self, path, choice):
+        """Remember that the user included or removed the photo at this path, in place of what
+        was decided about it before, or with None that nothing is decided about it any more."""
+        where = self._known(path)
+        if where:
+            with self._transaction() as db:
+                if choice is None:
+                    db.execute('DELETE FROM decision WHERE photo IN (SELECT id FROM photo '
+                               'WHERE folder = ? AND name = ?)', where)
+                else:
+                    db.execute('INSERT OR REPLACE INTO decision SELECT id, ? FROM photo '
+                               'WHERE folder = ? AND name = ?', (choice, *where))
+
+    def restore(self, folder):
+        """No photo of this folder is removed any more. Those that are included stay so."""
         with self._transaction() as db:
-            db.execute('INSERT OR REPLACE INTO mark SELECT id, ? FROM photo '
-                       'WHERE folder = ? AND name = ?', (tier, *where))
+            db.execute('DELETE FROM decision WHERE choice = ? AND photo IN '
+                       '(SELECT id FROM photo WHERE folder = ?)', (REMOVED, _folder_key(folder)))
 
     def ignored_faces(self, folder, step, version):
         """{file name: the numbers of its ignored faces}, of the faces that this version

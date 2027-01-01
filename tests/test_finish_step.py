@@ -10,7 +10,7 @@ from helpers import save, scene
 from page_helpers import (choose, crop_marks as marks, names, photo, start, up_to_rank,
                           wait_until_done)
 
-from curator import bodies, faces, images, models
+from curator import bodies, dates, faces, images, models
 from curator.measure import CHANGED
 from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings
 from curator.store import open_store
@@ -98,7 +98,7 @@ def test_known_faces_are_not_looked_for_again(folder, client, model, body_model,
 
 def test_the_selection_stays_the_same(folder, client, held):
     before = up_to_rank(client, folder, topn=3, people_coverage=True)
-    client.post('/api/exclude', json={'path': before['photos'][0]['path']})
+    client.post('/api/decision', json={'path': before['photos'][0]['path'], 'choice': 'removed'})
     before = client.get('/api/progress/rank').json
     client.post('/api/run/finish', json={'folder': str(folder), 'suggest_crops': True})
     reached, go_on = held
@@ -154,13 +154,12 @@ def test_removed_photos_and_the_search(folder, client, model):
     top = names(up_to_rank(client, folder, topn=2))
     start(client, 'finish', folder, suggest_crops=True)
     # Nobody takes the place of a photo removed in Finish, but in Rank the next one does.
-    assert searched(client.post('/api/exclude', json={
-        'path': str(folder / top[0]), 'step': 'finish'}).json)
-    assert searched(client.post('/api/restore', json={'all': True}).json)
-    page = client.post('/api/exclude', json={'path': str(folder / top[0]), 'step': 'rank'}).json
+    assert searched(client.post('/api/decision', json={'path': str(folder / top[0]), 'step': 'finish', 'choice': 'removed'}).json)
+    assert searched(client.post('/api/decision', json={'restore': True}).json)
+    page = client.post('/api/decision', json={'path': str(folder / top[0]), 'step': 'rank', 'choice': 'removed'}).json
     assert not searched(page) and len(page['photos']) == 2 and model.calls == 2
     assert searched(start(client, 'finish', folder)) and model.calls == 3
-    assert searched(client.post('/api/restore', json={'all': True}).json)
+    assert searched(client.post('/api/decision', json={'restore': True}).json)
 
 
 def test_other_weights_and_the_search(folder, client, model):
@@ -477,11 +476,15 @@ def test_a_search_for_an_earlier_ranking(folder, client, held, tmp_path):
 
 @pytest.mark.parametrize('covering', [False, True])
 def test_the_progress_of_rank(folder, client, monkeypatch, covering):
-    """Four photos to score, and with People Coverage twice as many steps for faces."""
+    """Four photos to score, and with People Coverage twice as many steps for faces. Before
+    that it reads when they were taken, which is not part of the progress."""
     said, say = [], web_steps._say
     monkeypatch.setattr(web_steps, '_say', lambda s, text: (
         said.append((s['progress'], text)) if s is app.state['rank'] else None) or say(s, text))
     answer = up_to_rank(client, folder, suggest_crops=True, people_coverage=covering)
+    dates_read, said = said[:4], said[4:]
+    assert all(progress == 0 and text.startswith('Reading when the photos were taken')
+               for progress, text in dates_read)
     steps = [progress for progress, _ in said[:-1]]
     assert steps == ([8, 16, 25, 33, 41, 50, 58, 66, 75, 83, 91, 99] if covering
                      else [25, 50, 75, 100])
@@ -536,7 +539,7 @@ def test_photos_that_people_coverage_does_not_need_again(folder, client, monkeyp
 # --------------------------------------------------------------- removing photos
 
 def remove(client, path, step):
-    return client.post('/api/exclude', json={'path': path, 'step': step}).json
+    return client.post('/api/decision', json={'path': path, 'step': step, 'choice': 'removed'}).json
 
 
 def paths(page):
@@ -560,14 +563,20 @@ def test_only_rank_replaces_a_removed_photo(folder, client, tmp_path, export):
 
     # It stays removed, and only leaves a gap if it would be in the TOP N.
     assert paths(client.post('/api/weights', json={'topn': 4}).json) == best[2:5]
-    page = client.post('/api/restore', json={'all': True}).json
+    page = client.post('/api/decision', json={'restore': True}).json
     assert paths(page) == best[:4] and (page['removed'], page['taken_out']) == (0, 0)
 
 
 def test_rank_again_fills_the_selection(folder, client):
-    top = paths(up_to_rank(client, folder, topn=3))
-    assert len(paths(remove(client, top[0], 'finish'))) == 2
+    """Without the removed photos, which stay removed."""
+    best = paths(up_to_rank(client, folder, topn=5))
+    top = paths(client.post('/api/weights', json={'topn': 3}).json)
+    remove(client, top[1], 'rank')
+    page = remove(client, top[0], 'finish')
+    assert paths(page) == [best[2], best[3]] and (page['removed'], page['taken_out']) == (2, 1)
     page = start(client, 'rank', folder, topn=3)
+    assert paths(page) == best[2:5] and (page['removed'], page['taken_out']) == (2, 0)
+    page = client.post('/api/decision', json={'restore': True}).json
     assert paths(page) == top and page['removed'] == 0
 
 
@@ -582,7 +591,7 @@ def test_who_appears_without_a_photo_removed_in_finish(folder, client):
         lost = after['coverage']['missing']
         assert {m['reason'] for m in lost} <= {'You removed them in Finish'}
         assert after['coverage']['covered'] == seen - len(lost)
-        client.post('/api/restore', json={'all': True})
+        client.post('/api/decision', json={'restore': True})
     for path in paths(page):
         after = remove(client, path, 'finish')
     assert after['photos'] == [] and after['coverage']['covered'] == 0
@@ -625,3 +634,21 @@ def test_the_selection_is_final_before_the_photos_that_are_left_out(folder, clie
     monkeypatch.setattr(web_steps, '_say', stop)
     page = start(client, 'rank', folder)
     assert len(page['photos']) > 0 and page['only_scored'] is None
+
+
+def test_each_photo_says_when_it_was_taken(tmp_path, client, monkeypatch):
+    """For the order by date in Finish. Rank reads the dates when it starts, and no answer
+    afterwards opens a file for them. A photo without a date says so."""
+    folder = tmp_path / 'dated'
+    save(folder / 'late.jpg', scene(1), taken='2024:06:02 09:30:00')
+    save(folder / 'early.jpg', scene(2), taken='2024:06:01 18:05:10')
+    save(folder / 'undated.jpg', scene(3))
+    taken = {'late.jpg': '2024-06-02T09:30:00', 'early.jpg': '2024-06-01T18:05:10',
+             'undated.jpg': None}
+    page = start(client, 'rank', folder)
+    assert {p['name']: p['taken'] for p in page['photos']} == taken
+    monkeypatch.setattr(dates, 'read', None)
+    for answer in (client.get('/api/progress/finish').json, choose(client, topn=2)):
+        assert {p['name']: p['taken'] for p in answer['photos']} == {
+            p['name']: taken[p['name']] for p in answer['photos']}
+    assert [p['rank'] for p in answer['photos']] == [1, 2]

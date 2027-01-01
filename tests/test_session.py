@@ -6,6 +6,7 @@ tests would not notice if web/session.py needed it. What notices that is
 test_only_the_routes_need_flask in test_package.py, which looks in a new process, and
 test_only_the_module_with_the_routes_knows_flask in test_architecture.py, which reads the imports."""
 
+import os
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -89,20 +90,42 @@ def test_rank_says_which_setting_changed_since_dedup(folder, asked):
 def test_what_cull_kept(folder, cull, expected):
     done('cull', folder, **{'sharp_paths': ['c.jpg', 'gone.jpg', 'a.jpg'], **cull})
     analysis = SimpleNamespace(folder=folder, photos=dict.fromkeys(['a.jpg', 'b.jpg', 'c.jpg']))
-    assert session._culled_names(analysis) == expected
+    hands_on = session._culled_with(analysis)
+    assert (hands_on and hands_on(())) == expected
+    if hands_on:                             # for a Dedup, to compare with later
+        assert hands_on.keeps == frozenset(state['cull']['sharp_paths'])
 
 
 def test_what_cull_kept_in_another_folder(folder, tmp_path):
     done('cull', folder, sharp_paths=['a.jpg'])
     analysis = SimpleNamespace(folder=str(tmp_path), photos={'a.jpg': None})
-    assert session._culled_names(analysis) is None
+    assert session._culled_with(analysis) is None
 
 
 @pytest.mark.parametrize('elsewhere', [False, True])
-def test_a_change_in_cull_outdates_the_dedup_of_that_folder(folder, tmp_path, elsewhere):
+def test_a_new_cull_outdates_the_dedup_of_that_folder(folder, tmp_path, elsewhere):
     done('dedup', folder, kept_paths=['a.jpg'])
     session._outdate_dedup(str(tmp_path) if elsewhere else folder)
     assert state['dedup']['outdated'] != elsewhere
+
+
+@pytest.mark.parametrize('now, elsewhere, reason', [
+    (['a.jpg', 'b.jpg'], False, ''),
+    (['b.jpg', 'a.jpg'], False, ''),                        # the order says nothing
+    (['a.jpg'], False, 'Cull changed'),
+    (['a.jpg', 'b.jpg', 'c.jpg'], False, 'Cull changed'),
+    (['a.jpg'], True, ''),                                  # the Cull of another folder
+])
+def test_a_dedup_is_compared_with_what_cull_hands_on_now(folder, tmp_path, now, elsewhere, reason):
+    done('dedup', folder, kept_paths=['a.jpg'], from_cull=frozenset(['a.jpg', 'b.jpg']))
+    done('cull', str(tmp_path) if elsewhere else folder, sharp_paths=now)
+    assert session._changed_since_dedup(folder, defaults()) == reason
+
+
+def test_a_dedup_without_a_cull_is_not_compared_with_one(folder):
+    done('dedup', folder, kept_paths=['a.jpg'])
+    state['cull'].update(place=folder, src_folder=folder, sharp_paths=['b.jpg'])
+    assert session._changed_since_dedup(folder, defaults()) == ''
 
 
 def test_when_finish_can_start(folder, tmp_path):
@@ -120,7 +143,7 @@ def test_when_finish_can_start(folder, tmp_path):
 @pytest.fixture
 def ranked(folder):
     """Four photos: a.jpg is the best one, and d.jpg the one with the best colours."""
-    done('rank', folder, total=4, scores=[
+    done('rank', folder, total=4, photos=dict.fromkeys(f'{name}.jpg' for name in 'abcd'), scores=[
         PhotoScoreV3(name, f'{folder}/{name}', *[score] * 3, color, score)
         for name, score, color in (('c.jpg', 50, 50), ('a.jpg', 90, 40), ('d.jpg', 20, 100),
                                    ('b.jpg', 70, 60))])
@@ -129,6 +152,11 @@ def ranked(folder):
 
 def shown():
     return [photo['name'] for photo in session.ranking()['photos']]
+
+
+def decided(folder, **choices):
+    """What the user decided about the photos of a folder, each by its name without `.jpg`."""
+    state['decided'][str(folder)] = {f'{name}.jpg': choice for name, choice in choices.items()}
 
 
 def choose(**settings):
@@ -151,17 +179,37 @@ def test_the_weights_decide(ranked):
 def test_a_photo_removed_in_rank_and_one_in_finish(ranked):
     """In Rank, the next photo takes its place. In Finish, nothing does."""
     choose(top=2)
-    state['excluded'].add(f'{ranked}/a.jpg')
+    decided(ranked, a='removed')
     assert shown() == ['b.jpg', 'c.jpg']
-    state['taken_out'].add(f'{ranked}/b.jpg')
+    decided(ranked, a='removed', b='removed')
+    state['taken_out'] = frozenset({f'{ranked}/b.jpg'})
     assert shown() == ['c.jpg']
     answer = session.ranking()
     assert (answer['removed'], answer['taken_out']) == (2, 1)
+    assert answer['decisions'] == {'included': [], 'removed': [
+        os.path.join(ranked, 'a.jpg'), os.path.join(ranked, 'b.jpg')]}   # as the system writes them
+    # One that is gone from the folder can't be restored, so it isn't counted.
+    decided(ranked, a='removed', b='removed', gone='removed')
+    assert session.ranking()['removed'] == 2
+    decided(ranked, a='removed', b='removed')
+    # A gap is only left by a photo that is still removed.
+    decided(ranked, a='removed')
+    assert shown() == ['b.jpg', 'c.jpg'] and session.ranking()['taken_out'] == 0
+
+
+def test_included_photos_take_their_places(ranked):
+    choose(top=2)
+    decided(ranked, d='included')
+    assert shown() == ['a.jpg', 'd.jpg'] and session.ranking()['only_included'] is None
+    decided(ranked, b='included', c='included', d='included')
+    assert shown() == ['b.jpg', 'c.jpg', 'd.jpg'] and session.ranking()['only_included'] == 3
+    decided(ranked, b='included', c='included', d='removed')
+    assert shown() == ['b.jpg', 'c.jpg'] and session.ranking()['only_included'] is None
 
 
 def test_an_export_has_the_photos_that_are_shown(ranked):
     choose(top=2)
-    state['excluded'].add(f'{ranked}/a.jpg')
+    decided(ranked, a='removed')
     folder, paths, crops, brighter = session.to_export(3)
     assert (folder, paths) == (ranked, [f'{ranked}/{name}' for name in ('b.jpg', 'c.jpg', 'd.jpg')])
     assert not crops and not brighter

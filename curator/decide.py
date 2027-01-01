@@ -58,6 +58,12 @@ def tiers(values, settings, marks):
             for name, v in values.items()}
 
 
+def kept(tiers, included=()):
+    """The names of the photos that Cull hands on, in their order: those that are not blurry, and
+    those that the user included. `tiers` is {name: tier}."""
+    return [name for name, tier in tiers.items() if tier != 'blurry' or name in included]
+
+
 # --------------------------------------------------------------------------- #
 #  Which photos can be selected
 # --------------------------------------------------------------------------- #
@@ -71,12 +77,13 @@ def without_other_types(names, settings):
     return kept, reasons, pairs
 
 
-def left_out(names, can_be_selected, marks, settings, ranked=()):
-    """The names of the photos that the user left out: marked blurry by hand, or not
-    of the chosen file type or RAW+JPG setting. So not those that only Cull calls
-    blurry. Of a pair, the half that was `ranked` or else `can_be_selected` stays,
+def left_out(names, can_be_selected, marks, settings, ranked=(), included=()):
+    """The names of the photos that the user left out: marked blurry by hand, unless they are
+    `included`, or not of the chosen file type or RAW+JPG setting. So not those that only Cull
+    calls blurry. Of a pair, the half that was `ranked` or else `can_be_selected` stays,
     whatever the setting, which can be newer than the last Dedup."""
-    everything, names = names, [name for name in names if marks.get(name) != 'blurry']
+    everything, names = names, [name for name in names
+                                if marks.get(name) != 'blurry' or name in included]
     ranked = set(names).intersection(ranked)
     halves = {_other_half(name) for name in ranked}
     first = ranked.union(name for name in can_be_selected if _half(name) not in halves)
@@ -110,12 +117,33 @@ def ranked(scores, weights):
     return sorted(scores, key=lambda s: weighted_overall(s, weights), reverse=True)
 
 
+def with_places(best_first, top, is_fixed):
+    """Those that get one of `top` places, in their order: all for which `is_fixed` says so, and
+    the first of the others for the places that are left. So more than `top` if more are fixed."""
+    left = top - sum(map(is_fixed, best_first))
+    selection = []
+    for item in best_first:
+        if is_fixed(item):
+            selection.append(item)
+        elif left > 0:
+            selection.append(item)
+            left -= 1
+    return selection
+
+
+def chosen(scores, weights, top, included=()):
+    """The standard selection, best first: the scores of the `included` photos, and the best
+    of the others for the places that are left. With `top` or more included photos, only those."""
+    return with_places(ranked(scores, weights), top, lambda s: s.filename in included)
+
+
 REASONS = ('selected', 'blurry', 'similar', 'other type', 'other date', 'pair', 'below top',
-           'made room', 'unreadable')
+           'made room', 'unreadable', 'removed')
 
 FOR_COVERAGE = 'so that everyone appears'
 WITH_BLURRED_FACE = 'so that everyone appears, although the face is blurred'
 WITHOUT_DATE = 'no date was found in the photo'
+INCLUDED = 'you included it'
 
 
 @dataclass
@@ -130,7 +158,8 @@ class Decision:
     represented_by: Optional[str] = None      # for `similar`, and `made room` if there is one
 
 
-def select(names, reasons, problems, best_of, scores, settings, coverage=None, outside=()):
+def select(names, reasons, problems, best_of, scores, settings, coverage=None, outside=(),
+           included=(), removed=()):
     """A Decision for each of `names`.
 
     reasons   {name: `blurry`, `other type` or `pair`}
@@ -138,13 +167,15 @@ def select(names, reasons, problems, best_of, scores, settings, coverage=None, o
     best_of   {name: the photo that represents its group}
     scores    the scores of the photos that can be selected
     coverage  the selection with People Coverage, instead of the standard one
-    outside   {name: when it was taken, or None} of the photos outside the date range"""
-    chosen = coverage.selected if coverage else [
-        s.filename for s in ranked(scores, settings.weights)[:settings.top]]
-    selected = {name: rank for rank, name in enumerate(chosen, 1)}
+    outside   {name: when it was taken, or None} of the photos outside the date range
+    included  the names of the photos that the user included
+    removed   and of those that the user removed, which are never selected"""
+    picked = coverage.selected if coverage else [s.filename for s in chosen(
+        [s for s in scores if s.filename not in removed], settings.weights, settings.top, included)]
+    selected = {name: rank for rank, name in enumerate(picked, 1)}
     # People Coverage can choose another photo of a group, or a second one.
     representing = {}
-    for name in chosen:
+    for name in picked:
         representing.setdefault(best_of.get(name, name), name)
 
     def decide(name):
@@ -152,11 +183,14 @@ def select(names, reasons, problems, best_of, scores, settings, coverage=None, o
             return Decision(name, 'other date', '' if outside[name] else WITHOUT_DATE)
         group = best_of.get(name, name)
         if name in selected:
-            return Decision(name, 'selected', _detail(name, coverage), rank=selected[name])
+            return Decision(name, 'selected', _detail(name, coverage, included),
+                            rank=selected[name])
         if coverage and name in coverage.made_room:
             return Decision(name, 'made room', represented_by=representing.get(group))
         if name in problems:
             return Decision(name, 'unreadable', problems[name])
+        if name in removed:
+            return Decision(name, 'removed')
         if name in reasons:
             return Decision(name, reasons[name])
         if representing.get(group, group) != name:
@@ -165,7 +199,9 @@ def select(names, reasons, problems, best_of, scores, settings, coverage=None, o
     return [decide(name) for name in names]
 
 
-def _detail(name, coverage):
+def _detail(name, coverage, included):
+    if name in included:
+        return INCLUDED
     if not coverage or name not in coverage.chosen:
         return ''
     return WITH_BLURRED_FACE if name in coverage.blurred else FOR_COVERAGE

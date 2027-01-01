@@ -1,5 +1,7 @@
 """Photos made in code, and small utilities shared by the tests."""
 
+import functools
+import hashlib
 import io
 import os
 import shutil
@@ -17,6 +19,12 @@ OLD_SIG_CACHE = '.dedup_sig_cache.json'   # earlier versions left this in the ph
 
 def scene(seed, size=(800, 600)):
     """A detailed, sharp picture. Each seed gives a different scene."""
+    return _scene(seed, tuple(size)).copy()
+
+
+# Drawn once per process: many tests ask for the same scenes.
+@functools.lru_cache(maxsize=None)
+def _scene(seed, size):
     rng = np.random.default_rng(seed)
     layout = rng.integers(0, 255, (6, 8, 3), dtype=np.uint8)
     img = Image.fromarray(layout).resize(size, Image.Resampling.BICUBIC)
@@ -53,6 +61,12 @@ img.save(sys.argv[1], format='HEIF', quality=95, exif=img.getexif().tobytes())
 """
 
 
+# What a photo was saved as, by everything that decides it. Many tests save the same photos, and
+# encoding one, above all as HEIC, takes longer than writing the bytes again.
+_saved = {}
+_LARGEST_KEPT = 4_000_000     # pixels. A larger photo is encoded each time: that keeps the memory small.
+
+
 def save(path, img, taken=None, exif=None):
     """Save a photo. `taken` ('2024:06:01 12:00:00') sets both EXIF dates, the
     way a camera does."""
@@ -62,6 +76,19 @@ def save(path, img, taken=None, exif=None):
         exif = Image.Exif() if exif is None else exif
         exif[0x0132] = taken                      # DateTime
         exif.get_ifd(0x8769)[0x9003] = taken      # DateTimeOriginal
+    if img.width * img.height > _LARGEST_KEPT:
+        return _encode(path, img, exif)
+    key = (path.suffix.lower(), img.mode, img.size, hashlib.sha1(img.tobytes()).digest(),
+           repr(img.getpalette()), repr(sorted(img.info.items())),
+           None if exif is None else exif.tobytes())
+    if key not in _saved:
+        _saved[key] = _encode(path, img, exif).read_bytes()
+    else:
+        path.write_bytes(_saved[key])
+    return path
+
+
+def _encode(path, img, exif):
     options = {} if exif is None else {'exif': exif}
     if path.suffix.lower() in ('.heic', '.heif', '.hif'):
         png = io.BytesIO()

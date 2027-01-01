@@ -236,7 +236,7 @@ def test_asking_changes_nothing(folder, client, app):
     start(client, 'rank', folder)
     ranked = client.get('/api/progress/rank').json
     for name, step in (('0.png', 'rank'), ('1.png', 'finish')):
-        client.post('/api/exclude', json={'path': str(folder / name), 'step': step})
+        client.post('/api/decision', json={'path': str(folder / name), 'step': step, 'choice': 'removed'})
     before = copy.deepcopy(app.state)
     assert held(client) == held(client) == held(client)
     assert app.state == before

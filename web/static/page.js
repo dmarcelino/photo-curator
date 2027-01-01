@@ -39,7 +39,7 @@ function keepAsking(once,each,lost,failed=0){
     else lost();});
 }
 let folder=null, photos=[], lbList=[], lbIndex=0, currentStep='cull';
-let lastRankSig='', lastStep=null, weightTimer=null, removedCount=0;
+let lastRankSig='', lastStep=null, weightTimer=null;
 const CATS=[['aesthetic','Aesthetic'],['composition','Composition'],['technical','Technical'],['sharpness','Sharpness'],['color','Color']];
 const catColor=(i,n)=>`hsl(${Math.round(i*360/(n||CATS.length))},80%,62%)`;
 const CATCOLORS=CATS.map((_,i)=>catColor(i,CATS.length));
@@ -530,6 +530,27 @@ let cullFilter='all', lastFmtSig='';
 /* Whether the page has all photos of the chosen folder, and so knows which file types there are. */
 const knowsTypes=()=>culledAll&&!!folder&&folder===culledFolder;
 const fmtSig=()=>[knowsTypes(),...new Set(photos.map(p=>p.raw?p.fmt||'RAW':p.heic?'HEIC':'').sort())].join();
+/* The order of the photos that Finish shows, and of the faces of a person in People. Exactly one
+   is selected. It only changes what is shown: the ranks and an export stay the same. The browser
+   remembers both, like the profile of the export. */
+const ORDERS=[['rank','By rank','The best photos first'],['date','By date','In the order in which the photos were taken']];
+const rememberedOrder=key=>remembered(key)==='date'?'date':'rank';
+let finishOrder=rememberedOrder('finishOrder'), peopleOrder=rememberedOrder('peopleOrder');
+function orderChips(selected,ranked=true){
+  return ORDERS.map(([k,label,title])=>{const off=k==='rank'&&!ranked;
+    return `<button class="chip${k===selected?' active':''}" data-order="${k}" aria-pressed="${k===selected}"`
+      +` title="${off?'Rank this folder first':title}"${off?' disabled':''}>${label}</button>`;}).join('');
+}
+const byDate=(a,b)=>(!a.taken)-(!b.taken)||(a.taken<b.taken?-1:a.taken>b.taken?1:0)||a.rank-b.rank;
+/* A list of photos of the ranking that nothing else uses, in the order that the step shows. */
+const inShownOrder=list=>currentStep==='finish'&&finishOrder==='date'?list.sort(byDate):list;
+/* People: the app says which order it used, and whether the folder is ranked. */
+function showPeopleOrder(d){
+  const bar=document.getElementById('filterBar');
+  bar.innerHTML=orderChips(d.order,d.ranked);bar.style.display='flex';
+  bar.querySelectorAll('.chip[data-order]').forEach(c=>c.onclick=()=>{peopleOrder=c.dataset.order;
+    remember('peopleOrder',peopleOrder);loadPeople();});
+}
 function setupFilterBar(){
   const bar=document.getElementById('filterBar');
   if(currentStep==='cull'){
@@ -559,8 +580,14 @@ function setupFilterBar(){
   }
   // In Finish, renderRanking() shows them together with the photos. Each one is a switch.
   bar.innerHTML=currentStep!=='finish'?'':Object.entries(SUGGESTED).map(([kind,{label}])=>
-    `<button class="chip${finishFilter.has(kind)?' active':''}" data-kind="${kind}" aria-pressed="${finishFilter.has(kind)}">${label}</button>`).join('');
-  bar.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{
+    `<button class="chip${finishFilter.has(kind)?' active':''}" data-kind="${kind}" aria-pressed="${finishFilter.has(kind)}">${label}</button>`).join('')
+    +'<span class="chip-sep"></span>'+orderChips(finishOrder);
+  bar.querySelectorAll('.chip[data-order]').forEach(c=>c.onclick=()=>{finishOrder=c.dataset.order;
+    remember('finishOrder',finishOrder);
+    bar.querySelectorAll('.chip[data-order]').forEach(x=>{const on=x.dataset.order===finishOrder;
+      x.classList.toggle('active',on);x.setAttribute('aria-pressed',on);});
+    renderRank(ranked);});
+  bar.querySelectorAll('.chip[data-kind]').forEach(c=>c.onclick=()=>{
     const kind=c.dataset.kind,on=!finishFilter.has(kind);
     if(on)finishFilter.add(kind);else finishFilter.delete(kind);
     c.classList.toggle('active',on);c.setAttribute('aria-pressed',on);
@@ -622,6 +649,7 @@ function showRunning(step,f){
     gPage=0;lastGallerySig='';document.getElementById('pager').style.display='none';
     peopleShown=false;
     clearRanking();
+    if(step==='people')document.getElementById('filterBar').style.display='none';   // its faces are gone
     if(step==='people')peopleFolder=null;else rankedFolder=null;
     if(step==='cull')culledFolder=null;
     selectRequest++;                       // an answer about the last ranking is outdated
@@ -792,6 +820,7 @@ function poll(step,joined){
     if('soft'in st)document.getElementById('sSoft').textContent=st.soft;
     if('groups'in st)document.getElementById('sGroups').textContent=st.groups;
     if('faces'in st)document.getElementById('sFaces').textContent=st.faces;
+    takeDecisions(step,d);
     if(step==='people'){if(!d.running&&!(joined&&folder!==runFolder))loadPeople();}
     else if(showsRanking(step))renderRanking(d);
     else if(step==='cull'){
@@ -878,9 +907,28 @@ function dedupCard(p){
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
     <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span></div><div class="photo-score" style="font-weight:500;opacity:.75">${g>1?((g-1)+' similar set aside'):'Original'}</div></div></div>`;
 }
+/* ---- included photos ---- */
+/* The paths of the photos that the user included, for the folder of each step's results, as its
+   last answer had them. Rank and Finish show the same ranking. */
+const includedOf={cull:new Set(),dedup:new Set(),rank:new Set(),people:new Set()};
+const decidedIn=step=>includedOf[step==='finish'?'rank':step];
+const isIncluded=path=>decidedIn(currentStep).has(path);
+function takeDecisions(step,d){if(d&&d.decisions)includedOf[step==='finish'?'rank':step]=new Set(d.decisions.included);}
+/* The cards of the step that is shown say which photos are included. The galleries keep their
+   cards when nothing else changed, so this goes over them after each one is drawn. */
+function markIncluded(){
+  const mine=decidedIn(currentStep);
+  document.querySelectorAll('#gallery .photo-card').forEach(card=>{
+    const on=mine.has(card.dataset.path);let mark=card.querySelector('.mine');
+    card.classList.toggle('included',on);
+    if(on&&!mark){mark=document.createElement('div');mark.className='mine';mark.textContent='★ Included';
+      mark.title='You included this photo: it is always selected';card.appendChild(mark);}
+    else if(!on&&mark)mark.remove();});
+}
 let lastGallerySig='', gPage=0, gItems=[];
 const PAGE_SIZE=400;
-function renderGallery(items){   /* dedup: paginated + reconciling (order-stable) */
+function renderGallery(items){drawGallery(items);markIncluded();}
+function drawGallery(items){   /* dedup: paginated + reconciling (order-stable) */
   gItems=items;photos=items;const g=document.getElementById('gallery');
   if(lastStep!==currentStep){g.innerHTML='';lastGallerySig='';lastStep=currentStep;gPage=0;}
   if(!items.length){g.innerHTML=EMPTY;lastGallerySig='';updatePager();document.getElementById('sShowing').textContent=0;return;}
@@ -952,15 +1000,16 @@ function rankCard(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
 const NOT_SHOWN=()=>`No photo here has the label ${[...finishFilter].map(kind=>`“${SUGGESTED[kind].label}”`).join(' or ')}. `
   +`Switch the filter${finishFilter.size>1?'s':''} off to see all photos.`;
 let rankView=[];                           // the photos of the TOP N that are shown
-function renderRank(items){
-  photos=items;rankView=items.filter(isShown);const g=document.getElementById('gallery');
+function renderRank(items){drawRank(items);markIncluded();}
+function drawRank(items){
+  photos=items;rankView=inShownOrder(items.filter(isShown));const g=document.getElementById('gallery');
   if(lastStep!==currentStep){g.innerHTML='';lastRankSig='';lastStep=currentStep;}
   const filtered=currentStep==='finish'&&finishFilter.size&&items.length;
   document.getElementById('sShowing').textContent=filtered?`${rankView.length} of ${items.length}`:items.length;
   if(!rankView.length){
     g.innerHTML=EMPTY;lastRankSig='';
-    if(filtered||removedCount)g.querySelector('.empty div:last-child').textContent=filtered?NOT_SHOWN()
-      :'You removed all of these photos. “Restore all” brings them back.';
+    if(filtered||allRemoved)g.querySelector('.empty div:last-child').textContent=filtered?NOT_SHOWN()
+      :'You removed all of these photos. “restore all” in the sidebar brings them back.';
     return;}
   const sig=rankView.map(p=>p.rank+':'+p.path+':'+p.score+':'+COVER_LABEL(p)+':'+CROP_LABEL(p)+':'+LIGHT_LABEL(p)+':'+RANK_THUMB(p)).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
   const emp=g.querySelector('.empty');if(emp)emp.remove();
@@ -980,13 +1029,24 @@ function renderRank(items){
   Object.values(existing).forEach(n=>n.remove());g.appendChild(frag);
 }
 let ranked=[];                             // the ranking that is shown, if any
+let allRemoved=false;                      // nothing is selected because the user removed it
+/* The included photos that a filter of the user leaves out: the first three, each with the reason. */
+function notSelected(out){
+  if(!out.length)return '';
+  const more=out.length-3;
+  return `⚠️ Included, but not selected: ${out.slice(0,3).map(p=>`${p.name} (${p.reason})`).join(', ')}${more>0?` and ${more} more`:''}. `;
+}
 function renderRanking(d){
+  takeDecisions('rank',d);
   if(!showsRanking(currentStep))return;    // the user has opened another step since
-  ranked=d.photos;setRemoved(d.removed,d.taken_out);renderRank(ranked);
+  ranked=d.photos;allRemoved=!!d.all_removed;setRemoved(d.removed,d.taken_out);renderRank(ranked);
   if(currentStep==='finish')document.getElementById('filterBar').style.display=ranked.length||d.removed?'flex':'none';
   const again=currentStep==='rank'?'Press Start':'Run Rank again',part=d.only_scored;
   document.getElementById('cullChanged').textContent=(part?`⚠️ Only ${part.scored} of ${part.total} photos were scored, so better ones can be missing from this TOP N. ${again} to score the others. `:'')
     +(d.cull_changed?`⚠️ You changed in Cull which photos are kept, so this TOP N can be out of date. ${again} to update it. `:'')
+    +(d.included_changed?`⚠️ You changed which photos are included, so this TOP N can be out of date. ${again} to update it. `:'')
+    +notSelected(d.included_out||[])
+    +(d.only_included?`★ You included ${d.only_included} photos, which is more than TOP ${topn}: all of them are selected, and no others. `:'')
     +(d.without_dedup?`⚠️ ${d.without_dedup}, so this TOP N can have duplicates. Run Dedup and then Rank again to leave them out.`:'');
   renderAppear(d.coverage);renderSuggestions(d);showNotApplied();showExportControls();
 }
@@ -1080,9 +1140,9 @@ function deleteFaces(){
 }
 function loadPeople(){
   const n=++peopleRequest;
-  fetch('/api/people?alike='+alike).then(r=>r.json()).then(d=>{
+  fetch('/api/people?alike='+alike+'&order='+peopleOrder).then(r=>r.json()).then(d=>{
     if(n!==peopleRequest||currentStep!=='people'||isRunning)return;   // outdated
-    if(d.error)toast(d.error,'bad');else renderPeople(d);});
+    if(d.error)toast(d.error,'bad');else{takeDecisions('people',d);renderPeople(d);}});
 }
 // Rows are one line high. Those that don't fit get a button that shows all faces, because
 // not every mouse can scroll sideways.
@@ -1123,7 +1183,9 @@ function renderPeople(d){
   const open=new Set([...g.querySelectorAll('.person.open .face')].map(b=>b.dataset.src));
   document.getElementById('sPeople').textContent=d.people.length;
   if(!d.people.length&&!d.ignored.length&&!d.partly.length&&!d.small.length){
+    document.getElementById('filterBar').style.display='none';
     g.innerHTML='<div class="empty"><div class="icon">👥</div><div>No faces found</div></div>';return;}
+  showPeopleOrder(d);
   const add=(parent,tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;
     if(text!=null)e.textContent=text;parent.appendChild(e);return e;};
   // Faces that are already on the page move to their new place without loading again.
@@ -1179,7 +1241,8 @@ function cullCardHtml(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
     <button class="badge ${p.badgeType} badge-tier" data-path="${path}" data-tier="${p.tier}" title="Click to change: Sharp → Soft → Blurry">⇄ ${p.badge}</button>
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
     <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span><span class="ftype${p.raw?'':(p.heic?' heic':' jpg')}">${p.fmt||(p.raw?'RAW':p.heic?'HEIC':'JPG')}</span></div><div class="photo-score">${p.score}</div></div></div>`;}
-function renderCullStep(items){
+function renderCullStep(items){drawCullStep(items);markIncluded();}
+function drawCullStep(items){
   photos=items;
   // Rebuild the type chips if a new format appeared during the run, and when all photos are known.
   if(fmtSig()!==lastFmtSig)setupFilterBar();
@@ -1216,20 +1279,32 @@ function cullSetTier(path,tier){
 }
 
 /* ---- remove / restore (rank and finish) ---- */
-function setRemoved(n,inFinish=0){removedCount=n;document.getElementById('removedN').textContent=n;
+function setRemoved(n,inFinish=0){document.getElementById('removedN').textContent=n;
   document.getElementById('takenOut').textContent=inFinish?` (${inFinish} in Finish, not replaced)`:'';
-  document.getElementById('removedBox').style.display=n>0?'block':'none';
-  document.getElementById('lbRestore').style.display=(n>0&&showsRanking(currentStep))?'inline-block':'none';}
-/* Resolves to whether the app has it. */
-function changeRemoved(address,body){
-  return ask(address,{body,failure:NOT_SAVED}).then(({d})=>{
+  document.getElementById('removedBox').style.display=n>0?'block':'none';}
+/* What the user decides about a photo is saved for its folder. The answer is the ranking, which
+   follows at once. Resolves to whether the app has it. */
+function changeDecision(body){
+  return ask('/api/decision',{body,failure:NOT_SAVED}).then(({d})=>{
     if(d.error){toast(d.error,'bad');return false;}
-    renderRanking(d);return true;});
+    if(body.path)Object.values(includedOf).forEach(mine=>{   // every step that has the photo shows it
+      if(body.choice==='included')mine.add(body.path);else mine.delete(body.path);});
+    renderRanking(d);
+    if(!showsRanking(currentStep))markIncluded();
+    return true;});
 }
-function removePhoto(path){return changeRemoved('/api/exclude',{path,step:currentStep});}
-function restoreAll(syncLb){changeRemoved('/api/restore',{all:true}).then(saved=>{
-  if(saved&&syncLb&&document.getElementById('lightbox').classList.contains('open'))lbRefresh();});}
-document.getElementById('restoreAll').onclick=()=>restoreAll(false);
+function removePhoto(path){return changeDecision({path,choice:'removed',step:currentStep});}
+function restoreAll(){changeDecision({restore:true});}
+/* Include a photo, or no longer. Dedup then keeps another photo of its group, which it says. */
+function includePhoto(path,on){
+  const step=currentStep;
+  return changeDecision({path,choice:on?'included':null,step}).then(async saved=>{
+    if(saved&&step==='dedup'&&!isRunning){
+      const {d}=await ask('/api/progress/dedup');
+      if(currentStep==='dedup'&&d.photos){takeDecisions('dedup',d);renderGallery(d.photos);}}
+    return saved;});
+}
+document.getElementById('restoreAll').onclick=restoreAll;
 
 /* ---- gallery clicks ---- */
 document.getElementById('gallery').addEventListener('click',e=>{
@@ -1246,7 +1321,7 @@ let lbSkip=new Set();                      // those whose brightness was decided
 let lbPart='crop';                         // which kind is compared, if the photo has both
 let lbHad=new Set();                       // those it has had: they stay, whatever is decided
 let lbGone=null;                           // the photo removed here, until the user goes on
-const lbPhotos=()=>photos.filter(p=>lbHad.has(p.path)||isShown(p)&&(!lbReview||improvable(p)));
+const lbPhotos=()=>inShownOrder(photos.filter(p=>lbHad.has(p.path)||isShown(p)&&(!lbReview||improvable(p))));
 /* The kinds of improvements of a photo. That of the filter comes first if only one is on. */
 const lbParts=p=>{
   const parts=currentStep==='finish'&&p?[p.crops&&'crop',p.brighter&&'light'].filter(Boolean):[];
@@ -1307,9 +1382,12 @@ function showLb(){
     ? ((p.group>1)?('   ·   Best of '+p.group+' ('+(p.group-1)+' set aside)'):'   ·   Original')
     : (p.score!=null&&currentStep!=='finish'?'   ·   '+p.score:'');
   document.getElementById('lbCount').textContent=(lbIndex+1)+' / '+lbList.length+extra;
-  const rm=document.getElementById('lbRemove'),rs=document.getElementById('lbRestore'),tg=document.getElementById('lbToggle');
+  const rm=document.getElementById('lbRemove'),tg=document.getElementById('lbToggle');
+  const inc=document.getElementById('lbInclude'),mine=isIncluded(p.path);
+  inc.textContent=mine?'★ Included':'☆ Include';inc.setAttribute('aria-pressed',mine);inc.classList.toggle('on',mine);
+  inc.title=mine?'You included this photo: it is always selected. Press to let Photo Curator decide again (I)'
+    :'Always select this photo, also if it is blurry, similar to another one or scores low (I)';
   rm.style.display=(showsRanking(currentStep)&&p.rank!=null)?'inline-block':'none';
-  rs.style.display=(showsRanking(currentStep)&&removedCount>0)?'inline-block':'none';
   tg.style.display=currentStep==='cull'?'inline-block':'none';
   if(currentStep==='cull')tg.textContent='⇄ '+(TIER_NAME[p.tier]||'Sharp')+' → '+(TIER_NAME[NEXT_TIER[p.tier||'sharp']]);
   const side=document.getElementById('lbSide');
@@ -1533,8 +1611,12 @@ function lbRemoveCurrent(){const p=lbList[lbIndex];if(!p||p.rank==null)return;  
   lbGone=lbGone||p.path;
   removePhoto(p.path).then(saved=>{
     if(saved)lbRefresh();else if(lbGone===p.path)lbGone=null;});}
+function lbIncludeCurrent(){const p=lbList[lbIndex];if(!p)return;
+  includePhoto(p.path,!isIncluded(p.path)).then(saved=>{
+    if(!saved||!document.getElementById('lightbox').classList.contains('open'))return;
+    if(showsRanking(currentStep))lbRefresh();else showLb();});}
+document.getElementById('lbInclude').onclick=lbIncludeCurrent;
 document.getElementById('lbRemove').onclick=lbRemoveCurrent;
-document.getElementById('lbRestore').onclick=()=>restoreAll(true);
 document.getElementById('lbToggle').onclick=()=>{const p=lbList[lbIndex];if(!p)return;
   const next=NEXT_TIER[p.tier||'sharp'];
   cullSetTier(p.path,next).then(saved=>{if(saved){p.tier=next;showLb();}});};
@@ -1543,11 +1625,12 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape')closeLb();
   if(e.key==='ArrowLeft')document.getElementById('lbPrev').click();
   if(e.key==='ArrowRight')document.getElementById('lbNext').click();
+  if((e.key==='i'||e.key==='I')&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();lbIncludeCurrent();}
   if(showsRanking(currentStep)&&(e.key==='x'||e.key==='X'||e.key==='Delete'||e.key==='Backspace')){e.preventDefault();lbRemoveCurrent();}});
 
 /* export: runs in the background on the server, next to any other step */
 const exportBtn=document.getElementById('exportBtn'), exportProfile=document.getElementById('exportProfile'),
-  exportOutput=document.getElementById('exportOutput');
+  exportOutput=document.getElementById('exportOutput'), exportNames=document.getElementById('exportOriginalNames');
 let exporting=false;
 exportOutput.placeholder=DOWNLOADS;
 /* Without a chosen folder, the app makes one in the downloads. It has the date by then. */
@@ -1577,6 +1660,14 @@ exportProfile.innerHTML=PROFILES.map(p=>`<option value="${esc(p.id)}">${esc(p.na
 if(PROFILES.some(p=>p.id===remembered('exportProfile')))exportProfile.value=remembered('exportProfile');
 exportOutput.value=remembered('exportOutput');
 exportProfile.onchange=showProfile;showProfile();
+/* With the rank in front, the files sort from the best photo to the worst. */
+function showExportNames(){
+  document.getElementById('exportNamesHelp').textContent=exportNames.checked
+    ?'The files have the names of the photos, so they no longer sort from best to worst. If two would get the same name, the second one gets a number.'
+    :'The files get their rank in front, such as 001_name.jpg, so they sort from best to worst.';
+}
+exportNames.checked=remembered('exportOriginalNames')==='yes';
+exportNames.onchange=showExportNames;showExportNames();
 /* They belong to Finish, and the button needs photos too. While an export runs, its progress and
    the button that stops it are in every step. */
 function showExportControls(){
@@ -1596,11 +1687,11 @@ exportBtn.onclick=()=>{
     ask('/api/stop/export',{body:null,failure:"The export couldn't be stopped. Is Photo Curator still running?"}).then(({d})=>{
       if(d.error){toast(d.error,'bad');exportBtn.disabled=false;showExportControls();}});   // it goes on
     return;}
-  const profile=exportProfile.value, output=exportOutput.value.trim();
+  const profile=exportProfile.value, output=exportOutput.value.trim(), original_names=exportNames.checked;
   exportBtn.disabled=true;
   // First what was changed just now, so that the export has the photos on the page.
   (weightTimer?selectAgain(true):selecting.then(ok=>ok||selectAgain(true))).then(ok=>ok?ask('/api/export',{
-    body:{profile,output,topn},
+    body:{profile,output,topn,original_names},
     failure:"The export couldn't be started. Is Photo Curator still running?"}):null).then(answer=>{
       exportBtn.disabled=false;
       if(!answer)return;                   // the reason was already shown
@@ -1613,6 +1704,7 @@ exportBtn.onclick=()=>{
           :`. Choose another one, or leave it empty for ${DOWNLOADS}.`),'bad');return;}
       if(d.error){toast(d.error,'bad');return;}
       remember('exportProfile',profile);remember('exportOutput',output);
+      remember('exportOriginalNames',original_names?'yes':'');
       followExport();});
 };
 function followExport(){
