@@ -470,6 +470,26 @@ def ranking():
                 **suggestions([p['name'] for p in photos], settings)}
 
 
+def remove_photo(path, in_finish):
+    """Remove a photo from the selection. In Rank, which is about the best N photos, the next one
+    takes its place. In Finish, the others stay as they are, and there is one less. Returns the
+    answer."""
+    if path:
+        state['taken_out' if in_finish else 'excluded'].add(path)
+    return {'ok': True, **ranking()}
+
+
+def restore_photos(path=None, everything=False):
+    """Put a removed photo back into the selection, or all of them. Returns the answer."""
+    if everything:
+        state['excluded'].clear()
+        state['taken_out'].clear()
+    elif path:
+        state['excluded'].discard(path)
+        state['taken_out'].discard(path)
+    return {'ok': True, **ranking()}
+
+
 def to_export(topn):
     """(the folder that was ranked, the paths of its TOP N, the crops to apply, and the brighter
     versions to apply)."""

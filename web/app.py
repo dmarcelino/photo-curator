@@ -529,24 +529,15 @@ def api_weights():
 
 @app.route('/api/exclude', methods=['POST'])
 def api_exclude():
-    """Remove a photo from the selection. In Rank, which is about the best N photos, the next
-    one takes its place. In Finish, the others stay as they are, and there is one less."""
+    """Remove a photo from the selection, in Rank or in Finish."""
     data = request.get_json() or {}
-    if data.get('path'):
-        state['taken_out' if data.get('step') == 'finish' else 'excluded'].add(data['path'])
-    return jsonify({'ok': True, **session.ranking()})
+    return jsonify(session.remove_photo(data.get('path'), data.get('step') == 'finish'))
 
 
 @app.route('/api/restore', methods=['POST'])
 def api_restore():
     data = request.get_json() or {}
-    if data.get('all'):
-        state['excluded'].clear()
-        state['taken_out'].clear()
-    elif data.get('path'):
-        state['excluded'].discard(data['path'])
-        state['taken_out'].discard(data['path'])
-    return jsonify({'ok': True, **session.ranking()})
+    return jsonify(session.restore_photos(data.get('path'), data.get('all')))
 
 
 @app.route('/api/toggle-status', methods=['POST'])
