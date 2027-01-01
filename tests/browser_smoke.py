@@ -40,6 +40,7 @@ SECONDS = 30                                 # for each thing to happen. Nothing
 FAILURE = 'This failure was made by the test'
 NO_ANSWER = 'net::ERR_FAILED'                # what the browser says after route.abort()
 CUT_OFF = 'net::ERR_ABORTED'                 # and if the page or a reload ends a request
+SMALL_PICTURE = re.compile(r'/api/thumb\?')
 ELSEWHERE = re.compile(r'\w+://(?!127\.0\.0\.1[:/])')      # an address on another computer
 
 # A message disappears after some seconds. This remembers all of them.
@@ -690,6 +691,41 @@ def test_changes_that_wait_or_fail(started):
         assert changes == [{'topn': 9, 'weights': {'color': 30}}]
 
 
+def test_a_small_picture_that_was_cut_off(started):
+    """The first download of every small picture fails. The page asks again, and shows them."""
+    with started() as app:
+        window, cut = app.open_window(), set()
+        page = window.page
+        window.expected.add(('/api/thumb', NO_ANSWER))
+
+        def once(route):
+            if 'again=' in route.request.url or route.request.url in cut:
+                return route.continue_()
+            cut.add(route.request.url)
+            route.abort()
+        page.route(SMALL_PICTURE, once)
+        window.start()
+        window.shows_progress('Done in')
+        window.shows_photos()
+        page.wait_for_function("""cut => {
+            const all = [...document.querySelectorAll('#gallery img.photo-img')];
+            const again = all.filter(im => im.src.includes('again=') && im.naturalWidth);
+            return cut && again.length === cut && all.every(im => !im.complete || im.naturalWidth);
+        }""", arg=len(cut))
+        assert cut
+        page.unroute(SMALL_PICTURE)
+
+        # The ranking keeps a picture that it got in this way, and doesn't ask for it once more.
+        window.open_step('rank')
+        window.start()
+        window.shows_progress('ranked')
+        window.shows_photos()
+        before = window.failures('/api/thumb')
+        page.fill('#topn', '5')
+        expect(page.locator('#gallery .photo-card')).to_have_count(5)
+        assert window.failures('/api/thumb') == before
+
+
 def test_god_mode_stops_after_a_failure(started):
     with started() as app:
         window = app.open_window()
@@ -791,6 +827,21 @@ def test_a_start_that_gets_no_answer(started):
         app.release()
         window.shows_progress('Stopped')
         window.is_ready()
+
+        # The answer is lost without a Stop: the page sees that the step runs, and follows it.
+        app.hold()
+        with window.page.expect_request('**/api/run/cull'):
+            window.start()
+        assert held[2].fetch().status == 200
+        with window.page.expect_request('**/api/progress/cull'):
+            held[2].abort()
+        window.shows_stop()
+        app.release()
+        window.shows_progress('Done in')
+        window.shows_photos()
+        window.is_ready()
+        assert window.page.evaluate('allMessages').count(
+            "Cull couldn't be started. Is Photo Curator still running?") == 1      # the first start
 
 
 def test_a_lost_connection_while_a_step_runs(started):

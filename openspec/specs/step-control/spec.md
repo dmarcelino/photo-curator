@@ -237,7 +237,7 @@ A step that the page starts SHALL run with the settings that the user set on the
 - **THEN** the command uses its default, because it takes its settings only from its options
 
 ### Requirement: A start or a connection that fails
-When the page gets no usable answer to a start, because the app answered with an error that is not a refusal or the connection failed, it SHALL say that the step couldn't be started, and SHALL go back to what it shows after a refusal, with the Start button. When it can't get the progress of the step it follows three times in a row, it SHALL say that the connection was lost, stop asking, and show the Start button. The page SHALL NOT claim results that it didn't get.
+When the page gets no usable answer to a start, because the app answered with an error that is not a refusal or the connection failed, it SHALL say that the step couldn't be started, and SHALL go back to what it shows after a refusal, with the Start button. Before that, if the connection failed, it SHALL ask the app what runs, and SHALL follow the step if the app runs it for that folder: the app can have taken a start whose answer was lost. When it can't get the progress of the step it follows three times in a row, it SHALL say that the connection was lost, stop asking, and show the Start button. A small picture in a list whose download fails SHALL be asked for again, up to three times. The page SHALL NOT claim results that it didn't get.
 
 #### Scenario: The app answers a start with an error
 - **WHEN** the user presses Start, and the app answers with HTTP 500 and no reason that the page can read
@@ -248,6 +248,18 @@ When the page gets no usable answer to a start, because the app answered with an
 - **WHEN** the user presses Start after the app was closed
 - **THEN** the page says that the step couldn't be started and asks whether Photo Curator is still running, and the button says Start
 - **AND** Rank and Finish, which get their photos from the app, stay empty until it answers again
+
+#### Scenario: The answer to a start is lost
+- **WHEN** the user presses Start, the app takes the start, and its answer doesn't reach the page
+- **THEN** the page asks the app what runs, follows the step to its end, and doesn't say that it couldn't be started
+
+#### Scenario: The step has ended before the page asks
+- **WHEN** the answer to a start is lost, and the step has ended when the page asks the app what runs
+- **THEN** the page says that the step couldn't be started, and the button says Start
+
+#### Scenario: A small picture is cut off
+- **WHEN** the download of a small picture in a list of photos or faces fails
+- **THEN** the page asks for it again, up to three times with a longer wait each time, and shows it once it arrives
 
 #### Scenario: Connection lost during a step
 - **WHEN** the page follows a running step, and the app is closed

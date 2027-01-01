@@ -634,7 +634,7 @@ function startStep(step){
     failure:`${godMode?'God Mode stopped, because ':''}${stepName(step)} couldn't be started. Is Photo Curator still running?`,
     body:{folder,...selectedRange(),...chosenOptions()}})
     .then(async({status,d})=>{
-      if(!status&&stopWanted){               // the app can have taken the start all the same
+      if(!status){                           // the app can have taken the start all the same
         const held=await readState();
         if(held&&held.running===step&&held.running_folder===runFolder)d={};}
       if(status===409){                      // another step runs: follow it, with the app's options
@@ -960,7 +960,7 @@ function renderRank(items){
       const im=node.querySelector('.photo-img');
       [['crop',CROP_LABEL(p)],['light',LIGHT_LABEL(p)]].forEach(([kind,text])=>{
         const b=node.querySelector('.badge.'+kind);b.textContent=text;b.hidden=!text;});
-      if(im.getAttribute('src')!==RANK_THUMB(p))im.src=RANK_THUMB(p);
+      if(askedFor(im)!==RANK_THUMB(p))im.src=RANK_THUMB(p);
       node.dataset.i=idx;delete existing[p.path];}
     else{const w=document.createElement('div');w.innerHTML=rankCard(p,idx);node=w.firstElementChild;}
     frag.appendChild(node);});
@@ -1326,6 +1326,16 @@ function loadPicture(im,url,done,tries=0){
       s.className=im.className;s.dataset.kind=im.dataset.kind||'';im.replaceWith(s);done(null);}};
   im.src=url+(tries?'&again='+Date.now():'');
 }
+/* The small pictures of a list are loaded by the markup. One that was cut off is asked for
+   again in the same way, up to three times. */
+const askedFor=im=>(im.getAttribute('src')||'').replace(/[?&]again=\d+$/,'');
+document.addEventListener('error',e=>{
+  const im=e.target;if(!(im instanceof HTMLImageElement)||im.onerror)return;
+  const url=askedFor(im);if(!url)return;
+  const tries=im.dataset.asked===url?+im.dataset.tries:0;if(tries>=3)return;
+  im.dataset.asked=url;im.dataset.tries=tries+1;
+  setTimeout(()=>{if(im.isConnected&&askedFor(im)===url)im.src=url+(url.includes('?')?'&':'?')+'again='+Date.now();},300*(tries+1));
+},true);
 /* Without its address, the browser stops loading a picture that nobody will see. */
 function stopPicture(im){im.onload=im.onerror=null;im.removeAttribute('src');}
 /* The whole photo, on its own. */
