@@ -75,6 +75,15 @@ A change of the script is verified in three ways, and each task says which apply
 - [x] 7.2 Run `openspec validate one-definition-of-a-setting --strict`. Verify that it says the change is valid
 - [ ] 7.3 Say in the pull request: what was checked by hand (2.6, 4.4, 4.6, 5.3); each test that was corrected because it sent a value that is now refused; and that a search refused for "Rank this folder first" no longer keeps the options of its request
 
+## 8. Corrections after a review
+
+- [x] 8.1 The page goes back to all file types only with the complete list of a finished Cull, and then also if no new format came with it; not with the list of a Cull that still runs or was stopped. In the browser test: HEIC and a RAW format that the photos don't have, a first photo of another RAW format, a type that another window chose, and a Cull that another window started
+- [x] 8.2 A window that shows People loads the people again when it learns that another window changed how alike faces must be. In the browser test
+- [x] 8.3 A start of a step, a change of the settings, the dates and an export refuse JSON that is no object with 400. In `tests/test_invalid_requests.py`
+- [x] 8.4 An export checks the N in its request like the setting, instead of with a rule of its own (task 3.3). In `tests/test_export.py`, the three cases of a wrong N expect the new reason, and five more are added
+- [x] 8.5 Add the tests that were missing: a start that is refused for its dates, a change while a step runs, a missing model with another setting, and in the browser test a late answer, a change that fails, a change before the page has the app's settings, and the limits of TOP N from the app's definition
+- [x] 8.6 Write the sentence with the file types once, in `curator/pipeline.py`
+
 ## Workflow follow-up
 
 - Archive the change after the pull request is merged, which updates `openspec/specs/`.

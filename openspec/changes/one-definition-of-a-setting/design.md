@@ -130,7 +130,7 @@ What changes for a caller:
 - An invalid `alike` while a step runs gets 400, where it got 409.
 - `finish_problem` gets the new settings as an argument, because it asks whether a kind of suggestion is switched on. A search that is refused there ("Rank this folder first") no longer keeps the options of its request. Today it does, because the options are written before the check.
 - A Rank that is refused because of its dates no longer writes the chosen folder and the recent folders first.
-- A start that is refused at step 8, because a model can't be loaded, keeps the settings of its request, as today: the switch for People Coverage stays on, and the page shows what is missing.
+- A start that is refused at step 8, because a model can't be loaded, keeps the folder and all settings of its request, as today: the switch for People Coverage stays on, and the page shows what is missing.
 - The dates stay at step 6. Whether an unreadable date is an error depends on the session: after a complete Cull of the folder, the later steps use Cull's range and don't look at the request's. So a request with such a date gets 409 while a step runs and 400 otherwise, as today. *Alternative:* refuse an unreadable date at step 3 in every case. That would refuse starts that work today, when the page sends dates that an earlier step replaces.
 
 `/api/weights` calls `_put_options(data)` and answers 400 with the reason, or the ranking. It takes no part in the start lock, as today.

@@ -103,7 +103,7 @@ When a request names only some settings, the page's server SHALL keep the others
 - **THEN** every other setting has its default, because the command holds nothing between two runs
 
 ### Requirement: Every step takes the settings of its request
-A request that starts a step SHALL set every setting that it names, whichever step it starts, and the step SHALL run with the settings that the app then holds. A start that is refused before the step counts as running SHALL leave the settings as they were.
+A request that starts a step SHALL set every setting that it names, whichever step it starts, and the step SHALL run with the settings that the app then holds. A start that is refused before the step counts as running SHALL leave the settings as they were. A start that is refused after that, because a model can't be loaded, SHALL leave the app with all settings of the request and with its folder as the chosen one. The settings of a running step SHALL NOT change.
 
 #### Scenario: Cull with another TOP N
 - **WHEN** a request starts Cull with strictness 1.3 and a TOP N of 20
@@ -120,6 +120,15 @@ A request that starts a step SHALL set every setting that it names, whichever st
 #### Scenario: A missing model
 - **WHEN** a request starts Rank with People Coverage, and the model can't be loaded
 - **THEN** the start is refused as before, and the app holds People Coverage as switched on, as before
+- **AND** it holds every other setting of that request too, such as another TOP N, and the last results are as before
+
+#### Scenario: A change while a step runs
+- **WHEN** Cull was started with strictness 1.3, and the strictness is changed to 0.7 while it runs
+- **THEN** that Cull uses 1.3 to its end, and the app holds 0.7 for the next one
+
+#### Scenario: Dates that can't be used
+- **WHEN** a request starts Cull with a TOP N of 7 and a start of the dates that is no date
+- **THEN** the start is refused, and TOP N, the chosen folder and the recent folders are as before
 
 #### Scenario: Command line
 - **WHEN** `python -m curator run` processes a folder while the app runs
