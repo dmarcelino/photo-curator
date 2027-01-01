@@ -14,10 +14,9 @@ Built for photographers who come home from a trip with a few thousand frames and
   <img src="https://img.shields.io/badge/tested%20with-Python%203.9%20·%203.11-blue" alt="Tested with Python 3.9 and 3.11">
   <img src="https://img.shields.io/badge/runs-100%25%20local-16a34a" alt="100% local">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
-  <a href="https://ko-fi.com/B3S720JCU6"><img src="https://img.shields.io/badge/☕%20Support-Ko--Fi-FF5E5B" alt="Support on Ko-Fi"></a>
 </p>
 
-> 💛 **Photo Curator is free and open source.** If it saved you an evening of culling, please [**buy me a Ko-Fi**](https://ko-fi.com/B3S720JCU6) — it directly funds new features.
+> **Photo Curator is free and open source.**
 
 ---
 
@@ -37,7 +36,6 @@ Built for photographers who come home from a trip with a few thousand frames and
 - [Command line](#command-line)
 - [How it works](#how-it-works)
 - [Platform notes](#platform-notes)
-- [Support the project](#-support-the-project)
 - [License](#license)
 
 ## Why Photo Curator
@@ -507,16 +505,6 @@ Thumbnails, also of faces, and previews are in your system's temporary folder, b
 ## Platform notes
 
 Tested on **macOS** (Apple Silicon), **Windows 10/11 x64** and **Linux x86_64**. On macOS the native folder picker uses `osascript` and SD-card detection scans `/Volumes`; on Windows it uses the standard folder dialog and scans drive letters for `DCIM`. On Linux SD-card detection scans the folders in `/media`, `/mnt`, `/media/$USER` and `/run/media/$USER`. There is no folder dialog, but you can paste a folder path into the field and everything else works the same.
-
-## ☕ Support the project
-
-Photo Curator is free, open source, and runs entirely on your own machine. If it saved you time, the best way to say thanks is to fuel the next feature:
-
-<div align="center">
-  <a href='https://ko-fi.com/B3S720JCU6' target='_blank'><img height='44' style='border:0px;height:44px;' src='https://storage.ko-fi.com/cdn/kofi6.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
-</div>
-
-Every coffee genuinely helps — thank you! 🙏
 
 ## License
 
