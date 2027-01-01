@@ -58,8 +58,10 @@ def test_a_field_says_that_a_step_failed(folder, client, fail, step):
 
 @pytest.mark.parametrize('ending, status', [
     (SystemExit(), 'Error: SystemExit'),
-    (SystemExit('the computer shuts down'), 'Error: the computer shuts down'),
-], ids=['without a text', 'with a text'])
+    (SystemExit(1), 'Error: SystemExit: 1'),
+    (SystemExit('the computer shuts down'), 'Error: SystemExit: the computer shuts down'),
+    (KeyboardInterrupt(), 'Error: KeyboardInterrupt'),
+], ids=['without a text', 'with a number', 'with a text', 'another one'])
 @pytest.mark.parametrize('step', STEPS)
 def test_a_step_that_ends_with_more_than_an_error(folder, client, app, monkeypatch, step, ending,
                                                   status):
@@ -73,7 +75,7 @@ def test_a_step_that_ends_with_more_than_an_error(folder, client, app, monkeypat
     def note(thread):
         try:
             run(thread)
-        except SystemExit as error:          # pytest would report it
+        except (SystemExit, KeyboardInterrupt) as error:     # pytest would report it
             seen.append(error)
     with monkeypatch.context() as patch:
         patch.setattr(workers, 'for_each', broken)

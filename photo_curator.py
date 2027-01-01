@@ -693,7 +693,7 @@ def _ending(step):
         s['status'] = f"Error: {e}"
     except BaseException as e:               # such as SystemExit, which the thread still gets
         logger.error(f"{step} ended: {e!r}", exc_info=True)
-        s['status'] = f"Error: {e}" if str(e) else f"Error: {type(e).__name__}"
+        s['status'] = ': '.join(filter(None, ['Error', type(e).__name__, str(e)]))
         raise
     finally:
         s['outcome'] = outcome               # first: who sees that it ended also sees how
