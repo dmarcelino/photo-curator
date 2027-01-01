@@ -1,5 +1,10 @@
 """What a step can build on, and the selection, as rules about what the app remembers: without a
-request, without Flask and mostly without photos."""
+request and mostly without photos.
+
+This file and web/session.py don't import Flask, but conftest.py does, through web/app.py. So these
+tests would not notice if web/session.py needed it. What notices that is
+test_only_the_routes_need_flask in test_package.py, which looks in a new process, and
+test_only_the_module_with_the_routes_knows_flask in test_architecture.py, which reads the imports."""
 
 from dataclasses import replace
 from types import SimpleNamespace

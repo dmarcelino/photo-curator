@@ -303,9 +303,12 @@ def test_function_names_are_unique_in_the_page():
 
 
 def test_nothing_imports_the_start_file():
-    # Also a program in a text, which some tests start.
-    in_text = re.compile(r'^\s*(?:import|from) photo_curator\b', re.M)
-    files = [*WEB.values(), *CORE.values(), *(ROOT / 'tests').glob('*.py')]
+    # Also a program in a text, which some tests start, and an import by a name in quotes. But not
+    # a sentence such as "taken from" and then the file with its ending.
+    in_text = re.compile(r'\b(?:(?:import|from) (?:[\w.]+, *)*|import_module\([\'"])'
+                         r'photo_curator\b(?!\.py)')
+    files = [*WEB.values(), *CORE.values(), *(ROOT / 'tests').glob('*.py'),
+             *(ROOT / 'packaging').glob('*.py')]
     wrong = {file.relative_to(ROOT).as_posix() for file in files
              if any(is_part_of(name, ['photo_curator']) for name in imports(file))
              or in_text.search(file.read_text(encoding='utf-8'))}
