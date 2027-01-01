@@ -34,7 +34,9 @@ Each links to the archived design with the reasons. Those designs are history: w
 **Steps of the page**
 - Only one of Cull, Dedup, Rank, Finish and People runs at a time, and all of them start and end in the same way. [one-way-to-start] This replaced the refusal of only a search in [add-finish-step] (decision 4), and the two steps at once that [parallel-analysis] accepted as a risk. A missing model still refuses the start, as in [people-coverage] (decision 7), but the step is claimed before the model is loaded.
 - God Mode goes on only after a step that finished. [one-way-to-start] In [add-finish-step] (decision 8), it only stayed in a step that the user stopped.
-- The app holds the chosen folder, the options of the selection and the last ranking, and the page shows them when it is loaded and when it follows a step. [page-follows-the-app] This replaced the page that kept its own options while it followed a step, in [one-way-to-start] (decision 7).
+- The app holds the chosen folder, the settings and the last ranking, and the page shows them when it is loaded and when it follows a step. [page-follows-the-app] This replaced the page that kept its own options while it followed a step, in [one-way-to-start] (decision 7).
+- A setting is defined once: its default in `Settings`, and its limits in `SETTINGS`, both in `curator/pipeline.py`. The page and the command line take them from there. The app holds all settings as one value, and refuses a request with one that can't be used before it looks whether a step runs. [one-definition] This replaced the defaults in the page's markup, in [keep-settings] (decisions 2 and 6), the settings that only the page had, in [page-follows-the-app] (proposal, item 4, and decision 1), and the order of the checks in [one-way-to-start] (decisions 3 and 5).
+- A request of the page that only asks for the selection has the settings that were changed in that window, and no others. [one-definition]
 
 ## Terms
 
@@ -50,16 +52,16 @@ Each links to the archived design with the reasons. Those designs are history: w
 - **Removed**: taken out of the TOP N on the page, until the user restores it or Rank runs again. In Rank, the next photo moves up (`excluded`); in Finish, nothing does (`taken_out`).
 - **Session**: photos without a long gap between them, one stop of the slider in Cull. Older designs also use the word for the time that the app runs.
 - **Tier**: `sharp`, `soft` or `blurry`, from Cull or set by hand. A blurry photo can't be in the standard selection.
-- **TOP N**: the selected photos, best first, at most N. The setting is `top` in `Settings` and `topn` on the page.
+- **TOP N**: the selected photos, best first, at most N. The setting is `top` in `Settings`, and `topn` in a request and in the script of the page.
 
 ## The files of the page
 
 What the browser gets is in `web/`, as plain files without a build step:
-- `web/templates/page.html` is the markup, and the only file that Flask fills in. A small script in it passes the values from the server, such as the export profiles, as constants.
+- `web/templates/page.html` is the markup, and the only file that Flask fills in. A small script in it passes the values from the server as constants: the default and the limits of each setting, the export profiles and a few more.
 - `web/static/page.css` has the styles.
 - `web/static/page.js` is the script. It uses those constants, and its first run reads elements of the page. So it is loaded after both, at the end of the page, as a classic script without `defer`, `async` or `type="module"`.
 
-The script has a copy of what the app holds. It takes the folder, the options and the ranked folder from `/api/state` when it is loaded, and the options and the ranked folder when it joins a step that it didn't start and when that step ends. Before it has the app's options, it sends none, or it would overwrite them with its defaults. The app doesn't hold the settings of Cull and Dedup or the selected dates, so those are only on the page. The script asks the app with two functions: `ask()` never fails, but gives an error also if an answer takes too long, and `keepAsking()` polls and gives up after three failures in a row. Some requests that only read for one view, the dates and a few others don't use them.
+The script has a copy of what the app holds. It takes the folder, the settings (`options`) and the ranked folder from `/api/state` when it is loaded, and the settings and the ranked folder when it joins a step that it didn't start and when that step ends. Before it has the app's settings, it sends none, or a start would overwrite them with the defaults. A change of a setting goes to `/api/weights` at once, with only what was changed in this window, and the answer has all settings, for what another window changed. A start sends all that the window shows. The app doesn't hold the selected dates, so those are only on the page. The script asks the app with two functions: `ask()` never fails, but gives an error also if an answer takes too long, and `keepAsking()` polls and gives up after three failures in a row. Some requests that only read for one view, the dates and a few others don't use them.
 
 The routes and the rest of the front end's Python are in `photo_curator.py`. The request guard and the security headers apply to these files as to every answer. `copy_app()` in `packaging/build.py` puts all of `web/` and `curator/` in the bundles.
 
@@ -67,7 +69,7 @@ The routes and the rest of the front end's Python are in `photo_curator.py`. The
 
 This is about the page. The command line has no session and doesn't use any of it. The steps are the keys of `NEW_ENTRY` in `photo_curator.py`, which has a function for each that returns its complete entry in `state`. No field of an entry is added later.
 
-`start_step()` starts each of them, in this order:
+Before that, `api_run()` refuses a request with 400 if its folder doesn't exist or one of its settings can't be used. This is the same whether a step runs or not, and changes nothing. Then `start_step()` starts each of them, in this order:
 1. **Claim.** Under `_run_lock`, refuse with 409 if any step runs. Otherwise remember what the request says, and set `running`, `cancel`, `outcome` and `started_for`. From now on a Stop is kept, and a second start is refused.
 2. **Load the models** that the step needs. If that fails, the claim is taken back, and the last results are as before.
 3. **Empty** the entry, except for the fields of the claim.
@@ -79,10 +81,11 @@ This is about the page. The command line has no session and doesn't use any of i
 
 An export, installing the model for People and reading the dates run next to any step. They have their own `running`, and no `outcome`.
 
-Three locks belong to this:
+Four locks belong to this:
 - `_run_lock` is held while a step is claimed and while face data is deleted, so that neither begins during the other. It is not held while a model is loaded.
 - `_ranking_lock` is held while a request reads the last ranking, and while a start of Rank empties it. So nobody gets a part of each. No other lock is taken while it is held.
 - `_marks_lock` is held while Cull reads the marks and publishes its list, and while a request saves a mark and shows it. So a mark is either in the list that Cull publishes, or changes that list. While it is held, the saved data is used, which has locks of its own, but no other lock of the page is taken. Cull publishes at most twice a second and at its end, so a mark normally waits for one list at most.
+- `_settings_lock` is held while the settings of a request are checked and put in place of the held ones, so that two requests at once don't undo each other's changes. No other lock is taken while it is held. Who reads the settings takes the whole value once, and needs no lock.
 
 ## Levels of `curator/`
 
@@ -111,6 +114,8 @@ Two places are higher than one would expect:
 [finish-suggestion-filters]: openspec/changes/archive/2026-12-30-finish-suggestion-filters/design.md
 [ignore-people]: openspec/changes/archive/2026-12-29-ignore-people/design.md
 [include-small-models]: openspec/changes/archive/2026-12-30-include-small-models/design.md
+[keep-settings]: openspec/changes/archive/2026-12-31-keep-settings-across-tabs-and-god-mode/design.md
+[one-definition]: openspec/changes/one-definition-of-a-setting/design.md
 [one-way-to-start]: openspec/changes/archive/2026-12-31-one-way-to-start-and-end-a-step/design.md
 [page-follows-the-app]: openspec/changes/archive/2027-01-01-page-follows-the-app/design.md
 [parallel-analysis]: openspec/changes/archive/2026-12-28-parallel-analysis/design.md

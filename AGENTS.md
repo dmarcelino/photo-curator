@@ -24,7 +24,7 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
 ## Where things go
 - A rule that decides from values: in one of the deciding modules. It gets the values as arguments, and opens no file and no database.
 - A new measurement: a step in `curator/measure.py`, which can call a formula in another module, such as `sharpness.py`. Its version is in `VERSIONS` there. If it needs a model, or what a model found: in `curator/faces.py` or `curator/bodies.py`, with its version in the same file. Neither needs a new data format.
-- What a step does: in `Analysis` in `curator/pipeline.py`, so that the page and the command line do the same.
+- What a step does: in `Analysis` in `curator/pipeline.py`, so that the page and the command line do the same. A new setting is a field of `Settings` and a line of `SETTINGS` there: the page, the command line and the checks of a request take its default and limits from there.
 - A route: in `photo_curator.py`. It only parses the request, calls and answers. A rule that it needs goes in `curator/`.
 
 ## Commands
