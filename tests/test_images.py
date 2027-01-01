@@ -177,15 +177,20 @@ def test_a_damaged_photo_is_not_read_again_at_once(tmp_path, client, app, monkey
     path.write_bytes(b'not a photo')
     app.state['folder'] = str(tmp_path)
     monkeypatch.setattr(pictures, 'open_image_pil', lambda p: tried.append(p) or read(p))
+    # The clock stands still, and is moved to both sides of the limit. Exactly at the limit,
+    # rounding would decide.
+    start, later = pictures.time.monotonic(), 0
+    monkeypatch.setattr(pictures.time, 'monotonic', lambda: start + later)
 
     def ask(times=4):
         return [client.get('/api/thumb', query_string={'path': str(path), 'again': n}).status_code
                 for n in range(times)]
     assert ask() == [404] * 4 and len(tried) == 1
     assert len([r for r in caplog.records if 'thumb fail' in r.getMessage()]) == 1
+    later = pictures.AGAIN_AFTER - 1
+    assert ask() == [404] * 4 and len(tried) == 1
     # Later, it is read again, and a photo that was changed is read at once.
-    now = pictures.time.monotonic()
-    monkeypatch.setattr(pictures.time, 'monotonic', lambda: now + pictures.AGAIN_AFTER)
+    later = pictures.AGAIN_AFTER + 1
     assert ask() == [404] * 4 and len(tried) == 2
     save(path, scene(1))
     os.utime(path, (1, 1))
