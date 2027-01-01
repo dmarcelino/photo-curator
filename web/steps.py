@@ -411,6 +411,7 @@ def run_dedup(folder, settings):
                 return
             hands_on = session._culled_with(analysis)
             names = hands_on(session._included(s['place'])) if hands_on else list(analysis.photos)
+            s['from_cull'] = hands_on.keeps if hands_on else None
             # Honor the Cull file-type filter (RAW / JPG / specific format), and
             # collapse RAW+JPG pairs of the same frame (setting in Dedup panel).
             names, _, _ = decide.without_other_types(names, analysis.settings)

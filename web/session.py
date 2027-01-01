@@ -70,10 +70,11 @@ def _new_cull():
 
 def _new_dedup():
     """`grouping` has the groups, once Dedup has ended, and `kept_paths` the photos that stand for
-    them, with those that the user included. `outdated` says whether the photos that Cull keeps
-    changed since then."""
+    them, with those that the user included. `from_cull` has the paths that Cull handed on when
+    Dedup took its photos, or None if it built on no Cull, and `outdated` says whether Cull was
+    started again for the folder since then."""
     return {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None, 'complete': False,
-            'outdated': False}
+            'from_cull': None, 'outdated': False}
 
 
 def _new_rank():
@@ -181,7 +182,7 @@ def _changed_since_dedup(folder, settings):
     dedup = state['dedup']
     if not (_is_complete('dedup', folder) and dedup['kept_paths']):
         return None
-    if dedup['outdated']:                    # one note is enough: one Dedup cures both
+    if dedup['outdated'] or _cull_hands_on_others(dedup):   # one note is enough: one Dedup cures both
         return 'Cull changed'
     labels = [SETTINGS[name].label for name in outdated_by('dedup', dedup['settings'], settings)]
     return f"{' and '.join(labels)} changed since Dedup" if labels else ''
@@ -207,10 +208,19 @@ def _range_for(step, folder, settings, selected):
 
 
 def _outdate_dedup(folder):
-    """Cull's keepers in this folder changed, so Rank must not use a Dedup that was based on the
-    old ones. After a mark by hand, that can be a Dedup that is still running."""
+    """Cull runs again in this folder, so Rank must not use a Dedup that was based on the Cull
+    before."""
     if same_folder(state['dedup']['place'], folder):
         state['dedup']['outdated'] = True
+
+
+def _cull_hands_on_others(dedup):
+    """Whether the Cull that this Dedup built on hands on other photos now, after a mark by hand
+    or an inclusion. That can be a Dedup that is still running. A mark or an inclusion that was
+    taken back leaves the Dedup as good as it was."""
+    cull = state['cull']
+    return (dedup['from_cull'] is not None and same_folder(cull['place'], dedup['place'])
+            and frozenset(cull['sharp_paths']) != dedup['from_cull'])
 
 
 def _names_in(analysis, paths):
@@ -222,10 +232,10 @@ def _names_in(analysis, paths):
 class _Culled:
     """What Cull hands on, as it was when this was made. Called with the names of the included
     photos, it returns the names of those that it hands on with them. `blurry` has the names of
-    its blurry photos."""
+    its blurry photos, and `keeps` the paths that it handed on then."""
 
-    def __init__(self, analysis, always, blurry):
-        self._analysis, self._always, self.blurry = analysis, always, blurry
+    def __init__(self, analysis, always, blurry, keeps):
+        self._analysis, self._always, self.blurry, self.keeps = analysis, always, blurry, keeps
 
     def __call__(self, included):
         return [name for name in self._analysis.photos
@@ -242,7 +252,7 @@ def _culled_with(analysis):
         s = state['cull']
         blurry = frozenset(p['name'] for p in s['photos'] if p['tier'] == 'blurry')
         always = set(_names_in(analysis, s['sharp_paths'])) - blurry
-        return _Culled(analysis, always, blurry)
+        return _Culled(analysis, always, blurry, frozenset(s['sharp_paths']))
 
 
 def _kept_with(analysis):
@@ -310,13 +320,10 @@ def _keep_in_cull(photo, now_kept):
     s = state['cull']
     if now_kept == photo['kept']:
         return False
-    _outdate_dedup(s['place'])
     photo.update(kept=now_kept, rejected=not now_kept)
-    kept = s['sharp_paths']
-    if photo['path'] in kept:
-        kept.remove(photo['path'])
-    if now_kept:
-        kept.append(photo['path'])
+    # A new list: who compares it with what a Dedup was made from takes no lock.
+    s['sharp_paths'] = ([path for path in s['sharp_paths'] if path != photo['path']]
+                        + [photo['path']] * now_kept)
     return True
 
 

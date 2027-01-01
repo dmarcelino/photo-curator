@@ -267,6 +267,28 @@ def test_a_tier_that_was_set_while_the_photo_was_included(folder, client, name, 
     assert (name in names(up_to_rank(client, folder))) == (tier == 'sharp')
 
 
+def test_an_inclusion_that_is_taken_back_leaves_the_dedup_as_good_as_it_was(folder, client):
+    up_to_rank(client, folder)
+    decide(client, folder / 'blurry.jpg', 'included', step='cull')
+    assert card(client, 'cull', 'blurry.jpg')['kept']
+    assert session._changed_since_dedup(str(folder), session.state['settings']) == 'Cull changed'
+    answer = decide(client, folder / 'blurry.jpg', None, step='cull')
+    assert not answer['included_changed'] and not answer['cull_changed']
+    page = start(client, 'rank', folder)
+    assert page['without_dedup'] == '' and 'dedup survivors' in page['status']
+    assert 'burst2.jpg' not in names(page) and 'blurry.jpg' not in names(page)
+
+
+def test_a_mark_that_is_taken_back_leaves_the_dedup_as_good_as_it_was(folder, client):
+    up_to_rank(client, folder)
+    tier = card(client, 'cull', 'two.jpg')['tier']
+    mark(client, folder / 'two.jpg', 'blurry')
+    assert start(client, 'rank', folder)['without_dedup'] == 'Cull changed'
+    mark(client, folder / 'two.jpg', tier)
+    page = start(client, 'rank', folder)
+    assert page['without_dedup'] == '' and 'burst2.jpg' not in names(page)
+
+
 def test_a_dedup_that_runs_while_a_photo_is_included(folder, client):
     """It took its photos before, so Rank doesn't build on it."""
     start(client, 'cull', folder, strictness=1.0)

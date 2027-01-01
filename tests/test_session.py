@@ -91,6 +91,8 @@ def test_what_cull_kept(folder, cull, expected):
     analysis = SimpleNamespace(folder=folder, photos=dict.fromkeys(['a.jpg', 'b.jpg', 'c.jpg']))
     hands_on = session._culled_with(analysis)
     assert (hands_on and hands_on(())) == expected
+    if hands_on:                             # for a Dedup, to compare with later
+        assert hands_on.keeps == frozenset(state['cull']['sharp_paths'])
 
 
 def test_what_cull_kept_in_another_folder(folder, tmp_path):
@@ -100,10 +102,29 @@ def test_what_cull_kept_in_another_folder(folder, tmp_path):
 
 
 @pytest.mark.parametrize('elsewhere', [False, True])
-def test_a_change_in_cull_outdates_the_dedup_of_that_folder(folder, tmp_path, elsewhere):
+def test_a_new_cull_outdates_the_dedup_of_that_folder(folder, tmp_path, elsewhere):
     done('dedup', folder, kept_paths=['a.jpg'])
     session._outdate_dedup(str(tmp_path) if elsewhere else folder)
     assert state['dedup']['outdated'] != elsewhere
+
+
+@pytest.mark.parametrize('now, elsewhere, reason', [
+    (['a.jpg', 'b.jpg'], False, ''),
+    (['b.jpg', 'a.jpg'], False, ''),                        # the order says nothing
+    (['a.jpg'], False, 'Cull changed'),
+    (['a.jpg', 'b.jpg', 'c.jpg'], False, 'Cull changed'),
+    (['a.jpg'], True, ''),                                  # the Cull of another folder
+])
+def test_a_dedup_is_compared_with_what_cull_hands_on_now(folder, tmp_path, now, elsewhere, reason):
+    done('dedup', folder, kept_paths=['a.jpg'], from_cull=frozenset(['a.jpg', 'b.jpg']))
+    done('cull', str(tmp_path) if elsewhere else folder, sharp_paths=now)
+    assert session._changed_since_dedup(folder, defaults()) == reason
+
+
+def test_a_dedup_without_a_cull_is_not_compared_with_one(folder):
+    done('dedup', folder, kept_paths=['a.jpg'])
+    state['cull'].update(place=folder, src_folder=folder, sharp_paths=['b.jpg'])
+    assert session._changed_since_dedup(folder, defaults()) == ''
 
 
 def test_when_finish_can_start(folder, tmp_path):
