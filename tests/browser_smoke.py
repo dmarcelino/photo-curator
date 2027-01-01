@@ -433,6 +433,23 @@ def test_a_start_that_gets_no_answer(started):
         window.shows_photos()
         window.is_ready()
 
+        # Stop before the answer: it is sent once the app has accepted the start.
+        app.hold()
+        held = []
+        window.page.route('**/api/run/cull', held.append)
+        with window.page.expect_request('**/api/run/cull'):
+            window.start()
+        window.shows_stop()
+        window.page.click('#startBtn')
+        expect(window.page.locator('#startBtn')).to_have_text('Stopping…')
+        assert '/api/stop/cull' not in [path for path, _ in window.sent]
+        with window.page.expect_response('**/api/stop/cull'):
+            held[0].continue_()
+        app.release()
+        window.shows_progress('Stopped')
+        window.is_ready()
+        assert [path for path, _ in window.sent].count('/api/stop/cull') == 1
+
 
 def test_a_lost_connection_while_a_step_runs(started):
     with started() as app:

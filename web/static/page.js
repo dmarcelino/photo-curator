@@ -513,6 +513,7 @@ document.getElementById('browseBtn').onclick=()=>ask('/api/browse',{body:null,li
 
 /* start / stop (the same button toggles) */
 let isRunning=false, runningStep=null;
+let starting=false, stopWanted=false;    // whether a start is on its way, and whether to stop that step then
 const startBtn=document.getElementById('startBtn');
 function setStartBtn(running){
   isRunning=running;
@@ -543,7 +544,7 @@ function showRunning(step,f){
 const stepName=step=>step[0].toUpperCase()+step.slice(1);
 function startStep(step){
   const before=[rankedFolder,culledFolder,peopleFolder];
-  showRunning(step,folder);
+  showRunning(step,folder);starting=true;
   // Carry the Cull file-type filter (RAW only / JPG only) into Dedup & Rank.
   if((step==='dedup'||step==='rank')&&cullType!=='all'){
     const tl=cullType.startsWith('ext:')?cullType.slice(4).toUpperCase():cullType.toUpperCase();
@@ -565,11 +566,15 @@ function startStep(step){
         else refuseStep(step,LOST,before);
         return;}
       if(d.error){refuseStep(step,d.error,before);return;}
+      const stop=stopWanted;starting=stopWanted=false;
+      if(stop)doStop();
       follow(step);});
 }
-/* The run never started, so all results are as before. `join` follows the step that runs instead. */
+/* The run never started, so all results are as before, and a Stop was for nothing. `join` follows the
+   step that runs instead. */
 function refuseStep(step,reason,before,join){
   if(reason)toast(reason,'bad');
+  starting=stopWanted=startBtn.disabled=false;
   runningStep=null;[rankedFolder,culledFolder,peopleFolder]=before;setStartBtn(false);
   if(join)join();
   else if(showsRanking(step))activateStep(step);
@@ -600,9 +605,11 @@ function doStart(){
   if(currentStep!=='finish'&&datesRefused(currentStep))return;       // Finish has its photos already
   startStep(currentStep);
 }
+/* Before the app has taken a start, it would forget a Stop, or stop that step of another window. */
 function doStop(){
   if(!runningStep)return;
   startBtn.textContent='Stopping…';startBtn.disabled=true;
+  if(starting){stopWanted=true;return;}
   fetch('/api/stop/'+runningStep,{method:'POST'}).finally(()=>{startBtn.disabled=false;});
 }
 startBtn.onclick=()=>{ isRunning?doStop():doStart(); };
