@@ -48,6 +48,7 @@ let alikeTimer=null, peopleRequest=0, peopleShown=false;
 let peopleFolder=null;   // whose faces are all known, from People or from Rank
 let runFolder=null, runCoverage=false;   // of the step that runs: both can change meanwhile
 let culled=[], culledFolder=null;        // what Cull showed last, to go back to it
+let culledAll=false;                     // whether it has all photos, because that Cull has finished
 
 /* theme */
 const tt=document.getElementById('themeToggle');
@@ -515,9 +516,13 @@ renderSettings();
 
 /* cull filter chips */
 let cullFilter='all', lastFmtSig='';
+/* Whether the page has all photos of the chosen folder, and so knows which file types there are. */
+const knowsTypes=()=>culledAll&&!!folder&&folder===culledFolder;
+const fmtSig=()=>[knowsTypes(),...new Set(photos.map(p=>p.raw?p.fmt||'RAW':p.heic?'HEIC':'').sort())].join();
 function setupFilterBar(){
   const bar=document.getElementById('filterBar');
   if(currentStep==='cull'){
+    lastFmtSig=fmtSig();
     const opts=[['all','All'],['sharp','Sharp'],['soft','Soft ★'],['blurry','Blurry']];
     // Per-format chips (NEF, CR2, ARW, ...) built from what's actually loaded.
     const rawFmts=[...new Set(photos.filter(p=>p.raw).map(p=>p.fmt||'RAW'))].sort();
@@ -526,8 +531,8 @@ function setupFilterBar(){
       ...(hasHeic?[['heic','HEIC only']]:[]),
       ...(rawFmts.length>1?rawFmts.map(f=>['ext:'+f.toLowerCase(),f+' only']):[])];
     if(!types.some(([k])=>k===cullType)){
-      // Which formats there are is only known with photos. Until then, the one that the app holds stays.
-      if(photos.length){cullType='all';changedHere.add('type');}
+      // Until all photos are known, the one that the app holds stays: one of them can still have it.
+      if(photos.length&&knowsTypes()){cullType='all';changedHere.add('type');}
       else types.push([cullType,cullType.replace('ext:','').toUpperCase()+' only']);}
     bar.style.display='flex';
     bar.innerHTML=opts.map(([k,l])=>`<button class="chip${k===cullFilter?' active':''}" data-f="${k}">${l}</button>`).join('')
@@ -664,6 +669,7 @@ function follow(step,joined=false){
 /* This step was running already, for the folder f: it was started before this page was loaded, or
    in another window. So the page takes the options that the app holds. */
 function joinStep(step,f,held){
+  if(step==='cull')culledFolder=null;        // what the last one showed says nothing about this one
   takeState(held);
   if(showsRanking(step))rankedFolder=null;   // or activateStep() would ask for the ranking, which comes with the progress
   activateStep(step);showRunning(step,f);
@@ -773,7 +779,9 @@ function poll(step,joined){
     if('faces'in st)document.getElementById('sFaces').textContent=st.faces;
     if(step==='people'){if(!d.running&&!(joined&&folder!==runFolder))loadPeople();}
     else if(showsRanking(step))renderRanking(d);
-    else if(step==='cull')renderCullStep(d.photos||[]);
+    else if(step==='cull'){
+      if(!d.running){culled=d.photos||[];culledFolder=runFolder;culledAll=d.outcome==='finished';}
+      renderCullStep(d.photos||[]);}
     else renderGallery(d.photos||[]);
     if(!d.running){
       // Finished: keep the summary line visible (full bar + "Done in … · Sharp
@@ -781,7 +789,6 @@ function poll(step,joined){
       document.getElementById('progressFill').style.width='100%';
       runningStep=null;
       if(step==='rank')rankedFolder=d.folder;
-      if(step==='cull'){culledFolder=runFolder;culled=photos;}
       setStartBtn(false);
       if(d.progress===100&&(step==='people'||step==='rank'&&(runCoverage||d.coverage&&d.coverage.applied)))peopleFolder=runFolder;
       if(showsRanking(step))showExportControls();
@@ -1158,9 +1165,8 @@ function cullCardHtml(p,idx){const path=String(p.path).replace(/"/g,'&quot;');
     <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span><span class="ftype${p.raw?'':(p.heic?' heic':' jpg')}">${p.fmt||(p.raw?'RAW':p.heic?'HEIC':'JPG')}</span></div><div class="photo-score">${p.score}</div></div></div>`;}
 function renderCullStep(items){
   photos=items;
-  // Rebuild the type chips if a new RAW format appeared during the run.
-  const fSig=[...new Set(items.filter(p=>p.raw).map(p=>p.fmt||'RAW'))].sort().join(',');
-  if(fSig!==lastFmtSig){lastFmtSig=fSig;setupFilterBar();}
+  // Rebuild the type chips if a new format appeared during the run, and when all photos are known.
+  if(fmtSig()!==lastFmtSig)setupFilterBar();
   cullView=items.filter(p=>(cullFilter==='all'||p.tier===cullFilter)
     &&(cullType==='all'||(cullType==='raw'?!!p.raw
       :cullType==='heic'?!!p.heic

@@ -148,8 +148,17 @@ When the page is loaded, it SHALL choose the folder that the app holds, and SHAL
 - **AND** a Dedup that is started then uses only the RAW photos, and the page says so
 
 #### Scenario: A file type that the photos don't have
-- **WHEN** the app holds a file type of one RAW format, and Cull then shows photos that have only one RAW format or none
-- **THEN** the page goes back to all types, as it does today, and the app gets that with the next request
+- **WHEN** the app holds a file type of one RAW format, and a Cull that has finished shows photos that have only one RAW format or none
+- **THEN** the page goes back to all types and shows all photos, and the app gets that with the next request, such as the start of Dedup
+- **AND** the same holds for HEIC, if none of the photos has it
+
+#### Scenario: A file type that the photos may still have
+- **WHEN** the app holds a file type of one RAW format, and Cull still runs or was stopped, and has shown no photo with it so far
+- **THEN** the page keeps the file type and shows it as chosen, because the list of photos isn't complete
+
+#### Scenario: Another window chose a file type that the photos don't have
+- **WHEN** a window shows all photos of a finished Cull, another window chose a file type that none of them has, and the first window learns of it with the answer to a request
+- **THEN** the first window goes back to all types, and sends that with its next request, so the app holds all types again
 
 #### Scenario: Reload during a step
 - **WHEN** Rank runs, and the user reloads the page

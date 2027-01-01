@@ -1,4 +1,4 @@
-"""The page in a real browser: five scenarios in Chromium, which run the page's script.
+"""The page in a real browser: six scenarios in Chromium, which run the page's script.
 
 Not part of the normal tests. pytest only collects files named test_… by itself, so this one has
 to be named. It needs Python 3.10 or newer. Once, to install the browser:
@@ -143,6 +143,14 @@ class App:
         self.check()                         # else a broken script only shows as a long wait
         window.choose(self.photos)
         return window
+
+    def set(self, **options):
+        """Change settings as another window does."""
+        response = self._context.request.post(f'{self.url}/api/weights', data=options)
+        assert response.ok, response.text()
+
+    def options(self):
+        return self._context.request.get(f'{self.url}/api/state').json()['options']
 
     def keep_evidence(self):
         evidence = self.folder / 'failure'
@@ -525,6 +533,61 @@ def test_a_second_start_leads_to_the_step_that_runs(started):
         expect(second.page.locator('#topn')).to_have_value('6')
         expect(second.page.locator('#gallery .photo-card')).to_have_count(6)
         assert second.page.request.get(f'{app.url}/api/state').json()['options']['topn'] == 6
+
+
+def with_one_raw_photo(route):
+    """Answer with the progress of a Cull that has only shown one photo so far, a CR2 file."""
+    answer = route.fetch()
+    photo = {'name': 'first.cr2', 'path': '/first.cr2', 'thumb': 'data:,', 'score': '1',
+             'badge': 'Sharp', 'badgeType': 'good', 'tier': 'sharp', 'raw': True, 'fmt': 'CR2',
+             'heic': False, 'kept': True, 'rejected': False}
+    progress = answer.json()
+    progress.update(photos=[photo], stats={**progress['stats'], 'images': 1})
+    route.fulfill(response=answer, json=progress)
+
+
+def test_a_file_type_that_the_photos_do_not_have(started):
+    """They are JPG and PNG files."""
+    with started() as app:
+        window = app.open_window()
+        page, chosen = window.page, window.page.locator('.chip[data-t].active')
+        app.set(type='ext:nef')
+        window.reload()
+        window.choose(app.photos)
+        expect(chosen).to_have_text('NEF only')
+
+        # While Cull runs, a NEF file can still come.
+        app.hold()
+        page.route('**/api/progress/cull', with_one_raw_photo)
+        window.start()
+        expect(page.locator('#sImages')).not_to_have_text('0')
+        expect(page.locator('#gallery')).to_contain_text('No results')
+        expect(chosen).to_have_text('NEF only')
+        page.unroute('**/api/progress/cull')
+        app.release()
+        window.shows_progress('Done in')
+        window.is_ready()
+        expect(chosen).to_have_text('All types')
+        expect(page.locator('#gallery .photo-card')).to_have_count(len(list(app.photos.iterdir())))
+
+        # The app gets that with the next request, here the start of Dedup.
+        window.open_step('dedup')
+        window.start()
+        window.shows_progress('unique of')
+        window.is_ready()
+        assert app.options()['type'] == 'all'
+
+        # The same if another window then chooses one.
+        window.open_step('cull')
+        for strictness, held in ('1.15', 'all'), ('1.2', 'heic'), ('1.25', 'all'):
+            if held == 'heic':
+                app.set(type='heic')
+            with page.expect_response('**/api/weights'):
+                page.fill('#opt', strictness)
+            page.evaluate('selecting')
+            expect(chosen).to_have_text('All types')
+            window.shows_photos()
+            assert app.options()['type'] == held
 
 
 def test_god_mode_stops_after_a_failure(started):
