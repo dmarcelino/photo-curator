@@ -234,6 +234,14 @@ class Window:
     def shows_photos(self):
         expect(self.page.locator('#gallery .photo-card').first).to_be_visible()
 
+    def names(self):
+        return self.page.locator('#gallery .photo-name').all_inner_texts()
+
+    def remove(self, name):
+        card = self.page.locator('.photo-card', has=self.page.get_by_text(name, exact=True))
+        card.locator('.remove-btn').click()
+        expect(card).to_have_count(0)
+
     def says(self, text):
         """In a message, now or earlier since the page was loaded."""
         try:
@@ -304,6 +312,7 @@ def test_from_the_settings_to_the_export(started):
         window.open_step('dedup')
         page.fill('#opt', '0.9')
         window.open_step('rank')
+        page.fill('#topn', '12')
         window.open_step('cull')
         expect(page.locator('#opt')).to_have_value('1.3')
         expect(page.locator('#optVal')).to_have_text('1.30')
@@ -345,12 +354,22 @@ def test_from_the_settings_to_the_export(started):
                     smaller.append(source.name)
         assert smaller == [name]             # so no crop that was only suggested
 
+        window.remove(next(shown for shown in window.names() if shown != name))
+        expect(page.locator('#removedN')).to_have_text('1')
+        left = window.names()
+        assert name in left and len(left) == count - 1
+
         # It asks for these again and again, so a reload can cut that off.
         window.expected = {('/api/shortcuts', CUT_OFF)}
         page.reload()
-        window.shows_step('cull')
-        expect(page.locator('#gallery')).to_contain_text('Step 1 · Cull')
-        window.choose(app.photos)            # the script still works
+        window.shows_step('rank')
+        expect(page.locator('#folderInput')).to_have_value(str(app.photos))
+        expect(page.locator('#gallery .photo-name')).to_have_text(left)
+        expect(page.locator('#removedN')).to_have_text('1')
+        expect(page.locator('#topn')).to_have_value('12')
+        window.open_step('finish')
+        expect(page.locator('#suggestCrops')).to_be_checked()
+        expect(cropped.locator('.photo-name')).to_have_text(name)
         window.is_ready()
 
 
@@ -360,6 +379,11 @@ def test_a_second_start_leads_to_the_step_that_runs(started):
         app.hold()
         first.start()
         first.shows_progress('Culling')
+        first.expected = {('/api/shortcuts', CUT_OFF), ('/api/progress/cull', CUT_OFF)}
+        first.page.reload()                  # and it goes on following the Cull
+        first.shows_step('cull')
+        first.shows_progress('Culling')
+        first.shows_stop()
 
         second.expected = {('/api/run/dedup', 409)}
         second.open_step('dedup')

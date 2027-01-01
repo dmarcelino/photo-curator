@@ -42,7 +42,6 @@ let alike=PEOPLE.alike, alikeTimer=null, peopleRequest=0, peopleShown=false;
 let peopleFolder=null;   // whose faces are all known, from People or from Rank
 let runFolder=null, runCoverage=false;   // of the step that runs: both can change meanwhile
 let culled=[], culledFolder=null;        // what Cull showed last, to go back to it
-let optionsSent=true;    // whether the app has the options of this page. Not after following a step of another one
 
 /* theme */
 const tt=document.getElementById('themeToggle');
@@ -223,10 +222,11 @@ const isRanked=()=>!!folder&&folder===rankedFolder;
 /* Everything that changes the selection without measuring anything. Resolves to whether
    the app has it. */
 let selectRequest=0, selecting=Promise.resolve(true);
+let joinedWith=0;                          // the last of these requests when this page joined a step
 /* Sent with every request that needs it, because an earlier one can still be on its way. */
 const chosenOptions=()=>({weights,topn,people_coverage:peopleCoverage,suggest_crops:suggestCrops,suggest_brighter:suggestBrighter,alike});
 function selectAgain(){
-  clearTimeout(weightTimer);weightTimer=null;optionsSent=true;
+  clearTimeout(weightTimer);weightTimer=null;
   const n=++selectRequest;
   return selecting=ask('/api/weights',{body:chosenOptions(),failure:"The selection couldn't be updated. Is Photo Curator still running?"})
     .then(({status,d})=>{
@@ -236,6 +236,25 @@ function selectAgain(){
       if(isRunning?d.folder===runFolder:isRanked()&&d.folder===folder)renderRanking(d);
       else if(!isRunning&&isRanked()&&showsRanking(currentStep)){rankedFolder=null;activateStep(currentStep);}
       return true;});
+}
+/* ---- what the app holds ---- */
+const askState=()=>ask('/api/state',{failure:LOST});
+/* Into the variables, with the names that chosenOptions() sends, and into the controls. An option that
+   the answer doesn't have stays as it is. */
+function takeState(held){
+  ({weights=weights,topn=topn,people_coverage:peopleCoverage=peopleCoverage,suggest_crops:suggestCrops=suggestCrops,
+    suggest_brighter:suggestBrighter=suggestBrighter,alike=alike}=held.options);
+  rankedFolder=held.ranked_folder;
+  renderSettings();
+}
+/* When a step ends that this page only followed: another window can have changed an option since. What
+   was changed on this page meanwhile counts more: it is sent, or about to be. */
+async function takeStateAgain(){
+  await selecting;
+  const n=selectRequest;
+  if(weightTimer)return;
+  const {status,d}=await askState();
+  if(status===200&&n===selectRequest&&!weightTimer)takeState(d);
 }
 /* ---- installing what People needs ---- */
 /* People and Rank show the same box. Nothing is downloaded before the user presses the button.
@@ -538,17 +557,21 @@ function startStep(step){
       ftype:step==='cull'?'all':cullType,
       pair:step==='cull'?'both':pairMode,
       ...selectedRange(),...chosenOptions()}})
-    .then(({status,d})=>{
-      if(status===409){refuseStep(step,d.error+(d.folder===folder?'':'. Its folder: '+d.folder),before,d);return;}
+    .then(async({status,d})=>{
+      if(status===409){                      // another step runs: follow it, with the app's options
+        toast(d.error+(d.folder===folder?'':'. Its folder: '+d.folder),'bad');
+        const now=await askState();
+        if(now.status===200)refuseStep(step,'',before,()=>joinStep(d.running,d.folder,now.d));
+        else refuseStep(step,LOST,before);
+        return;}
       if(d.error){refuseStep(step,d.error,before);return;}
-      if(showsRanking(step))optionsSent=true;
       follow(step);});
 }
-/* The run never started, so all results are as before. `busy` says which step runs instead. */
-function refuseStep(step,reason,before,busy){
-  toast(reason,'bad');
+/* The run never started, so all results are as before. `join` follows the step that runs instead. */
+function refuseStep(step,reason,before,join){
+  if(reason)toast(reason,'bad');
   runningStep=null;[rankedFolder,culledFolder,peopleFolder]=before;setStartBtn(false);
-  if(busy)joinStep(busy.running,busy.folder);
+  if(join)join();
   else if(showsRanking(step))activateStep(step);
   else{                                    // not activateStep(), which draws the settings of the step anew
     document.getElementById('progressWrap').style.display='none';
@@ -562,14 +585,14 @@ function follow(step,joined=false){
   setTimeout(()=>poll(step,joined),200);
 }
 /* This step was running already, for the folder f: it was started before this page was loaded, or
-   in another window. So it has the options of that page, and this one doesn't send its own, as
-   activateStep() would for a folder that is ranked. Finish only runs for the folder that is
-   ranked. */
-function joinStep(step,f){
-  if(showsRanking(step))rankedFolder=null;
+   in another window. So the page takes the options that the app holds. */
+function joinStep(step,f,held){
+  takeState(held);
+  if(showsRanking(step))rankedFolder=null;   // or activateStep() would ask for the ranking, which comes with the progress
   activateStep(step);showRunning(step,f);
-  optionsSent=runCoverage=false;
-  if(step==='finish')rankedFolder=f;
+  runCoverage=false;                         // the app says what is on now, not what the step was started with
+  if(step==='finish')rankedFolder=held.ranked_folder;
+  joinedWith=selectRequest;
   follow(step,true);
 }
 function doStart(){
@@ -643,8 +666,15 @@ function loseStep(step,joined){
   if(folder!==runFolder&&!godMode&&(joined||showsRanking(step)))activateStep(step);      // another one is chosen
   if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
 }
+/* The window that started a search sends its options once more when it ends. If one was changed on this
+   page since it joined, this page does so too, and doesn't take back what the user chose here. */
+async function askProgress(step,joined){
+  const answer=await ask('/api/progress/'+step);
+  if(joined&&answer.status===200&&!answer.d.running&&!(step==='finish'&&selectRequest!==joinedWith))await takeStateAgain();
+  return answer;
+}
 function poll(step,joined){
-  keepAsking(()=>ask('/api/progress/'+step),d=>{
+  keepAsking(()=>askProgress(step,joined),d=>{
     document.getElementById('progressFill').style.width=d.progress+'%';
     document.getElementById('progressText').textContent=d.status;
     if(d.range)sayUsedDates(d.range);
@@ -672,7 +702,7 @@ function poll(step,joined){
       if(folder!==runFolder&&!godMode&&(joined||showsRanking(step))){      // another one is chosen
         if(joined)for(const kind in st){const id='s'+kind[0].toUpperCase()+kind.slice(1);document.getElementById(id).textContent=0;}
         activateStep(step);}
-      else if(step==='finish'&&optionsSent)selectAgain();      // for what was changed just now
+      else if(step==='finish')selectAgain();      // for what was changed just now
       showUsedDates();
       // God mode: let the orchestrator advance to the next step, or stop.
       if(godResolve){const r=godResolve;godResolve=null;r(d);}}
@@ -1448,7 +1478,7 @@ exportBtn.onclick=()=>{
   exportBtn.disabled=true;
   // First what was changed just now, so that the export has the photos on the page.
   (weightTimer?selectAgain():selecting.then(ok=>ok||selectAgain())).then(ok=>ok?ask('/api/export',{
-    body:{profile,output,...(optionsSent?{topn}:{})},   // else that of the app
+    body:{profile,output,topn},
     failure:"The export couldn't be started. Is Photo Curator still running?"}):null).then(answer=>{
       exportBtn.disabled=false;
       if(!answer)return;                   // the reason was already shown
@@ -1487,3 +1517,15 @@ function showExportResult(r){
 }
 /* An export goes on when the page is reloaded. */
 ask('/api/progress/export').then(({d})=>{if(d.running)followExport();});
+/* What the app still holds, from before this page was loaded or from another window. Until that is
+   known, nothing can start, or it would start with the defaults of this script. */
+startBtn.disabled=godBtn.disabled=true;
+askState().then(({status,d})=>{
+  startBtn.disabled=godBtn.disabled=false;
+  if(status!==200){toast("Photo Curator doesn't answer. Is it still running?",'bad');return;}
+  takeState(d);
+  if(d.folder&&!folder){chooseFolder(d.folder);document.getElementById('folderInput').value=folder;}
+  if(d.running){
+    if(d.running_folder!==folder)toast(`${stepName(d.running)} is running for another folder: ${d.running_folder}`);
+    joinStep(d.running,d.running_folder,d);}
+  else if(isRanked())activateStep('rank');});
