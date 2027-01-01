@@ -119,9 +119,12 @@ def test_a_damaged_photo_is_named(folder, client, step):
 
 
 @pytest.mark.parametrize('seeds, damaged, counted', [
-    ((1, 2, 3), ['broken.jpg'], "3 unique of 3 (100%) · 0 dupes · couldn't read 1 file: broken.jpg"),
-    ((1, 1, 3), ['broken.jpg'], "2 unique of 3 (67%) · 1 dupes · couldn't read 1 file: broken.jpg"),
-    ((), ['x.jpg', 'y.jpg'], "0 unique of 0 (0%) · 0 dupes · couldn't read 2 files: x.jpg, y.jpg"),
+    ((1, 2, 3), ['broken.jpg'], "3 unique of 3 (100%) · 0 dupes · couldn't read 1 file: broken.jpg"
+                                " · the photo that wasn't compared is kept too"),
+    ((1, 1, 3), ['broken.jpg'], "2 unique of 3 (67%) · 1 dupes · couldn't read 1 file: broken.jpg"
+                                " · the photo that wasn't compared is kept too"),
+    ((), ['x.jpg', 'y.jpg'], "0 unique of 0 (0%) · 0 dupes · couldn't read 2 files: x.jpg, y.jpg"
+                             " · the 2 photos that weren't compared are kept too"),
     ((1, 2, 3), [], '3 unique of 3 (100%) · 0 dupes'),
     ((1, 1, 3), [], '2 unique of 3 (67%) · 1 dupes'),
 ], ids=['one damaged', 'and two alike', 'only damaged', 'none damaged', 'none, and two alike'])
@@ -135,7 +138,8 @@ def test_dedup_counts_only_what_it_could_read(tmp_path, client, seeds, damaged, 
     damage(folder, *damaged)
     progress = start(client, 'dedup', folder)
     assert re.fullmatch(rf'Done in \d+s · {re.escape(counted)}', progress['status'])
-    # Only the sentence leaves them out: each still has a card and a group, and goes on to Rank.
+    # Only the numbers of the sentence leave them out: each still has a card and a group, and goes
+    # on to Rank. So the sentence says that they are kept too.
     assert set(damaged) <= set(names(progress))
     assert progress['stats']['groups'] == len(set(seeds)) + len(damaged)
     if damaged:

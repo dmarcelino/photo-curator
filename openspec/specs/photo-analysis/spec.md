@@ -139,7 +139,7 @@ On a computer with at least four processor cores, the app SHALL process several 
 - **THEN** the step ends with the same message as with one photo at a time
 
 ### Requirement: Steps of the page name the photos they couldn't read
-When Cull, Dedup or Rank on the page ran to its end, its status SHALL name the photos that the step couldn't read, in the same words in all three: how many, and the names of the first three. A photo that a complete Cull couldn't measure SHALL NOT be measured by a Dedup or Rank that builds on that Cull, and is named by Cull only. With a range of dates, each step SHALL also name the photos whose date is out of reach when it starts. The numbers in Dedup's final status SHALL count only the photos that it could measure, as Cull's do: a photo that it names as unread is neither one of the unique photos nor part of their total.
+When Cull, Dedup or Rank on the page ran to its end, its status SHALL name the photos that the step couldn't read, in the same words in all three: how many, and the names of the first three. A photo that a complete Cull couldn't measure SHALL NOT be measured by a Dedup or Rank that builds on that Cull, and is named by Cull only. With a range of dates, each step SHALL also name the photos whose date is out of reach when it starts. The numbers in Dedup's final status SHALL count only the photos that it could measure, as Cull's do: a photo that it names as unread is neither one of the unique photos nor part of their total. Such a photo still has a card in Dedup's list and counts in the number of unique photos next to it, so the status SHALL also say that the photos that weren't compared are kept too.
 
 #### Scenario: Damaged photo in Dedup
 - **WHEN** Dedup runs for a folder with a damaged photo `broken.jpg`, without a Cull before
@@ -148,6 +148,7 @@ When Cull, Dedup or Rank on the page ran to its end, its status SHALL name the p
 #### Scenario: Dedup's count
 - **WHEN** Dedup runs for a folder with three photos that differ and a damaged photo `broken.jpg`, without a Cull before
 - **THEN** its status says "3 unique of 3 (100%) · 0 dupes" and "couldn't read 1 file: broken.jpg", where it said "4 unique of 4" before
+- **AND** it says "the photo that wasn't compared is kept too", because the list shows four photos
 
 #### Scenario: Damaged photo in Rank
 - **WHEN** Rank runs for a folder with a damaged photo `broken.jpg`, without a Cull or Dedup before

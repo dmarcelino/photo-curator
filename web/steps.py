@@ -292,6 +292,14 @@ def _unread(analysis):
     return f" · couldn't read {_files(names)}" if names else ''
 
 
+def _kept_too(count):
+    """For Dedup, whose list and number of unique photos have those that it couldn't compare."""
+    if not count:
+        return ''
+    return (" · the photo that wasn't compared is kept too" if count == 1
+            else f" · the {count} photos that weren't compared are kept too")
+
+
 def _not_searched(count, what):
     return (f" · couldn't look for {what} in {count} photo{'' if count == 1 else 's'}"
             if count else '')
@@ -456,11 +464,13 @@ def run_dedup(folder, settings):
             s['complete'] = True   # full pass finished — survivors safe to chain
             s['progress'] = 100
             # Like Cull, count only what could be measured. Rank gets the others too, and tries again.
+            # Each of them still has a card and a group, so the sentence says that too.
             of = len(set(names).difference(analysis.problems))
             unique = len(set(analysis.best()).difference(analysis.problems))
+            others = len(analysis.best()) - unique
             _say(s, f"Done in {clock.elapsed()} · {unique} unique of {of} "
                     f"({unique/max(of, 1)*100:.0f}%) · {of - unique} dupes"
-                    f"{_unread(analysis)}{_changed(analysis)}")
+                    f"{_unread(analysis)}{_changed(analysis)}{_kept_too(others)}")
 
 
 # --------------------------------------------------------------------------- #
