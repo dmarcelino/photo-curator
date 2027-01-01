@@ -51,7 +51,7 @@ uv run --no-project --with ruff==0.17.8 ruff check
 
 ## Done means
 1. Tests for the changed part pass, then all tests and the linter.
-2. After a change of the page, run `tests/browser_smoke.py`. It runs the page's script in Chromium: the settings and God Mode up to an accepted crop and the export, a second start, a step that fails, a start without an answer, and a lost connection. The normal tests don't include it and only check the script's syntax, addresses and ids. Try what it doesn't cover in the demo, and say what you checked.
+2. After a change of the page, run `tests/browser_smoke.py`. It runs the page's script in Chromium: the settings and God Mode up to an accepted crop and the export, a second start, a step that fails, a start without an answer, and a lost connection. CI runs it on every pull request, but it isn't required for merging yet. The normal tests don't include it and only check the script's syntax, addresses and ids. Try what it doesn't cover in the demo, and say what you checked.
 3. If behaviour changed, the spec in `openspec/specs/` says so. `README.md` and `SECURITY.md` change only if users or stored data are affected.
 4. Moving code, changing behaviour and adding something are separate commits.
 

@@ -28,10 +28,13 @@ jobs:
       # Playwright downloads the version of Chromium that belongs to its own version.
       - run: python -m playwright install --with-deps --only-shell chromium
       - run: python -m pytest tests/browser_smoke.py --basetemp="$RUNNER_TEMP/browser"
-      # A picture of each window, what happened in it, and the log of the app.
+      # A picture of each window, what happened in it, and the log of the app. If the time limit
+      # ends the job, there are only the logs.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: browser-failure
-          path: ${{ runner.temp }}/browser/*0/failure/
+          path: |
+            ${{ runner.temp }}/browser/*0/failure/
+            ${{ runner.temp }}/browser/*0/app.log
           retention-days: 14
