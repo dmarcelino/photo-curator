@@ -1,8 +1,15 @@
 import functools
 import json
 import logging
+import os
 import threading
 from dataclasses import replace
+
+# Before numpy is loaded, here and in every program that a test starts: else each of them starts
+# a thread per processor core, which the tests don't need and which slows them down when they
+# run in several processes.
+os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+os.environ.setdefault('OMP_NUM_THREADS', '1')
 
 import pytest
 from fake_faces import BodyModel, ColourModel, body_entry, entry, finder_entry
