@@ -46,8 +46,8 @@ def start(client, step, folder, **options):
 
 
 def up_to_rank(client, folder, **options):
-    for step in ('cull', 'dedup'):
-        start(client, step, folder, opt={'cull': 1.0, 'dedup': 0.8}[step])
+    start(client, 'cull', folder, strictness=1.0)
+    start(client, 'dedup', folder, similarity=0.8)
     return start(client, 'rank', folder, **options)
 
 

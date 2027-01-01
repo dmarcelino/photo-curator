@@ -299,7 +299,7 @@ def test_a_deciding_module_reads_nothing(module):
 
 # What says which settings are valid. It is in a module that can read, because the limits of one
 # belong to a model.
-OF_THE_SETTINGS = ('defaults', 'limits_of', 'described', 'file_type')
+OF_THE_SETTINGS = ('defaults', 'limits_of', 'described', 'file_type', 'changed')
 
 
 @pytest.mark.parametrize('function', OF_THE_SETTINGS)

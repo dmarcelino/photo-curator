@@ -270,11 +270,17 @@ folder: null or text
     '/api/state': """
 folder: null or text
 options: object
+options.adaptive: bool
 options.alike: number
+options.pairs: text
 options.people_coverage: bool
+options.rescue: bool
+options.similarity: number
+options.strictness: number
 options.suggest_brighter: bool
 options.suggest_crops: bool
 options.topn: number
+options.type: text
 options.weights: object
 options.weights.aesthetic: number
 options.weights.color: number
@@ -540,6 +546,8 @@ REFUSED = {
     'a search without a ranking': ('/api/run/finish', {'suggest_crops': True}, 400),
     'how alike faces must be, for a step': ('/api/run/rank', {'alike': 7}, 400),
     'how alike faces must be': ('/api/weights', {'alike': 7}, 400),
+    'a strictness that is not allowed': ('/api/run/cull', {'strictness': 99}, 400),
+    'a TOP N that is not allowed': ('/api/weights', {'topn': 0}, 400),
     'the dates of no folder': ('/api/dates', {'folder': ''}, 400),
     'the dates of a folder that does not exist': ('/api/dates', {'folder': 'missing'}, 400),
     'a mark for a photo that is gone': ('/api/toggle-status', {'path': 'gone.jpg'}, 404),

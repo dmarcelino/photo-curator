@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -237,7 +238,7 @@ def test_a_failure_to_save(small, cull, app, monkeypatch, at_once, no_worker_lef
         save_measurement(self, photo, step, version, values)
     monkeypatch.setattr(Store, 'save_measurement', fail)
     at_once(count)
-    run_here('cull', small, 1.0, True, False)
+    run_here('cull', small, replace(app.state['settings'], rescue=False))
     assert app.state['cull']['status'] == 'Error: the disk is full at 05.jpg'
     assert not app.state['cull']['running']
     assert saved_steps('cull') == {f'0{i}.jpg' for i in range(5)}

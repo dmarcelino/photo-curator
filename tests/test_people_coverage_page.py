@@ -129,8 +129,8 @@ def test_a_stopped_run(folder, client, app, model, calls, one_at_a_time):
     def stop(bgr):
         app.state['rank']['cancel'] = model.calls == calls
         return find(model, bgr)
-    app.state.update(people_coverage=True)
-    run_here('rank', folder, model=stop)
+    choose(client, people_coverage=True)
+    run_here('rank', folder, app.state['settings'], stop)
     page = client.get('/api/progress/rank').json
     assert page['status'].startswith('Stopped') and 'not applied' in page['status']
     assert page['photos'] == standard['photos'] and not page['coverage']['applied']
@@ -193,7 +193,7 @@ def test_a_limit_out_of_range_is_refused(folder, client, app, model, alike):
     for response in (client.post('/api/weights', json={'alike': alike}),
                      client.post('/api/run/rank', json={'folder': str(folder), 'alike': alike})):
         assert response.status_code == 400 and '0.3 to 0.6' in response.json['error']
-    assert app.state['alike'] == 0.4 and app.state['rank']['status'] == 'Idle'
+    assert app.state['settings'].alike == 0.4 and app.state['rank']['status'] == 'Idle'
 
 
 def test_nobody_in_the_photos(tmp_path, client, model):
@@ -238,9 +238,9 @@ def test_the_pair_setting_was_changed_after_dedup(tmp_path, client, model):
     raw_photo(tmp_path / 'photos' / 'pair.rw2')
     save(tmp_path / 'photos' / 'pair.jpg', scene(1))
     face_photo(tmp_path / 'photos' / 'red.png', 'red')
-    start(client, 'dedup', tmp_path / 'photos', pair='raw')
-    standard = start(client, 'rank', tmp_path / 'photos', pair='jpg')
-    page = start(client, 'rank', tmp_path / 'photos', pair='jpg', people_coverage=True)
+    start(client, 'dedup', tmp_path / 'photos', pairs='raw')
+    standard = start(client, 'rank', tmp_path / 'photos', pairs='jpg')
+    page = start(client, 'rank', tmp_path / 'photos', pairs='jpg', people_coverage=True)
     assert page['coverage']['people'] == 1
     assert names(page) == names(standard) and 'pair.rw2' in names(page)
 

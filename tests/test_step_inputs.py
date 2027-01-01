@@ -206,15 +206,15 @@ def test_filter_and_pairs_apply_to_dedup_and_rank(tmp_path, dedup, rank, app):
     save(tmp_path / 'pair.jpg', scene(1))
     save(tmp_path / 'single.jpg', scene(2))
 
-    assert rank(tmp_path, ftype='raw') == ['pair.rw2']
-    assert rank(tmp_path, pair='raw') == ['pair.rw2', 'single.jpg']
-    assert rank(tmp_path, pair='jpg') == ['pair.jpg', 'single.jpg']
-    assert rank(tmp_path, ftype='heic') == []
+    assert rank(tmp_path, type='raw') == ['pair.rw2']
+    assert rank(tmp_path, pairs='raw') == ['pair.rw2', 'single.jpg']
+    assert rank(tmp_path, pairs='jpg') == ['pair.jpg', 'single.jpg']
+    assert rank(tmp_path, type='heic') == []
     assert app.state['rank']['status'] == 'No HEIC images to rank'
 
-    assert dedup(tmp_path, ftype='raw') == ['pair.rw2']
-    assert dedup(tmp_path, pair='raw') == ['pair.rw2', 'single.jpg']
-    assert dedup(tmp_path, pair='jpg') == ['pair.jpg', 'single.jpg']
+    assert dedup(tmp_path, type='raw') == ['pair.rw2']
+    assert dedup(tmp_path, pairs='raw') == ['pair.rw2', 'single.jpg']
+    assert dedup(tmp_path, pairs='jpg') == ['pair.jpg', 'single.jpg']
 
 
 # --------------------------------------------------------------- over the server
@@ -225,12 +225,12 @@ def test_a_full_run_the_way_the_page_does_it(folder, client, app):
         assert progress['outcome'] == 'finished'
         return progress
 
-    result = run('cull', opt=1.0, adaptive=True, rescue=False)
+    result = run('cull', strictness=1.0, adaptive=True, rescue=False)
     assert result['progress'] == 100
     assert result['stats'] == {'images': 4, 'sharp': 3, 'soft': 0, 'blurry': 1}
-    result = run('dedup', opt=0.8, ftype='all', pair='both')
+    result = run('dedup', similarity=0.8, type='all', pairs='both')
     assert result['stats'] == {'groups': 2}
-    result = run('rank', topn=1, ftype='all', pair='both')
+    result = run('rank', topn=1, type='all', pairs='both')
     assert result['stats'] == {'images': 2}
     assert [p['rank'] for p in result['photos']] == [1]
     assert app.load_recents() == [str(folder)]

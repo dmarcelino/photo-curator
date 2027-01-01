@@ -13,7 +13,7 @@ from page_helpers import (choose, crop_marks as marks, names, photo, start, up_t
 import photo_curator as app
 from curator import bodies, faces, images, models
 from curator.measure import CHANGED
-from curator.pipeline import Analysis, Settings
+from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings
 from curator.store import open_store
 
 
@@ -167,7 +167,7 @@ def test_other_weights_and_the_search(folder, client, model):
     first = names(up_to_rank(client, folder, topn=1))
     start(client, 'finish', folder, suggest_crops=True)
     for weight in ('composition', 'technical', 'sharpness', 'color', 'aesthetic'):
-        page = choose(client, weights={w: 100 if w == weight else 0 for w in (
+        page = choose(client, weights={w: 50 if w == weight else 0 for w in (
             'composition', 'technical', 'sharpness', 'color', 'aesthetic')})
         assert searched(page) == (names(page) == first)
         if names(page) != first:
@@ -181,16 +181,16 @@ def test_the_search_is_for_the_selection_in_its_request(folder, client, model):
     its way."""
     first = names(up_to_rank(client, folder, topn=1))
     for weight in ('composition', 'technical', 'sharpness', 'color', 'aesthetic'):
-        weights = {w: 100 if w == weight else 0 for w in (
+        weights = {w: 50 if w == weight else 0 for w in (
             'composition', 'technical', 'sharpness', 'color', 'aesthetic')}
         best = names(choose(client, weights=weights))
-        choose(client, weights=dict(app.DEFAULT_WEIGHTS))
+        choose(client, weights=DEFAULT_WEIGHTS)
         if best != first:
             break
     else:
         pytest.fail('every weight selects the same photo, so this tests nothing')
     assert names(start(client, 'rank', folder, weights=weights)) == best    # the same for Rank
-    choose(client, weights=dict(app.DEFAULT_WEIGHTS))
+    choose(client, weights=DEFAULT_WEIGHTS)
     answer = start(client, 'finish', folder, suggest_crops=True, weights=weights)
     assert names(answer) == best and set(measured()) == set(best) and searched(answer)
     answer = start(client, 'finish', folder, topn=3)

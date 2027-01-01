@@ -87,10 +87,10 @@ def test_a_mark_during_the_last_refresh_of_cull(folder, client, monkeypatch):
 
 @pytest.mark.parametrize('host', ['127.0.0.1', 'localhost'])
 def test_an_origin_on_another_port_is_refused(client, app, host):
-    before = app.state['topn']
+    before = app.state['settings'].top
     response = client.post('/api/weights', json={'topn': before + 1},
                            headers={'Origin': f'http://{host}:{app.PORT + 1}'})
-    assert (response.status_code, app.state['topn']) == (403, before)
+    assert (response.status_code, app.state['settings'].top) == (403, before)
 
 
 @pytest.mark.parametrize('origin', ['http://127.0.0.1:{port}', 'http://localhost:{port}',
@@ -136,7 +136,7 @@ def test_a_rank_without_a_readable_photo_names_them(tmp_path, client):
 def test_a_rank_with_nothing_to_rank_names_them(folder, client):
     """It still scores the photos that are left out."""
     damage(folder, 'broken.jpg')
-    status = start(client, 'rank', folder, ftype='heic')['status']
+    status = start(client, 'rank', folder, type='heic')['status']
     assert status == "No HEIC images to rank · couldn't read 1 file: broken.jpg"
 
 

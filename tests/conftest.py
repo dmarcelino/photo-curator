@@ -2,6 +2,7 @@ import functools
 import json
 import logging
 import threading
+from dataclasses import replace
 
 import pytest
 from fake_faces import BodyModel, ColourModel, body_entry, entry, finder_entry
@@ -140,7 +141,8 @@ def cull(app):
     """Run Cull on a folder, the way the page does with its default settings."""
     def run(folder, strictness=1.0, adaptive=True, rescue=False):
         app.state['folder'] = str(folder)
-        run_here('cull', folder, strictness, adaptive, rescue)
+        run_here('cull', folder, replace(app.state['settings'], strictness=strictness,
+                                         adaptive=adaptive, rescue=rescue))
         assert app.state['cull']['outcome'] in ('finished', 'stopped')
         return {p['name']: p['tier'] for p in app.state['cull']['photos']}
     return run
@@ -149,9 +151,10 @@ def cull(app):
 @pytest.fixture
 def dedup(app):
     """Run Dedup on a folder and return the names of the photos it keeps."""
-    def run(folder, threshold=0.8, **options):
+    def run(folder, similarity=0.8, **settings):
         app.state['folder'] = str(folder)
-        run_here('dedup', folder, threshold, **options)
+        run_here('dedup', folder, replace(app.state['settings'], similarity=similarity,
+                                          **settings))
         assert app.state['dedup']['outcome'] in ('finished', 'stopped')
         return [p.replace('\\', '/').rsplit('/', 1)[-1]
                 for p in app.state['dedup']['kept_paths']]
@@ -161,9 +164,9 @@ def dedup(app):
 @pytest.fixture
 def rank(app):
     """Run Rank on a folder and return the names of the photos it scores."""
-    def run(folder, **options):
+    def run(folder, model=None, **settings):
         app.state['folder'] = str(folder)
-        run_here('rank', folder, **options)
+        run_here('rank', folder, replace(app.state['settings'], **settings), model)
         assert app.state['rank']['outcome'] in ('finished', 'stopped')
         return [s.filename for s in app.state['rank']['scores']]
     return run
@@ -172,9 +175,9 @@ def rank(app):
 @pytest.fixture
 def finish(app):
     """Look for improvements in the TOP N of what `rank` ranked, with fake models."""
-    def run(finder, body_model=None, **options):
+    def run(finder, body_model=None):
         run_here('finish', app.ranked_folder(), dict(app.state['rank']),
-                 [p['name'] for p in app.build_topn()], finder, body_model, **options)
+                 [p['name'] for p in app.build_topn()], app.state['settings'], finder, body_model)
         assert app.state['finish']['outcome'] in ('finished', 'stopped')
         return app.state['finish']['status']
     return run
@@ -213,7 +216,7 @@ def people(app):
     def run(folder, model=None):
         model = model or ColourModel()
         app.state['folder'] = str(folder)
-        run_here('people', folder, faces.CURRENT, model)
+        run_here('people', folder, app.state['settings'], faces.CURRENT, model)
         assert app.state['people']['outcome'] in ('finished', 'stopped')
         return {name: len(those) for name, (_, those) in app.state['people']['found'].items()}
     return run

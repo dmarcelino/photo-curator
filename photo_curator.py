@@ -44,7 +44,7 @@ from collections import deque
 from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from typing import Callable, NamedTuple
 from urllib.parse import quote
@@ -55,7 +55,7 @@ from PIL import Image, ImageOps
 from curator import (bodies, coverage, dates, decide, export, faces, folders, images, models,
                      paths)
 from curator.brighter import a_little
-from curator.decide import CATEGORIES, weighted_overall
+from curator.decide import weighted_overall
 from curator.export import PROFILES, dated_name, export_photos, output_problem, write_preview
 from curator.folders import IMG_EXTS, fmt_of, folder_problem, ftype_label, list_images
 from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview,
@@ -63,7 +63,8 @@ from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_pre
 from curator.measure import CHANGED
 from curator.models import IncludedError, ModelError
 from curator.people import everyone, without_ignored
-from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings, to_apply, with_everyone
+from curator.pipeline import (SETTINGS, Analysis, changed, defaults, limits_of, to_apply,
+                              with_everyone)
 from curator.store import (TIERS, Photo, StoreError, damaged_files, delete_measured, notice,
                            open_store)
 from curator.workers import Stopped
@@ -271,14 +272,11 @@ STEPS = tuple(NEW_ENTRY)
 def _initial_state():
     return {
         'folder': None,
-        'weights': dict(DEFAULT_WEIGHTS),
-        'topn': 50,
+        # A Settings, replaced as a whole by _put_options(). Each step has its own range of dates,
+        # and the export's request names the profile, so those fields stay as they are.
+        'settings': defaults(),
         'excluded': set(),          # paths of photos removed in Rank: the next one moves up
         'taken_out': set(),         # and in Finish: nothing takes their place
-        'people_coverage': False,
-        'alike': faces.CURRENT.alike,
-        'suggest_crops': False,
-        'suggest_brighter': False,
         'dates': _no_dates(),
         **{step: NEW_ENTRY[step]() for step in STEPS},
         'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
@@ -639,31 +637,25 @@ def _asked(step, folder, data):
     """Remember what a request to start a step says. Returns what the thread has to call, with
     the loaded models of the entries that come next, and the range of dates that is selected."""
     if step == 'finish':                     # its folder and its dates are those of the ranking
-        problem = _take_options(data) or finish_problem(folder)
+        settings, problem = _take_options(data)
+        problem = problem or finish_problem(folder, settings)
         if problem:
             raise Refused(problem)
-        needed = [faces.FINDER] + ([bodies.CURRENT] if state['suggest_crops'] else [])
-        return partial(run_finish, dict(state['rank']), [p['name'] for p in build_topn()],
-                       look_for_brighter=state['suggest_brighter']), needed, None
+        settings = _put_options(data)
+        needed = [faces.FINDER] + ([bodies.CURRENT] if settings.suggest_crops else [])
+        return partial(run_finish, dict(state['rank']),
+                       [p['name'] for p in build_topn(settings=settings)], settings), needed, None
     selected, problem = _asked_range(data)
     if problem and not range_from(step, folder):
         raise Refused(problem)
+    settings = _put_options(data)
     state['folder'] = folder
     save_recent(folder)
-    if step == 'cull':
-        return partial(run_cull, folder, float(data.get('opt') or 1.0),
-                       bool(data.get('adaptive', True)),
-                       bool(data.get('rescue', True))), [], selected
     if step == 'people':
-        return partial(run_people, folder, faces.CURRENT), [faces.CURRENT], selected
-    how = data.get('ftype', 'all'), data.get('pair', 'both')
-    if step == 'dedup':
-        return partial(run_dedup, folder, float(data.get('opt') or 0.8), *how), [], selected
-    problem = _take_options(data)
-    if problem:
-        raise Refused(problem)
-    needed = [faces.CURRENT] if state['people_coverage'] else []
-    return partial(run_rank, folder, *how), needed, selected
+        return partial(run_people, folder, settings, faces.CURRENT), [faces.CURRENT], selected
+    work = {'cull': run_cull, 'dedup': run_dedup, 'rank': run_rank}[step]
+    needed = [faces.CURRENT] if step == 'rank' and settings.people_coverage else []
+    return partial(work, folder, settings), needed, selected
 
 
 @contextmanager
@@ -817,15 +809,14 @@ def _narrow(analysis, s):
     return True
 
 
-def run_cull(folder, strictness, adaptive, rescue_on):
+def run_cull(folder, settings):
     """Only start_step() starts this, like the function of every step. It has claimed the step and
     emptied its entry before, which also has the range of dates."""
     s, clock, last_shown = state['cull'], _Clock(), [0.0]
     with _ending('cull'):
         _outdate_dedup(folder)
         with open_store() as store:
-            analysis = Analysis(store, folder, Settings(strictness=strictness, adaptive=adaptive,
-                                                        rescue=rescue_on, **s['range']))
+            analysis = Analysis(store, folder, replace(settings, **s['range']))
             if not _narrow(analysis, s):
                 return
 
@@ -913,7 +904,7 @@ def _culled_names(analysis):
 # --------------------------------------------------------------------------- #
 #  DEDUP
 # --------------------------------------------------------------------------- #
-def run_dedup(folder, threshold, ftype='all', pair='both'):
+def run_dedup(folder, settings):
     s = state['dedup']
     # Live-grid limits: rebuilding + shipping the full survivor list (and the
     # browser re-rendering every thumbnail) gets expensive past a few
@@ -924,9 +915,7 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
     clock, last_refresh = _Clock(), [0.0]
     with _ending('dedup'):
         with open_store() as store:
-            analysis = Analysis(store, folder,
-                                Settings(similarity=threshold, type=ftype or 'all', pairs=pair,
-                                         **s['range']))
+            analysis = Analysis(store, folder, replace(settings, **s['range']))
             if not _narrow(analysis, s):
                 return
             names = _culled_names(analysis)
@@ -936,8 +925,8 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
             # collapse RAW+JPG pairs of the same frame (setting in Dedup panel).
             names, _, _ = decide.without_other_types(names, analysis.settings)
             if not names:
-                _say(s, ('No images' if analysis.settings.type == 'all'
-                         else f'No {ftype_label(ftype)} images to dedup') + _unread(analysis))
+                _say(s, ('No images' if settings.type == 'all'
+                         else f'No {ftype_label(settings.type)} images to dedup') + _unread(analysis))
                 return
 
             def path_of(name):
@@ -994,17 +983,17 @@ def run_dedup(folder, threshold, ftype='all', pair='both'):
 _ranking_lock = threading.Lock()
 
 
-def with_people(topn):
+def with_people(topn, settings):
     """(what the selection is made from, and what with_everyone() returns) with People
     Coverage, or None if it is off or Rank hasn't looked for everyone yet. The page asks often, so
     the last result is kept until something changes."""
     s = state['rank']
     known = s['people']
-    if not state['people_coverage'] or not known:
+    if not settings.people_coverage or not known:
         return None
     removed = frozenset(state['excluded'])
     left_out = known['left_out'] | {Path(path).name for path in removed}
-    made_from = (known, topn, state['alike'], left_out, dict(state['weights']), known['ignored'])
+    made_from = (known, topn, settings.alike, left_out, settings.weights, known['ignored'])
     last = s['covered']
     if last and last[0][0] is known and last[0][1:] == made_from[1:]:
         return last
@@ -1013,14 +1002,15 @@ def with_people(topn):
     s['covered'] = result = (made_from, *with_everyone(
         scores, others, made_from[4], topn, known['groups'], left_out,
         {name: those for name, (_, those) in known['found'].items()}, known['sharpness'],
-        state['alike'], known['ignored']))
+        settings.alike, known['ignored']))
     return result
 
 
-def build_topn(topn=None):
-    topn = topn or state['topn']
-    rank_state, weights, excluded = state['rank'], state['weights'], state['excluded']
-    covered = with_people(topn)
+def build_topn(topn=None, settings=None):
+    settings = settings or state['settings']
+    topn, weights = topn or settings.top, settings.weights
+    rank_state, excluded = state['rank'], state['excluded']
+    covered = with_people(topn, settings)
     if covered:
         by_name = {s.filename: s for s in rank_state['scores'] + rank_state['left_out']}
         top = [by_name[name] for name in covered[1].selected]     # at most `topn`
@@ -1033,7 +1023,7 @@ def build_topn(topn=None):
         ov = weighted_overall(s, weights)
         out.append({
             'name': s.filename, 'path': s.path, 'thumb': thumb_url(s.path),
-            **improvements_of(s.filename), 'rank': rank, 'score': f"{ov:.1f}",
+            **improvements_of(s.filename, settings), 'rank': rank, 'score': f"{ov:.1f}",
             'scores': {'composition': round(s.composition), 'technical': round(s.technical),
                        'sharpness': round(s.sharpness), 'color': round(s.color),
                        'aesthetic': round(s.aesthetic)},
@@ -1054,13 +1044,13 @@ WHY_MISSING = {coverage.NO_PLACE: 'No place left', coverage.BLURRED: 'Only face 
                coverage.REMOVED: 'You removed them in Finish'}
 
 
-def who_appears():
+def who_appears(settings):
     """For the page: who appears in the TOP N, or why that isn't known. None without
     People Coverage, or if nothing was ranked."""
     s = state['rank']
-    if not state['people_coverage'] or not (s['running'] or s['scores'] or s['left_out']):
+    if not settings.people_coverage or not (s['running'] or s['scores'] or s['left_out']):
         return None
-    covered = with_people(state['topn'])
+    covered = with_people(settings.top, settings)
     if not covered:
         return {'applied': False, 'message': (
             'People are not taken into account yet.' if s['running'] else
@@ -1082,20 +1072,20 @@ def who_appears():
             'ignored': [as_json(person, 'Ignored') for person in ignored]}
 
 
-def improvements_of(name):
+def improvements_of(name, settings):
     """For the page: the crops and the brighter version of a ranked photo, and a thumbnail
     with everything that was accepted. Without any, there is nothing to say."""
     s = state['rank']
-    result = {**crops_of(name), **brighter_of(name)}
+    result = {**crops_of(name, settings), **brighter_of(name, settings)}
     if name in s['crops'] or name in s['brighter']:
         result['accepted_thumb'] = _crop_url(s['photos'][name], 'used', _used_box(name))
     return result
 
 
-def brighter_of(name):
+def brighter_of(name, settings):
     s = state['rank']
     accepted = s['brighter'].get(name)
-    suggested = s['search']['brighter'].get(name) if state['suggest_brighter'] else None
+    suggested = s['search']['brighter'].get(name) if settings.suggest_brighter else None
     if not accepted and not suggested:
         return {}
     photo = s['photos'][name]
@@ -1109,10 +1099,10 @@ def brighter_of(name):
                          'before': _brighter_url(photo, 'before', None), 'versions': those}}
 
 
-def crops_of(name):
+def crops_of(name, settings):
     s = state['rank']
     accepted = s['crops'].get(name)
-    suggested = s['search']['suggested'].get(name, []) if state['suggest_crops'] else []
+    suggested = s['search']['suggested'].get(name, []) if settings.suggest_crops else []
     if not accepted and not suggested:
         return {}
     photo = s['photos'][name]
@@ -1125,15 +1115,15 @@ def crops_of(name):
     return {'crops': those, 'cropped': bool(accepted), 'whole': _crop_url(photo, 'whole', WHOLE)}
 
 
-def suggestions(names):
+def suggestions(names, settings):
     """For the page: for each kind of suggestion, whether the photos of the TOP N, with these
     `names`, were searched for it, or None if it is off or if nothing was ranked. And what the
     user can do if some were not."""
     search, ranked = state['rank']['search'], ranked_folder()
     crops = ({'complete': search['searched'].issuperset(names)}
-             if ranked and state['suggest_crops'] else None)
+             if ranked and settings.suggest_crops else None)
     light = ({'complete': search['brighter_searched'].issuperset(names)}
-             if ranked and state['suggest_brighter'] else None)
+             if ranked and settings.suggest_brighter else None)
     missing = ' and '.join(what for what, known in (('crops', crops), ('brighter versions', light))
                            if known and not known['complete'])
     return {'crop_suggestions': crops, 'brighter_suggestions': light, 'not_searched': missing and (
@@ -1160,21 +1150,22 @@ def only_scored():
 def ranking():
     """What Rank and Finish show."""
     with _ranking_lock:
-        photos = build_topn()
-        return {'folder': ranked_folder(), 'photos': photos, 'coverage': who_appears(),
+        settings = state['settings']         # once: another request can replace it meanwhile
+        photos = build_topn(settings=settings)
+        return {'folder': ranked_folder(), 'photos': photos, 'coverage': who_appears(settings),
                 'range': state['rank']['range'],
                 'removed': len(state['excluded'] | state['taken_out']),
                 'taken_out': len(state['taken_out']), 'cull_changed': state['rank']['cull_changed'],
-                'only_scored': only_scored(), **suggestions([p['name'] for p in photos])}
+                'only_scored': only_scored(),
+                **suggestions([p['name'] for p in photos], settings)}
 
 
-def run_rank(folder, ftype='all', pair='both', model=None):
+def run_rank(folder, settings, model=None):
     """With the loaded model of faces.CURRENT, it also finds out what People Coverage needs."""
     s, clock = state['rank'], _Clock()
     with _ending('rank'):
         with open_store() as store:
-            analysis = Analysis(store, folder, Settings(type=ftype or 'all', pairs=pair,
-                                                        **s['range']))
+            analysis = Analysis(store, folder, replace(settings, **s['range']))
             if not _narrow(analysis, s):
                 return
             with _accepted_lock:
@@ -1198,11 +1189,11 @@ def run_rank(folder, ftype='all', pair='both', model=None):
             # collapse RAW+JPG pairs too (covers ranking straight from Cull/folder).
             before = len(names)
             names, reasons, npairs = decide.without_other_types(names, analysis.settings)
-            if analysis.settings.type != 'all':
+            if settings.type != 'all':
                 of_type = before - sum(r == 'other type' for r in reasons.values())
-                chain += f' · {ftype_label(ftype)} only ({of_type} of {before})'
+                chain += f' · {ftype_label(settings.type)} only ({of_type} of {before})'
             if npairs:
-                chain += f' · {npairs} RAW+JPG pairs → {pair.upper()}'
+                chain += f' · {npairs} RAW+JPG pairs → {settings.pairs.upper()}'
 
             skip = set(names)
             if culled is not None:
@@ -1286,8 +1277,8 @@ def run_rank(folder, ftype='all', pair='both', model=None):
                 _say(s, f"Done · ranked {len(s['scores'])} {chain} · elapsed {clock.elapsed()}"
                         + unread + gaps + _changed(analysis) + ' · Finish comes next')
             else:
-                _say(s, ('No images to rank' if analysis.settings.type == 'all'
-                         else f'No {ftype_label(ftype)} images to rank') + unread)
+                _say(s, ('No images to rank' if settings.type == 'all'
+                         else f'No {ftype_label(settings.type)} images to rank') + unread)
 
 
 def _not_searched(count, what):
@@ -1298,11 +1289,11 @@ def _not_searched(count, what):
 # --------------------------------------------------------------------------- #
 #  FINISH
 # --------------------------------------------------------------------------- #
-def finish_problem(folder):
+def finish_problem(folder, settings):
     """Why improvements can't be looked for in the photos of this folder now, or None."""
     if ranked_folder() != str(folder):
         return 'Rank this folder first'
-    if not (state['suggest_crops'] or state['suggest_brighter']):
+    if not (settings.suggest_crops or settings.suggest_brighter):
         return 'Switch on what Photo Curator should look for'
     return None
 
@@ -1317,19 +1308,20 @@ class _Kind(NamedTuple):
     searched: set            # the names of the photos that were searched for it
 
 
-def run_finish(ranking, names, finder, body_model=None, look_for_brighter=False):
+def run_finish(ranking, names, settings, finder, body_model=None):
     """Look for improvements to suggest in the photos of the TOP N, with these `names`, of a
     `ranking`, state['rank'] as it was when this was started. With the loaded model of
-    faces.FINDER: for crops if there is also that of bodies.CURRENT, and for brighter versions.
+    faces.FINDER: for crops if there is also that of bodies.CURRENT, and for brighter versions if
+    the settings say so.
     Doesn't change which photos are selected."""
     s, search = state['finish'], ranking['search']
     clock, found, light = _Clock(), {}, faces.FINDER
     with _ending('finish'):
         with open_store() as store:
-            analysis = Analysis(store, ranking['src_folder'], Settings(),
+            analysis = Analysis(store, ranking['src_folder'], settings,
                                 photos={name: ranking['photos'][name] for name in names})
             pace, kinds = _Pace(analysis.at_once), []
-            if look_for_brighter:
+            if settings.suggest_brighter:
                 kinds.append(_Kind(
                     'brighter versions', analysis.can_be_brighter,
                     (light.lightness_step, light.lightness_version), analysis.brighter,
@@ -1468,13 +1460,13 @@ def run_install():
         s['running'] = False
 
 
-def run_people(folder, entry, model):
+def run_people(folder, settings, entry, model):
     """Find the faces in all photos of the folder that are in the range of dates. Uses nothing
     else from the other steps, and changes nothing for them."""
     s, clock, found = state['people'], _Clock(), {}
     with _ending('people'):
         with open_store() as store:
-            analysis = Analysis(store, folder, Settings(**s['range']))
+            analysis = Analysis(store, folder, replace(settings, **s['range']))
             if not _narrow(analysis, s):
                 return
 
@@ -1890,7 +1882,7 @@ def api_run(step):
     if step not in STEPS:
         return jsonify({'error': 'bad step'}), 404
     folder = data.get('folder')
-    problem = folder_problem(folder)
+    problem = folder_problem(folder) or _take_options(data)[1]
     if problem:
         return jsonify({'error': problem}), 400
     try:
@@ -1909,35 +1901,32 @@ def _people_refusal():
     return problem + (' Press Install on the page first.' if can_install else '')
 
 
-def _alike_problem(alike):
-    low, high = faces.CURRENT.alike_range
-    # NaN is refused too.
-    return None if low <= alike <= high else f'How alike must be from {low} to {high}'
+# Held while the settings are read, changed and put back, so that two requests at once don't undo
+# each other's changes. No other lock is taken while it is held.
+_settings_lock = threading.Lock()
 
 
 def _take_options(data):
-    """Remember what the request says about the selection and the suggestions: the weights, N,
-    what is switched on, and how alike faces must be. Returns why it can't be used, or None."""
-    try:
-        alike = float(data.get('alike', state['alike']))
-    except (TypeError, ValueError):
-        alike = float('nan')
-    problem = _alike_problem(alike)
-    if not problem:
-        state['alike'] = alike
-        for switch in ('people_coverage', 'suggest_crops', 'suggest_brighter'):
-            state[switch] = bool(data.get(switch, state[switch]))
-        if 'weights' in data:
-            w = data['weights'] or {}
-            state['weights'] = {k: float(w.get(k, DEFAULT_WEIGHTS[k])) for k in CATEGORIES}
-        state['topn'] = int(data.get('topn', state['topn']))
-    return problem
+    """The settings that the app would have with those in the request: (they, None), or (None, why
+    one can't be used). Changes nothing."""
+    return changed(state['settings'], data)
+
+
+def _put_options(data):
+    """Remember the settings in a request, and return all that the app has then. If one can't be
+    used, raise Refused and change nothing."""
+    with _settings_lock:
+        settings, problem = _take_options(data)
+        if problem:
+            raise Refused(problem)
+        state['settings'] = settings
+    return settings
 
 
 def _options():
-    """What _take_options() remembers, with the names that it reads."""
-    return {name: state[name] for name in ('weights', 'topn', 'people_coverage', 'suggest_crops',
-                                           'suggest_brighter', 'alike')}
+    """The settings that the app holds, with the names that a request has for them."""
+    held = state['settings']
+    return {setting.in_request: getattr(held, name) for name, setting in SETTINGS.items()}
 
 
 @app.route('/api/stop/<step>', methods=['POST'])
@@ -2019,7 +2008,7 @@ def api_people():
     the page can ask whenever that changes."""
     entry = faces.CURRENT
     alike = request.args.get('alike', entry.alike, type=float)
-    problem = _alike_problem(alike)
+    _, problem = _take_options({'alike': alike})
     if problem:
         return jsonify({'error': problem}), 400
     found, marks = state['people']['found'], state['people']['ignored']
@@ -2196,10 +2185,10 @@ def api_accept_crop():
 @app.route('/api/weights', methods=['POST'])
 def api_weights():
     """Everything that changes the selection without measuring anything."""
-    data = request.get_json() or {}
-    problem = _take_options(data)
-    if problem:
-        return jsonify({'error': problem}), 400
+    try:
+        _put_options(request.get_json() or {})
+    except Refused as e:
+        return jsonify(e.answer), e.status
     return jsonify({'ok': True, **ranking()})
 
 
@@ -2310,10 +2299,10 @@ def api_export():
     if not profile:
         return jsonify({'error': 'Unknown export profile'}), 400
     try:
-        topn = int(data.get('topn', state['topn']))
+        topn = int(data.get('topn', state['settings'].top))
     except (TypeError, ValueError):
         topn = 0
-    if topn < 1:
+    if topn < limits_of('top')[0]:
         return jsonify({'error': 'The number of photos must be at least 1'}), 400
     # Together, or a Rank of another folder that starts now could write that one's photos into
     # the folder that they are in: the output is checked against the folder that is read here.

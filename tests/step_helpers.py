@@ -18,7 +18,8 @@ def prepare(client, step, folder):
 
 def run_here(step, folder, *how, selected=None, **options):
     """Run a step in the thread of the test, as start_step() does in one of its own. `how` and
-    `options` are what its function gets after the folder; run_finish() gets no folder."""
+    `options` are what its function gets after the folder: first its Settings, and then the loaded
+    models, if it needs any. run_finish() gets no folder, but the ranking and the names."""
     photo_curator.claim(step, folder)
     photo_curator.empty(step, folder, selected)
     if step != 'finish':

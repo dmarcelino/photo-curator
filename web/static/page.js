@@ -574,10 +574,7 @@ function startStep(step){
   ask('/api/run/'+step,{limit:null,
     // No connection, or an error in the app, whose answer is not JSON.
     failure:`${godMode?'God Mode stopped, because ':''}${stepName(step)} couldn't be started. Is Photo Curator still running?`,
-    body:{folder,opt:step==='cull'?strictness:step==='dedup'?similarity:0,
-      adaptive:step==='cull'?adaptive:true, rescue:step==='cull'?rescue:true,
-      ftype:step==='cull'?'all':cullType,
-      pair:step==='cull'?'both':pairMode,
+    body:{folder,strictness,adaptive,rescue,similarity,type:cullType,pairs:pairMode,
       ...selectedRange(),...chosenOptions()}})
     .then(async({status,d})=>{
       if(!status&&stopWanted){               // the app can have taken the start all the same

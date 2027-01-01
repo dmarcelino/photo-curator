@@ -21,8 +21,8 @@ def raw_and_jpg(tmp_path):
 @pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(
     'REF-013: Rank uses a Dedup that was made with another file type or pair setting'))
 @pytest.mark.parametrize('asked, options', [
-    ({'ftype': 'raw'}, ('--type', 'raw')),
-    ({'pair': 'raw'}, ('--pairs', 'raw')),
+    ({'type': 'raw'}, ('--type', 'raw')),
+    ({'pairs': 'raw'}, ('--pairs', 'raw')),
 ], ids=['file type', 'pairs'])
 def test_rank_with_another_setting_than_dedup(raw_and_jpg, client, command, asked, options):
     start(client, 'cull', raw_and_jpg)

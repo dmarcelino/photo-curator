@@ -112,6 +112,57 @@ def file_type(text):
         value.startswith('ext:') and value[4:] in formats) else None
 
 
+def changed(held, asked):
+    """`held`, which is a Settings, with the values of a request in place of its own: (the new
+    Settings, None), or (None, why a value can't be used). `asked` can have any value that JSON can
+    have. What it doesn't name stays, also each weight, and a name that is no setting is ignored."""
+    new = {}
+    for name, setting in SETTINGS.items():
+        if setting.in_request in asked:
+            new[name], why = _checked(setting, asked[setting.in_request], getattr(held, name))
+            if why:
+                return None, why
+    return replace(held, **new), None
+
+
+def _checked(setting, value, held):
+    """(the value as Settings has it, None), or (None, why it can't be used)."""
+    label, kind = setting.label, setting.kind
+    if kind == 'switch':
+        return (value, None) if isinstance(value, bool) else (
+            None, f'{label} must be true or false')
+    if kind == 'choice':
+        return (value, None) if value in setting.choices else (
+            None, f'{label} must be one of: {", ".join(setting.choices)}')
+    if kind == 'file type':
+        known = file_type(value) if isinstance(value, str) else None
+        return (known, None) if known else (
+            None, f'{label} must be all, raw, jpg, heic or a format such as ext:nef')
+    low, high = limits_of(setting.name)
+    if kind == 'number':
+        return (float(value), None) if _is_number(value, low, high) else (
+            None, f'{label} must be from {low} to {high}')
+    if kind == 'whole':
+        return (int(value), None) if _is_whole(value, low, high) else (
+            None, f'{label} must be a whole number from {low} to {high}')
+    if not isinstance(value, dict) or not set(value) <= set(held):
+        return None, f'{label} must be given by name, with: {", ".join(held)}'
+    for name, weight in value.items():
+        if not _is_whole(weight, low, high):
+            return None, f'The weight of {name} must be a whole number from {low} to {high}'
+    return {**held, **{name: int(weight) for name, weight in value.items()}}, None
+
+
+def _is_number(value, low, high):
+    # For Python, True is a number too. Nothing compares with "not a number", so it is refused.
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and low <= value <= high)
+
+
+def _is_whole(value, low, high):
+    return _is_number(value, low, high) and value == int(value)
+
+
 class Analysis:
     """What is known about the photos of a folder, filled in by the steps.
 

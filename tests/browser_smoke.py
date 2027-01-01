@@ -342,8 +342,8 @@ def test_from_the_settings_to_the_export(started):
         assert [path for path, _ in steps] == [
             f'/api/run/{step}' for step in ('cull', 'dedup', 'rank', 'finish')]
         cull, dedup = steps[0][1], steps[1][1]
-        assert (cull['opt'], cull['adaptive'], cull['rescue']) == (1.3, True, False)
-        assert dedup['opt'] == 0.9
+        assert (cull['strictness'], cull['adaptive'], cull['rescue']) == (1.3, True, False)
+        assert dedup['similarity'] == 0.9
 
         page.click('#cropReview')
         page.wait_for_function(              # the pictures move the buttons when they arrive

@@ -89,7 +89,7 @@ def test_people_coverage_changes_nothing_and_exports_no_faces(folder, output, cu
         app.state['rank']['cancel'] = len(seen) == 2
         return [face]
     cull(folder), dedup(folder)
-    app.state['people_coverage'] = True
+    app._put_options({'people_coverage': True})
     for expected, applied in (('Stopped', False), ('Done', True)):
         rank(folder, model=find)
         page = client.get('/api/progress/rank').json
@@ -112,8 +112,8 @@ def test_ignoring_people_changes_nothing_and_exports_no_faces(folder, output, cu
     before = snapshot(folder)
     those = [a_face('someone', (0.1, 0.1, 0.3, 0.8)), a_face('stranger', (0.6, 0.1, 0.3, 0.8))]
     cull(folder), dedup(folder)
-    app.state['people_coverage'] = True
-    run_here('people', folder, faces.CURRENT, lambda bgr: those)
+    app._put_options({'people_coverage': True})
+    run_here('people', folder, app.state['settings'], faces.CURRENT, lambda bgr: those)
     ignored = client.get('/api/people').json['people'][1]
     assert client.post('/api/people/ignore', json={
         'faces': [{'path': f['path'], 'number': f['number']} for f in ignored],
@@ -142,7 +142,7 @@ def test_crops_change_nothing_and_do_not_say_where_people_are(folder, output, cu
     before = snapshot(folder)
     face, body = a_face('someone', (0.4567, 0.2, 0.04, 0.06), 180), (0.4321, 0.18, 0.08, 0.5)
     cull(folder), dedup(folder)
-    app.state['suggest_crops'] = True
+    app._put_options({'suggest_crops': True})
     rank(folder), finish(lambda bgr: [face], BodyModel(boxes=[body]))
     photos = client.get('/api/progress/finish').json['photos']
     assert len(photos) == 4 and all(p['crops'] for p in photos)
@@ -175,8 +175,8 @@ def test_brighter_versions_change_nothing_and_do_not_say_how_light_faces_are(
     monkeypatch.setattr(faces, 'lightness', lambda values, those: {
         'faces': [17.2931], 'rest': 46.8375})
     cull(folder), dedup(folder)
-    app.state['suggest_brighter'] = True
-    rank(folder), finish(lambda bgr: [face], look_for_brighter=True)
+    app._put_options({'suggest_brighter': True})
+    rank(folder), finish(lambda bgr: [face])
     photos = client.get('/api/progress/finish').json['photos']
     assert len(photos) == 4 and all(p['brighter'] for p in photos)
     versions = [v['image'] for v in photos[0]['brighter']['versions']]

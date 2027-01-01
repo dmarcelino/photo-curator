@@ -36,8 +36,8 @@ def folder(tmp_path):
 
 def god_mode(client, folder, chosen, **options):
     """Like the page, which sends the range with each step."""
-    for step, opt in (('cull', 1.0), ('dedup', 0.8)):
-        start(client, step, folder, opt=opt, **chosen)
+    start(client, 'cull', folder, strictness=1.0, **chosen)
+    start(client, 'dedup', folder, similarity=0.8, **chosen)
     return start(client, 'rank', folder, **chosen, **options)
 
 
@@ -190,7 +190,7 @@ def test_without_an_earlier_step_the_selected_range_is_used(folder, client, mode
 
 
 def test_after_a_complete_cull_its_range_is_used(folder, client, model):
-    start(client, 'cull', folder, opt=0.6, **LUNCH)
+    start(client, 'cull', folder, strictness=0.6, **LUNCH)
     for step in STEPS:
         assert ranges(client, folder)[step] == {'used': None, 'next': LUNCH, 'from': 'cull'}
         assert start(client, step, folder, **DINNER)['range'] == LUNCH
@@ -199,7 +199,7 @@ def test_after_a_complete_cull_its_range_is_used(folder, client, model):
 
 
 def test_after_a_complete_cull_of_everything_the_steps_work_on_everything(folder, client, model):
-    start(client, 'cull', folder, opt=0.6)
+    start(client, 'cull', folder, strictness=0.6)
     assert start(client, 'people', folder, **DINNER)['range'] == ALL
     assert shown(client, 'people') == in_folder(folder, '')
 

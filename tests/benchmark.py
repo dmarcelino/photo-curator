@@ -124,8 +124,17 @@ def main():
         times[step] = time.perf_counter() - start
         print(f'{step:<6}{times[step]:6.1f} s   {app.state[step]["status"]}', flush=True)
 
-    timed('cull', 1.0, True, True)
-    timed('dedup', 0.8)
+    def chosen(*before, **changes):
+        """The settings for a step, with these changes from now on. An earlier version of the app
+        gets each value `before` on its own, and keeps the settings in separate keys."""
+        if 'settings' not in app.state:
+            app.state.update(changes)
+            return before
+        app.state['settings'] = dataclasses.replace(app.state['settings'], **changes)
+        return (app.state['settings'],)
+
+    timed('cull', *chosen(1.0, True, True))
+    timed('dedup', *chosen(0.8))
 
     # The TOP N is final once every photo that can be selected has a score.
     final, start = [], time.perf_counter()
@@ -139,7 +148,7 @@ def main():
     app.state['rank'].update(total=0, scores=[])
     waiting = threading.Thread(target=wait_for_top, daemon=True)
     waiting.start()
-    timed('rank')
+    timed('rank', *chosen())
     waiting.join(timeout=5)
     print(f'TOP N final after {times["cull"] + times["dedup"] + final[0]:.1f} s, '
           f'everything done after {sum(times.values()):.1f} s')
@@ -150,7 +159,7 @@ def main():
         model = entry.load({f.name: ((models.INCLUDED if f.included else args.models)
                                      / f.name).read_bytes() for f in entry.files})
         images.imread_bgr = lambda path, **how: decoded.append(path) or read(path, **how)
-        timed('people', entry, model)
+        timed('people', *chosen(), entry, model)
         print(f'People decoded {len(decoded)} photos')
 
         sys.path.insert(0, str(HERE))
@@ -162,9 +171,8 @@ def main():
         # An entry of its own, so that nothing of People is reused.
         entry_of_faces = entry
         faces.CURRENT = dataclasses.replace(entry, id='benchmark')
-        app.state['people_coverage'] = True
         decoded.clear()
-        timed('rank', 'all', 'both', with_prepared)
+        timed('rank', *chosen('all', 'both', people_coverage=True), with_prepared)
         start = time.perf_counter()
         covered = app.ranking()['coverage']
         print(f'People Coverage decoded {len(decoded)} times. Selecting took '
@@ -183,14 +191,13 @@ def main():
         def top():
             return [p['name'] for p in app.build_topn()]
         faces.CURRENT = dataclasses.replace(entry_of_faces, id='benchmark-crops')      # reuse nothing
-        app.state.update(people_coverage=False, suggest_crops=True)
         # Rank has its scores already. It doesn't look for faces or bodies.
         decoded.clear()
-        timed('rank')
+        timed('rank', *chosen(people_coverage=False, suggest_crops=True))
         print(f'Rank with suggestions switched on decoded {len(decoded)} times')
         for _ in range(2):                 # the second time says what is reused
             decoded.clear()
-            timed('finish', dict(app.state['rank']), top(), with_distant, with_body)
+            timed('finish', dict(app.state['rank']), top(), *chosen(), with_distant, with_body)
             print(f'The search for crops decoded {len(decoded)} times')
         start = time.perf_counter()
         ranked = app.ranking()['photos']
@@ -202,7 +209,9 @@ def main():
         faces.upright_in_srgb = lambda path, *how: decoded.append(path) or read_colours(path, *how)
         for _ in range(2):                 # where the faces are is known already
             decoded.clear()
-            timed('finish', dict(app.state['rank']), top(), with_distant, look_for_brighter=True)
+            timed('finish', dict(app.state['rank']), top(),
+                  *chosen(suggest_crops=False, suggest_brighter=True), with_distant,
+                  **({} if 'settings' in app.state else {'look_for_brighter': True}))
             print(f'The search for brighter versions decoded {len(decoded)} times')
 
         from curator.brighter import Brighter

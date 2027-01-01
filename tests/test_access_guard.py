@@ -57,11 +57,11 @@ def test_host(client, app, host, status):
     ('http://127.0.0.1', 200), ('Http://LocalHost', 200),
 ])
 def test_origin(client, app, origin, status):
-    before = app.state['topn']
+    before = app.state['settings'].top
     response = client.post('/api/weights', json={'topn': before + 1},
                            headers={'Origin': origin.format(port=app.PORT)})
     assert response.status_code == status
-    assert app.state['topn'] == before + (status == 200)
+    assert app.state['settings'].top == before + (status == 200)
 
 
 @pytest.mark.parametrize('file', ['/static/page.js', '/static/page.css'])

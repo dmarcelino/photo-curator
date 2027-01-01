@@ -1,16 +1,18 @@
 """What the app says it holds: GET /api/state. The fields and their kinds are in test_answers.py."""
 
 import copy
+import threading
 
 import pytest
 from helpers import save, scene
 from page_helpers import choose, names, start, wait_until_done
 
-from curator import faces
-from curator.pipeline import DEFAULT_WEIGHTS
+from curator import faces, models
+from curator.pipeline import DEFAULT_WEIGHTS, SETTINGS
 
 DEFAULTS = {'weights': DEFAULT_WEIGHTS, 'topn': 50, 'people_coverage': False,
-            'suggest_crops': False, 'suggest_brighter': False}
+            'suggest_crops': False, 'suggest_brighter': False, 'strictness': 1.0, 'adaptive': True,
+            'rescue': True, 'similarity': 0.8, 'type': 'all', 'pairs': 'both'}
 
 
 @pytest.fixture
@@ -69,9 +71,77 @@ def test_after_rank(folder, client, model):
                                  'alike': faces.CURRENT.alike}
     changed = {'weights': {**weights, 'color': 3}, 'topn': 2, 'people_coverage': True,
                'suggest_crops': True, 'suggest_brighter': True,
-               'alike': faces.CURRENT.alike_range[1]}
+               'alike': faces.CURRENT.alike_range[1], 'strictness': 1.3, 'adaptive': False,
+               'rescue': False, 'similarity': 0.9, 'type': 'ext:png', 'pairs': 'jpg'}
     choose(client, **changed)
     assert held(client)['options'] == changed
+
+
+def test_the_settings_of_cull_and_dedup(folder, client):
+    start(client, 'cull', folder, strictness=1.3, rescue=False)
+    start(client, 'dedup', folder, similarity=0.9, pairs='raw')
+    assert held(client)['options'] == {
+        **DEFAULTS, 'alike': faces.CURRENT.alike, 'strictness': 1.3, 'rescue': False,
+        'similarity': 0.9, 'pairs': 'raw'}
+
+
+def test_a_setting_that_was_changed_without_a_start(folder, client):
+    choose(client, type='raw')
+    assert held(client)['options'] == {**DEFAULTS, 'alike': faces.CURRENT.alike, 'type': 'raw'}
+    # A step uses what the app holds, if its request doesn't say anything else.
+    assert start(client, 'dedup', folder)['status'] == 'No RAW images to dedup'
+    assert len(start(client, 'dedup', folder, type='all')['photos']) == 4
+
+
+def test_cull_uses_the_held_strictness(folder, client, app, monkeypatch):
+    """Also if a request has the name that it had before."""
+    used, analysis = [], app.Analysis
+    monkeypatch.setattr(app, 'Analysis', lambda store, folder, settings, **how: (
+        used.append(settings) or analysis(store, folder, settings, **how)))
+    choose(client, strictness=1.3)
+    start(client, 'cull', folder, opt=0.6, topn=20)
+    assert used[0].strictness == 1.3 and held(client)['options']['topn'] == 20
+
+
+@pytest.mark.parametrize('asked', [{'topn': 7}, {'weights': {'sharpness': 50}}, {}])
+def test_what_a_request_does_not_name_stays(client, asked):
+    choose(client, strictness=1.3, weights={'color': 40})
+    before = held(client)['options']
+    choose(client, **asked)
+    weights = {**before['weights'], **asked.get('weights', {})}
+    assert weights['color'] == 40
+    assert held(client)['options'] == {**before, **asked, 'weights': weights}
+
+
+def test_a_refused_search_and_a_missing_model(folder, client, app, monkeypatch):
+    """A search that can't start keeps the settings as they were. If a model is missing, the switch
+    stays on, so that the page can say what is missing."""
+    before = held(client)
+    refused = client.post('/api/run/finish', json={
+        'folder': str(folder), 'suggest_crops': True, 'weights': {'color': 40}})
+    assert refused.json == {'error': 'Rank this folder first'} and held(client) == before
+    monkeypatch.setattr(models, 'is_installed', lambda entry: False)
+    refused = client.post('/api/run/rank', json={'folder': str(folder), 'people_coverage': True})
+    assert refused.status_code == 400 and 'not installed' in refused.json['error']
+    assert held(client)['options'] == {**before['options'], 'people_coverage': True}
+
+
+def test_two_changes_at_once_are_both_kept(client, app, monkeypatch):
+    """The second request begins while the first one has read the settings but not put them back."""
+    check, inside, second = app.changed, [], threading.Thread(
+        target=lambda: app._put_options({'topn': 7}))
+
+    def then_the_second(held, asked):
+        result = check(held, asked)
+        if not inside:
+            inside.append(1)
+            second.start()
+            second.join(0.3)                 # in vain if it has to wait for the first one
+        return result
+    monkeypatch.setattr(app, 'changed', then_the_second)
+    app._put_options({'strictness': 1.3})
+    second.join(30)
+    assert (app.state['settings'].top, app.state['settings'].strictness) == (7, 1.3)
 
 
 def test_another_folder_was_chosen(folder, other, client, app, monkeypatch):
@@ -145,8 +215,8 @@ def test_no_option_is_forgotten(client, app):
         def __contains__(self, name):
             read.append(name)
             return super().__contains__(name)
-    assert app._take_options(Request()) is None
-    assert set(held(client)['options']) == set(read)
+    assert app._take_options(Request()) == (app.state['settings'], None)
+    assert set(held(client)['options']) == set(read) == {s.in_request for s in SETTINGS.values()}
 
 
 def test_only_asking(client):

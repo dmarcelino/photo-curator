@@ -34,7 +34,8 @@ def rank_starts_after(app, monkeypatch):
         def then_start(*args, **options):
             result = function(*args, **options)
             if not threads:
-                threads.append(threading.Thread(target=run_here, args=('rank', folder)))
+                threads.append(threading.Thread(target=run_here, args=(
+                    'rank', folder, app.state['settings'])))
                 threads[0].start()
                 emptied.wait(0.5)            # in vain if Rank has to wait for the request
             return result
