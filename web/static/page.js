@@ -12,10 +12,11 @@ const LOST='The connection to Photo Curator was lost. Is it still running?';
 /* Sends a request: a POST if there is a `body`, which is null for one without content. Resolves to
    the HTTP `status` and the answer `d`, also if the app refuses something, and never fails: no
    connection, an answer that is not JSON, or none within the `limit` is the status 0 and the error
-   `failure`. Without a limit, where the user or a model decides how long it takes. */
+   `failure`. Without a limit, where the user or a model decides how long it takes. After going back to
+   the page, a browser would take old answers from its cache. */
 function ask(address,{body,limit=ANSWER_LIMIT,failure}={}){
   const end=new AbortController(),timer=limit&&setTimeout(()=>end.abort(),limit);
-  return fetch(address,{signal:end.signal,...(body===undefined?{}:{method:'POST'}),
+  return fetch(address,{cache:'no-store',signal:end.signal,...(body===undefined?{}:{method:'POST'}),
     ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
     .then(r=>r.json().then(d=>({status:r.status,d})))
     .catch(()=>({status:0,d:{error:failure}})).finally(()=>clearTimeout(timer));

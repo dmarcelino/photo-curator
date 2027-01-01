@@ -206,7 +206,10 @@ class Window:
 
     def choose(self, folder):
         self.page.fill('#folderInput', str(folder))
-        # The page has asked the app about the folder, and got an answer.
+        self.knows_the_dates()
+
+    def knows_the_dates(self):
+        """The page has asked the app about the folder, and got an answer."""
         expect(self.page.locator('#dateCount')).to_contain_text('photos are in the range')
 
     def open_step(self, step):
@@ -370,6 +373,8 @@ def test_from_the_settings_to_the_export(started):
         window.open_step('finish')
         expect(page.locator('#suggestCrops')).to_be_checked()
         expect(cropped.locator('.photo-name')).to_have_text(name)
+        window.open_step('cull')
+        window.knows_the_dates()
         window.is_ready()
 
 
