@@ -750,6 +750,38 @@ def test_a_small_picture_that_was_cut_off(started):
         assert window.failures('/api/thumb') == before
 
 
+def test_a_tier_that_is_saved_after_another_step_was_opened(started):
+    """The answer comes when the page shows the ranking. That stays, and Cull has the tier."""
+    with started() as app:
+        window = app.open_window()
+        page, badge = window.page, window.page.locator('#gallery .badge-tier').first
+        window.start()
+        window.shows_progress('Done in')
+        window.open_step('rank')
+        window.start()
+        window.shows_progress('ranked')
+        window.shows_photos()
+        ranked = window.names()
+        window.open_step('cull')
+        window.shows_photos()
+        tier, held = badge.get_attribute('data-tier'), []
+        page.route('**/api/toggle-status', held.append)
+        with page.expect_request('**/api/toggle-status'):
+            badge.click()
+        window.open_step('rank')
+        expect(page.locator('#gallery .photo-name')).to_have_text(ranked)
+        with page.expect_event('requestfinished', lambda r: '/toggle-status' in r.url):
+            held[0].continue_()
+        page.wait_for_timeout(500)           # the page has used the answer by then
+        expect(badge).to_have_count(0)
+        expect(page.locator('#gallery .rank-num')).to_have_count(len(ranked))
+        assert window.names() == ranked
+        page.unroute('**/api/toggle-status')
+        window.open_step('cull')
+        expect(badge).to_have_attribute(
+            'data-tier', {'sharp': 'soft', 'soft': 'blurry', 'blurry': 'sharp'}[tier])
+
+
 def test_god_mode_stops_after_a_failure(started):
     with started() as app:
         window = app.open_window()

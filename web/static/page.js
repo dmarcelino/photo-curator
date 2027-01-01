@@ -1202,9 +1202,11 @@ function renderCullStep(items){
 function cullSetTier(path,tier){
   return ask('/api/toggle-status',{body:{path,tier},failure:NOT_SAVED}).then(({d})=>{
     if(d.error){toast(d.error,'bad');return false;}
-    document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
-    const pp=photos.find(x=>x.path===path);
+    // The user can have opened another step since: then `photos` are those of that step.
+    const inCull=currentStep==='cull',pp=(inCull?photos:culled).find(x=>x.path===path);
     if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;}
+    if(!inCull)return true;
+    document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
     lastCullSig='';renderCullStep(photos);return true;});
 }
 
