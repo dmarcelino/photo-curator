@@ -6,6 +6,7 @@ tests would not notice if web/session.py needed it. What notices that is
 test_only_the_routes_need_flask in test_package.py, which looks in a new process, and
 test_only_the_module_with_the_routes_knows_flask in test_architecture.py, which reads the imports."""
 
+import os
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -185,8 +186,8 @@ def test_a_photo_removed_in_rank_and_one_in_finish(ranked):
     assert shown() == ['c.jpg']
     answer = session.ranking()
     assert (answer['removed'], answer['taken_out']) == (2, 1)
-    assert answer['decisions'] == {'included': [],
-                                   'removed': [f'{ranked}/a.jpg', f'{ranked}/b.jpg']}
+    assert answer['decisions'] == {'included': [], 'removed': [
+        os.path.join(ranked, 'a.jpg'), os.path.join(ranked, 'b.jpg')]}   # as the system writes them
     # One that is gone from the folder can't be restored, so it isn't counted.
     decided(ranked, a='removed', b='removed', gone='removed')
     assert session.ranking()['removed'] == 2
