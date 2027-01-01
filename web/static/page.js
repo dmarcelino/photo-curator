@@ -6,19 +6,27 @@ function toast(msg,type){
 }
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 /* ---- asking the app ---- */
-const ANSWER_LIMIT=10000;                  // milliseconds, for an answer that is complete
+const ANSWER_LIMIT=10000;                  // milliseconds, for the start of an answer and for each further part
 const NOT_SAVED="This couldn't be saved. Is Photo Curator still running?";
 const LOST='The connection to Photo Curator was lost. Is it still running?';
 /* Sends a request: a POST if there is a `body`, which is null for one without content. Resolves to
    the HTTP `status` and the answer `d`, also if the app refuses something, and never fails: no
-   connection, an answer that is not JSON, or none within the `limit` is the status 0 and the error
-   `failure`. Without a limit, where the user or a model decides how long it takes. After going back to
-   the page, a browser would take old answers from its cache. */
+   connection, an answer that is not JSON, or nothing of it within the `limit` is the status 0 and
+   the error `failure`. The limit begins again with each part that arrives: a long list over a slow
+   connection takes longer than the limit, and is no lost connection. Without a limit, where the
+   user or a model decides how long it takes. After going back to the page, a browser would take old
+   answers from its cache. */
 function ask(address,{body,limit=ANSWER_LIMIT,failure}={}){
-  const end=new AbortController(),timer=limit&&setTimeout(()=>end.abort(),limit);
+  const end=new AbortController();
+  let timer;
+  const wait=()=>{clearTimeout(timer);if(limit)timer=setTimeout(()=>end.abort(),limit);};
+  wait();
   return fetch(address,{cache:'no-store',signal:end.signal,...(body===undefined?{}:{method:'POST'}),
     ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
-    .then(r=>r.json().then(d=>({status:r.status,d})))
+    .then(async r=>{
+      const parts=[],from=r.body.getReader();
+      for(;;){const {done,value}=await from.read();if(done)break;parts.push(value);wait();}
+      return {status:r.status,d:JSON.parse(await new Blob(parts).text())};})
     .catch(()=>({status:0,d:{error:failure}})).finally(()=>clearTimeout(timer));
 }
 /* Asks again and again. `once` asks, as ask() does, and `each` gets the answer and returns whether to

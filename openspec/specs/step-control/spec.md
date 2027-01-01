@@ -272,7 +272,7 @@ When the page gets no usable answer to a start, because the app answered with an
 - **AND** the page doesn't show the step as finished
 
 #### Scenario: The app doesn't answer in time
-- **WHEN** the page follows a running step, and three answers in a row take longer than about 10 seconds each
+- **WHEN** the page follows a running step, and for three requests in a row nothing of the answer arrives for about 10 seconds
 - **THEN** the page says that the connection was lost, and the button says Start
 
 #### Scenario: One request fails
@@ -461,10 +461,18 @@ Before the page has taken the app's options, it SHALL send none. An action that 
 - **THEN** none of this applies, because the command takes its settings only from its options
 
 ### Requirement: A time limit for the page's requests
-The page SHALL count an answer that takes longer than about 10 seconds as a request that failed: for the progress of a step, an export and a download, for a change that it saves, and for what God Mode asks before its first step. It SHALL NOT limit the start of a step, which can wait for a model, nor the dialogs that choose a folder, nor the deletion of face data.
+The page SHALL count a request as one that failed when nothing of its answer arrives for about 10 seconds, neither its start nor, after that, a further part of it: for the progress of a step, an export and a download, for a change that it saves, and for what God Mode asks before its first step. An answer that keeps arriving SHALL NOT count as failed, however long it takes as a whole. The page SHALL NOT limit the start of a step, which can wait for a model, nor the dialogs that choose a folder, nor the deletion of face data.
 
 #### Scenario: The app takes too long
 - **WHEN** the page follows a step, and an answer about its progress doesn't arrive within about 10 seconds
+- **THEN** the page counts it as a request that failed, and asks again
+
+#### Scenario: A long answer over a slow connection
+- **WHEN** the page follows Cull for a folder with thousands of photos, and the answer with their list takes 14 seconds to arrive, without a pause of 10 seconds
+- **THEN** the page takes the answer, shows the progress and the photos, and doesn't say that the connection was lost
+
+#### Scenario: An answer that stops
+- **WHEN** the page follows a step, and an answer about its progress begins and then nothing more of it arrives for about 10 seconds
 - **THEN** the page counts it as a request that failed, and asks again
 
 #### Scenario: A start that waits for a model

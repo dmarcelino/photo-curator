@@ -1,4 +1,4 @@
-"""The page in a real browser: nine scenarios in Chromium, which run the page's script.
+"""The page in a real browser: scenarios in Chromium, which run the page's script.
 
 Not part of the normal tests. pytest only collects files named test_… by itself, so this one has
 to be named. It needs Python 3.10 or newer. Once, to install the browser:
@@ -25,6 +25,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from functools import partial
 from urllib.parse import urlsplit
@@ -37,6 +38,7 @@ from playwright.sync_api import TimeoutError as TookTooLong
 from playwright.sync_api import expect, sync_playwright
 
 SECONDS = 30                                 # for each thing to happen. Nothing takes that long
+ANSWER_LIMIT = 10                            # seconds, as in the page's script
 FAILURE = 'This failure was made by the test'
 NO_ANSWER = 'net::ERR_FAILED'                # what the browser says after route.abort()
 CUT_OFF = 'net::ERR_ABORTED'                 # and if the page or a reload ends a request
@@ -61,11 +63,13 @@ def end_with_the_test():
     os._exit(1)
 
 
-def serve(folder, address, go_on, dedup_fails):
-    """What the process does. It sends its address once it accepts requests. The two events are
-    the switches of the test. They work where a step says what it is doing, which it does before
-    each photo: every step waits there until `go_on` is set, and Dedup fails there while
-    `dedup_fails` is set."""
+def serve(folder, address, go_on, dedup_fails, slow, stalls):
+    """What the process does. It sends its address once it accepts requests. The events are the
+    switches of the test. Two work where a step says what it is doing, which it does before each
+    photo: every step waits there until `go_on` is set, and Dedup fails there while `dedup_fails`
+    is set. The other two are about the answers to the progress of a step, which then come in
+    four parts: while `slow` is set, with a wait between them that is shorter than the page's
+    limit, but together longer. And while `stalls` is set, nothing comes after the first part."""
     threading.Thread(target=end_with_the_test, daemon=True).start()
     sys.stdout = sys.stderr = open(folder / 'app.log', 'w', buffering=1, encoding='utf-8')
     # NumPy's threads wait for each other when it is loaded. On a busy computer, that can take a
@@ -85,6 +89,25 @@ def serve(folder, address, go_on, dedup_fails):
             raise RuntimeError(FAILURE)
         go_on.wait()
     steps._say = say_and_obey
+    answer = app.app.wsgi_app
+
+    def in_parts(environ, start_response):
+        whole = answer(environ, start_response)
+        if '/api/progress/' not in environ['PATH_INFO'] or not (slow.is_set() or stalls.is_set()):
+            return whole
+
+        def parts():
+            content = b''.join(whole)
+            whole.close()
+            size = -(-len(content) // 4)
+            for begin in range(0, len(content), size):
+                if begin:
+                    time.sleep(ANSWER_LIMIT * 0.4)
+                    while stalls.is_set():
+                        time.sleep(0.1)
+                yield content[begin:begin + size]
+        return parts()
+    app.app.wsgi_app = in_parts
 
     server = make_server('127.0.0.1', app.PORT, app.app, threaded=True)
     address.send(f'http://127.0.0.1:{app.PORT}')
@@ -108,10 +131,11 @@ class App:
         (folder / 'app.log').touch()
         new = multiprocessing.get_context('spawn')           # nothing of this process gets in
         self._go_on, self.dedup_fails = new.Event(), new.Event()
+        self.slow, self.stalls = new.Event(), new.Event()
         self._go_on.set()
         self._address, its_end = new.Pipe(duplex=False)
         self._process = new.Process(target=serve, daemon=True, args=(
-            folder, its_end, self._go_on, self.dedup_fails))
+            folder, its_end, self._go_on, self.dedup_fails, self.slow, self.stalls))
         self._process.start()
         its_end.close()                      # so that recv() notices if the process ends
 
@@ -876,3 +900,47 @@ def test_a_lost_connection_while_a_step_runs(started):
         window.shows_progress('Done in')
         window.shows_photos()
         window.is_ready()
+
+
+def test_an_answer_that_arrives_slowly(started):
+    """A long answer over a slow connection takes longer than the limit, which is for each part of
+    it. So that is no lost connection. An answer that stops in the middle is a request that
+    failed."""
+    with started() as app:
+        window = app.open_window()
+        page = window.page
+        app.hold()
+        window.start()
+        window.shows_progress('Culling')
+
+        def next_answer():
+            """How many seconds the next answer about the progress took that arrived completely."""
+            with page.expect_event('requestfinished', lambda r: '/progress/cull' in r.url) as asked:
+                pass
+            return asked.value.timing['responseEnd'] / 1000
+
+        app.slow.set()
+        took = next_answer()
+        if took < ANSWER_LIMIT:              # that one was on its way already
+            took = next_answer()
+        assert took > ANSWER_LIMIT
+        app.slow.clear()
+        for _ in range(2):                   # so the page has used the slow answer
+            next_answer()
+        window.shows_progress('Culling')
+        window.shows_stop()
+
+        window.expected = {('/api/progress/cull', CUT_OFF)}
+        with page.expect_event('requestfailed', lambda r: '/progress/cull' in r.url):
+            app.stalls.set()
+        app.stalls.clear()
+        for _ in range(2):
+            next_answer()
+        window.shows_progress('Culling')
+        window.shows_stop()
+        assert page.evaluate('allMessages') == []
+        app.release()
+        window.shows_progress('Done in')
+        window.shows_photos()
+        window.is_ready()
+
