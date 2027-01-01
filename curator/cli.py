@@ -15,7 +15,8 @@ import time
 from collections import Counter
 from dataclasses import asdict
 
-from . import __version__, bodies, dates, faces, folders, images, models, paths
+from . import (__version__, bodies, dates, faces, folders, images, improvements, models,
+               paths)
 from .decide import WITHOUT_DATE, weighted_overall
 from .export import PROFILES, export_photos, output_problem
 from .folders import folder_problem
@@ -303,13 +304,12 @@ def _run(args):
         document['warnings'].append(text)
         say(text)
 
-    loaded, problems = [], []
-    crops, brighter = 'Crop suggestions', 'Suggestions for brighter faces'
-    for entry, needed_for in (
-            (faces.CURRENT, {'People Coverage': settings.people_coverage}),
-            (faces.FINDER, {crops: settings.suggest_crops, brighter: settings.suggest_brighter}),
-            (bodies.CURRENT, {crops: settings.suggest_crops})):
-        those = [what for what, needed in needed_for.items() if needed]
+    loaded, problems, kinds = [], [], improvements.asked_for(settings)
+    needed = [(faces.CURRENT, ['People Coverage'] if settings.people_coverage else [])]
+    # Crops come first in all messages, although they are looked for last.
+    needed += [(entry, [kind.feature for kind in reversed(kinds) if entry in kind.entries()])
+               for entry in improvements.entries_of(kinds)]
+    for entry, those in needed:
         try:
             loaded.append(models.load(entry) if those else None)
         except ModelError as error:

@@ -52,8 +52,8 @@ from flask import (Flask, render_template, request, jsonify, make_response, send
                    abort)
 from PIL import Image, ImageOps
 
-from curator import (bodies, coverage, dates, decide, export, faces, folders, images,
-                     improvements, models, paths)
+from curator import (coverage, dates, decide, export, faces, folders, images, improvements,
+                     models, paths)
 from curator.brighter import a_little
 from curator.decide import weighted_overall
 from curator.export import PROFILES, dated_name, export_photos, output_problem, write_preview
@@ -681,7 +681,7 @@ def _asked(step, folder, data):
         if problem:
             raise Refused(problem)
         settings = _put_options(data)
-        needed = [faces.FINDER] + ([bodies.CURRENT] if settings.suggest_crops else [])
+        needed = improvements.entries_of(improvements.asked_for(settings))
         names = [p['name'] for p in build_topn(settings=settings)]
         return partial(run_finish, dict(state['rank']), names), settings, needed, None
     selected, problem = _asked_range(data)
@@ -1360,7 +1360,7 @@ def finish_problem(folder, settings):
     """Why improvements can't be looked for in the photos of this folder now, or None."""
     if not _is_ranked(folder):
         return 'Rank this folder first'
-    if not (settings.suggest_crops or settings.suggest_brighter):
+    if not improvements.asked_for(settings):
         return 'Switch on what Photo Curator should look for'
     return None
 
@@ -2149,12 +2149,12 @@ def _known_face(face):
 
 @app.route('/api/crops/problems')
 def api_crop_problems():
-    return jsonify({'problems': suggestion_problems(faces.FINDER, bodies.CURRENT)})
+    return jsonify({'problems': suggestion_problems(*improvements.CROPS.entries())})
 
 
 @app.route('/api/brighter/problems')
 def api_brighter_problems():
-    return jsonify({'problems': suggestion_problems(faces.FINDER)})
+    return jsonify({'problems': suggestion_problems(*improvements.BRIGHTER.entries())})
 
 
 @app.route('/api/crop')
