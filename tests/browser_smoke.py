@@ -204,6 +204,15 @@ class Window:
 
     # What a user does and sees.
 
+    def reload(self, *asked):
+        """The page asks for the shortcuts again and again, and while a step runs for its progress,
+        which `asked` names. A reload can cut such a request off."""
+        before = self.expected
+        self.expected = before | {(path, CUT_OFF) for path in ('/api/shortcuts', *asked)}
+        self.page.reload()
+        self.page.evaluate('0')              # what the reload cut off has been reported by then
+        self.expected = before
+
     def choose(self, folder):
         self.page.fill('#folderInput', str(folder))
         self.knows_the_dates()
@@ -362,9 +371,7 @@ def test_from_the_settings_to_the_export(started):
         left = window.names()
         assert name in left and len(left) == count - 1
 
-        # It asks for these again and again, so a reload can cut that off.
-        window.expected = {('/api/shortcuts', CUT_OFF)}
-        page.reload()
+        window.reload()
         window.shows_step('rank')
         expect(page.locator('#folderInput')).to_have_value(str(app.photos))
         expect(page.locator('#gallery .photo-name')).to_have_text(left)
@@ -384,8 +391,7 @@ def test_a_second_start_leads_to_the_step_that_runs(started):
         app.hold()
         first.start()
         first.shows_progress('Culling')
-        first.expected = {('/api/shortcuts', CUT_OFF), ('/api/progress/cull', CUT_OFF)}
-        first.page.reload()                  # and it goes on following the Cull
+        first.reload('/api/progress/cull')   # and it goes on following the Cull
         first.shows_step('cull')
         first.shows_progress('Culling')
         first.shows_stop()
