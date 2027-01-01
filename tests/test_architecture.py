@@ -22,6 +22,7 @@ import curator
 
 ROOT = Path(__file__).resolve().parent.parent
 CORE = {file.stem: file for file in (ROOT / 'curator').glob('*.py')}
+WEB = {file.stem: file for file in (ROOT / 'web').glob('*.py')}
 
 # The levels of `curator/`: a module imports only from lower ones. ARCHITECTURE.md has the same
 # table, for people.
@@ -36,6 +37,13 @@ LEVELS = {
     '__init__': 1, 'crops': 1, 'images': 1, 'paths': 1, 'people': 1, 'sharpness': 1,
     'workers': 1,
 }
+
+# What each module of `web/` may import from the others.
+WEB_IMPORTS = {
+    '__init__': (),
+    'system': (),
+}
+WITH_THE_ROUTES = 'app'                      # the only module that may know Flask
 
 NETWORK = ('aiohttp', 'asyncio', 'ftplib', 'http', 'httpx', 'imaplib', 'poplib', 'requests',
            'smtplib', 'socket', 'socketserver', 'ssl', 'telnetlib', 'urllib.request', 'urllib3',
@@ -221,6 +229,82 @@ def test_only_starting_and_ending_a_step_writes(field):
         'an error, or return: _ending() does the rest. Only for something that runs next to any '
         'step, as an export does, add its function to WRITES_ITS_OWN in tests/test_architecture.py. '
         'If a function was renamed, correct WRITES there.')
+
+
+def defined_in(file):
+    """The names that a module makes itself, outside its functions."""
+    names = set()
+    for node in tree_of(file).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            names |= {part.id for part in ast.walk(node)
+                      if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)}
+    return names
+
+
+def taken_from_web(file):
+    """(module, name) of all that a file takes from the modules of `web/`. The name is '' for a
+    module as a whole."""
+    parts = [name.split('.') for name in imports(file) if is_part_of(name, ['web'])]
+    return {(part[1], part[2] if len(part) > 2 else '') if len(part) > 1 and part[1] in WEB
+            else ('__init__', '') for part in parts}
+
+
+def test_every_module_of_the_page_is_known():
+    nested = {file.relative_to(ROOT).as_posix() for file in (ROOT / 'web').rglob('*.py')
+              if file not in WEB.values()}
+    assert not nested and set(WEB_IMPORTS) == set(WEB), (
+        f'In a subfolder of web/: {listed(nested)}. Not in WEB_IMPORTS: '
+        f'{listed(set(WEB) - set(WEB_IMPORTS))}. In it, but missing in web/: '
+        f'{listed(set(WEB_IMPORTS) - set(WEB))}. Put a module directly in web/, and say in '
+        'WEB_IMPORTS in tests/test_architecture.py what it may import from the others.')
+
+
+@pytest.mark.parametrize('module', sorted(WEB))
+def test_a_module_of_the_page_imports_only_what_it_may(module):
+    allowed = WEB_IMPORTS.get(module, ())
+    wrong = {other for other, _ in taken_from_web(WEB[module]) if other != '__init__'} - {*allowed}
+    assert not wrong, (
+        f'web/{module}.py imports {listed(wrong)}. Of the modules in web/, it may import '
+        f'{listed(allowed)}. Pass the value as an argument, or move the code to a module that may '
+        'import both.')
+
+
+@pytest.mark.parametrize('module', sorted({*WEB} - {WITH_THE_ROUTES}))
+def test_only_the_module_with_the_routes_knows_flask(module):
+    wrong = {name for name in imports(WEB[module]) if is_part_of(name, ['flask', 'werkzeug'])}
+    assert not wrong, (
+        f'web/{module}.py imports {listed(wrong)}. Only web/{WITH_THE_ROUTES}.py may do that, so '
+        'that everything else can be tested without a request. Return plain values, and let the '
+        'route make an answer of them.')
+
+
+def test_no_module_of_the_page_passes_a_name_on():
+    """Or a test could replace a name in a module that doesn't use it, and would change nothing."""
+    wrong = {f'{other}.{name} (in {file.relative_to(ROOT).as_posix()})'
+             for file in [*ROOT.glob('*.py'), *WEB.values()]
+             for other, name in taken_from_web(file) if name and name not in defined_in(WEB[other])}
+    assert not wrong, (
+        f'Taken from a module of web/ that only imports it: {listed(wrong)}. Import it from the '
+        'module that defines it.')
+
+
+def test_function_names_are_unique_in_the_page():
+    """The rules about who starts threads and who writes `running` go by the names alone."""
+    names = [name for name, code in page_functions() if isinstance(code, ast.FunctionDef)]
+    twice = {name for name in names if names.count(name) > 1}
+    assert not twice, (
+        f'Two functions of the page have the same name: {listed(twice)}. Rename one of them.')
+
+
+def test_nothing_imports_the_start_file():
+    files = [*WEB.values(), *CORE.values()]
+    wrong = {file.relative_to(ROOT).as_posix() for file in files
+             if any(is_part_of(name, ['photo_curator']) for name in imports(file))}
+    assert not wrong, (
+        f'{listed(wrong)} imports photo_curator.py, which only starts the app. Import the module '
+        'that has what is needed.')
 
 
 # --------------------------------------------------------------------------- #

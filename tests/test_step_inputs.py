@@ -8,6 +8,7 @@ from page_helpers import start
 
 from curator import images
 from curator.folders import collapse_raw_jpg_pairs, filter_ftype, list_images
+from web import system
 
 
 @pytest.fixture
@@ -219,7 +220,7 @@ def test_filter_and_pairs_apply_to_dedup_and_rank(tmp_path, dedup, rank, app):
 
 # --------------------------------------------------------------- over the server
 
-def test_a_full_run_the_way_the_page_does_it(folder, client, app):
+def test_a_full_run_the_way_the_page_does_it(folder, client):
     def run(step, **options):
         progress = start(client, step, folder, **options)
         assert progress['outcome'] == 'finished'
@@ -233,7 +234,7 @@ def test_a_full_run_the_way_the_page_does_it(folder, client, app):
     result = run('rank', topn=1, type='all', pairs='both')
     assert result['stats'] == {'images': 2}
     assert [p['rank'] for p in result['photos']] == [1]
-    assert app.load_recents() == [str(folder)]
+    assert system.load_recents() == [str(folder)]
 
 
 def test_unknown_steps_are_refused(client):
@@ -242,21 +243,21 @@ def test_unknown_steps_are_refused(client):
     assert client.get('/api/progress/nope').status_code == 404
 
 
-def test_recent_folders_are_unique_newest_first_and_at_most_eight(app):
+def test_recent_folders_are_unique_newest_first_and_at_most_eight():
     for i in range(10):
-        app.save_recent(f'/photos/{i}')
-    app.save_recent('/photos/5')
-    assert app.load_recents() == [f'/photos/{i}' for i in (5, 9, 8, 7, 6, 4, 3, 2)]
+        system.save_recent(f'/photos/{i}')
+    system.save_recent('/photos/5')
+    assert system.load_recents() == [f'/photos/{i}' for i in (5, 9, 8, 7, 6, 4, 3, 2)]
 
 
-def test_camera_cards_are_found(tmp_path, app):
+def test_camera_cards_are_found(tmp_path):
     for photo in ('CARD1/DCIM/100CANON/IMG_1.CR2', 'CARD2/DCIM/2024/100MSDCF/DSC1.ARW',
                   'CARD3/DCIM/loose.jpg', 'CARD4/DCIM/MISC/x.jpg', 'DISK/Photos/x.jpg',
                   'CARD5/DCIM/100NIKON/readme.txt'):
         (tmp_path / photo).parent.mkdir(parents=True)
         (tmp_path / photo).touch()
     found = [(Path(c['path']).relative_to(tmp_path).as_posix(), c['brand'])
-             for c in app.detect_sd_cards(tmp_path)]
+             for c in system.detect_sd_cards(tmp_path)]
     assert found == [('CARD1/DCIM/100CANON', 'Canon'),
                      ('CARD2/DCIM/2024/100MSDCF', 'Sony'),
                      ('CARD3/DCIM', None)]

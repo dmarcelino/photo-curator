@@ -3,6 +3,7 @@
 from page_helpers import start
 
 import photo_curator
+from web import system
 
 STEPS = photo_curator.STEPS                  # so that the tests cover a new step too
 
@@ -36,4 +37,4 @@ def session(app):
         if isinstance(value, (list, tuple)):
             return type(value)(map(copy, value)) if type(value) in (list, tuple) else value
         return set(value) if isinstance(value, set) else value
-    return copy(app.state), app.load_recents()
+    return copy(app.state), system.load_recents()

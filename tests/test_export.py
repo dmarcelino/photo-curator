@@ -20,6 +20,7 @@ from curator.folders import list_images
 from curator.pipeline import to_apply
 from curator.ranking import PhotoScoreV3
 from curator.store import open_store
+from web import system
 
 
 @pytest.fixture
@@ -505,11 +506,11 @@ def test_stopping(folder, output, export, client, paused):
     assert status == 'Stopped · exported 2 of 3 photos'
 
 
-def test_changes_during_an_export_do_not_affect_it(folder, output, export, client, app,
+def test_changes_during_an_export_do_not_affect_it(folder, output, export, client,
                                                    rank, paused, monkeypatch):
     other = folder.with_name('other')
     save(other / 'x.jpg', scene(5))
-    monkeypatch.setattr(app, 'native_folder_dialog', lambda prompt: str(other))
+    monkeypatch.setattr(system, 'native_folder_dialog', lambda prompt: str(other))
 
     def change():
         assert paused.reached()
@@ -523,10 +524,10 @@ def test_changes_during_an_export_do_not_affect_it(folder, output, export, clien
     assert files(result['folder']) == ['001_raw.jpg', '002_b.jpg', '003_a.jpg']
 
 
-def test_exports_use_the_ranked_folder(folder, output, export, client, app, monkeypatch):
+def test_exports_use_the_ranked_folder(folder, output, export, client, monkeypatch):
     other = folder.with_name('other')
     other.mkdir()
-    monkeypatch.setattr(app, 'native_folder_dialog', lambda prompt: str(other))
+    monkeypatch.setattr(system, 'native_folder_dialog', lambda prompt: str(other))
     client.post('/api/browse')
     assert 'Christmas' in export(output, topn=1)['folder']
     # The check does too: exporting into the ranked folder is what's refused.
@@ -537,11 +538,11 @@ def test_exports_use_the_ranked_folder(folder, output, export, client, app, monk
 def test_browsing_for_an_output_folder(folder, output, client, app, monkeypatch):
     app.state['folder'] = str(folder)
     asked = []
-    monkeypatch.setattr(app, 'native_folder_dialog',
+    monkeypatch.setattr(system, 'native_folder_dialog',
                         lambda prompt, **options: asked.append(options) or str(output))
     assert client.post('/api/browse-output').json == {'folder': str(output)}
     assert asked == [{'allow_new': True}]
-    assert app.state['folder'] == str(folder) and app.load_recents() == []
+    assert app.state['folder'] == str(folder) and system.load_recents() == []
 
 
 def test_phone_backgrounds_are_gone(folder, client):

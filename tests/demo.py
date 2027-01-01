@@ -68,9 +68,10 @@ def prepare(private):
 
     import photo_curator
     from curator import bodies, crops, export, faces, models, paths
+    from web import system
     paths.cache_folder = lambda: cache
     export.downloads_folder = lambda: downloads
-    photo_curator.detect_sd_cards = lambda: []                # the user's own photos
+    system.detect_sd_cards = lambda: []      # the user's own photos
     for place in (paths.data_folder(), paths.cache_folder(), paths.recents_file(),
                   export.downloads_folder()):
         if not paths.is_inside(place, private):
@@ -94,7 +95,8 @@ def main():
         app = prepare(private)
         photos = private / 'photos'
         make_photos(photos)
-        app.save_recent(str(photos))         # so that the page offers it
+        from web import system
+        system.save_recent(str(photos))      # so that the page offers it
         print(f'\nDemo:    http://127.0.0.1:{app.PORT}\nPhotos:  {photos}\n'
               f'Stop:    Ctrl+C, or kill {os.getpid()}\n', flush=True)
         app.app.run(host='127.0.0.1', port=app.PORT, threaded=True)

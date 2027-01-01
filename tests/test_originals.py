@@ -13,6 +13,7 @@ from step_helpers import run_here
 
 from curator import cli, export as exporting, faces, images, paths
 from curator.ranking import AdvancedPhotoAnalyzer
+from web import system
 
 
 @pytest.fixture
@@ -383,9 +384,9 @@ def test_a_folder_with_the_cache_is_refused(app, folder, tmp_path):
 
 
 def test_browsing_to_a_refused_folder_says_why(home, folder, client, app, monkeypatch):
-    monkeypatch.setattr(app, 'native_folder_dialog', lambda prompt: str(home))
+    monkeypatch.setattr(system, 'native_folder_dialog', lambda prompt: str(home))
     result = client.post('/api/browse').json
     assert result['folder'] is None and 'more specific folder' in result['error']
-    assert app.state['folder'] is None and app.load_recents() == []
-    monkeypatch.setattr(app, 'native_folder_dialog', lambda prompt: str(folder))
+    assert app.state['folder'] is None and system.load_recents() == []
+    monkeypatch.setattr(system, 'native_folder_dialog', lambda prompt: str(folder))
     assert client.post('/api/browse').json == {'folder': str(folder)}

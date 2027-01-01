@@ -15,6 +15,7 @@ from curator import bodies, faces, images, models
 from curator.measure import CHANGED
 from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings
 from curator.store import open_store
+from web import system
 
 
 @pytest.fixture
@@ -380,7 +381,7 @@ def test_another_folder(folder, client, tmp_path, model, body_model):
     save(tmp_path / 'other' / 'one.png', scene(1))
     up_to_rank(client, folder)
     assert refusal(client, tmp_path / 'other') == 'Rank this folder first'
-    assert app.state['folder'] == str(folder) and app.load_recents() == [str(folder)]
+    assert app.state['folder'] == str(folder) and system.load_recents() == [str(folder)]
     assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
 
 

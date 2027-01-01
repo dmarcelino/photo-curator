@@ -15,6 +15,7 @@ from PIL.TiffImagePlugin import IFDRational
 
 from curator import dates, faces, images, models, paths
 from curator.models import ModelError
+from web import system
 
 REAL_ENTRY = faces.CURRENT                   # which the fixtures replace by a prepared one
 
@@ -443,15 +444,15 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
     # Camera cards, recent folders and the details of a photo.
     camera = with_camera(tmp_path / 'card' / 'DCIM' / '100CANON' / 'IMG_1.jpg')
     save(tmp_path / 'card' / 'DCIM' / 'other' / 'x.jpg', scene(2, (200, 150)))
-    monkeypatch.setattr(app, '_sd_roots', lambda: [tmp_path / 'card'])
-    app.save_recent(str(camera.parent))
+    monkeypatch.setattr(system, '_sd_roots', lambda: [tmp_path / 'card'])
+    system.save_recent(str(camera.parent))
     ask('/api/shortcuts')
     ask('/api/exif', path=str(camera))
     ask('/api/exif', path=str(save(camera.parent / 'without.jpg', scene(3, (200, 150)))))
 
     # The folder dialogs: cancelled, with a folder, and with one that is refused.
     for chosen in (None, camera.parent, paths.cache_folder()):
-        monkeypatch.setattr(app, 'native_folder_dialog',
+        monkeypatch.setattr(system, 'native_folder_dialog',
                             lambda *how, **options: chosen and str(chosen))
         tell('/api/browse')
         tell('/api/browse-output')
@@ -590,11 +591,11 @@ def test_the_refusal_while_a_step_runs(folder, client, threads):
 
 # ------------------------------------------------------------------ routes that no other test calls
 
-def test_the_shortcuts(client, app, monkeypatch):
+def test_the_shortcuts(client, monkeypatch):
     card = {'path': '/card/DCIM/100CANON', 'brand': 'Canon'}
-    monkeypatch.setattr(app, 'detect_sd_cards', lambda: [card])
-    app.save_recent('/photos/1')
-    app.save_recent('/photos/2')
+    monkeypatch.setattr(system, 'detect_sd_cards', lambda: [card])
+    system.save_recent('/photos/1')
+    system.save_recent('/photos/2')
     assert client.get('/api/shortcuts').json == {
         'sd': [card], 'recent': ['/photos/2', '/photos/1'],
         'rawpy': images.HAS_RAWPY, 'heif': images.HAS_HEIF}

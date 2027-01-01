@@ -12,6 +12,7 @@ from helpers import save, scene
 from page_helpers import start, whole_page
 
 from curator import paths
+from web import system
 
 FILE_ROUTES = ('/api/image', '/api/thumb', '/api/exif')
 
@@ -160,8 +161,8 @@ def test_a_defect_is_not_taken_for_a_wrong_path(client, folder, monkeypatch):
     b'', b'no JSON', b'["cut off', b'\xff\xfe\x00', b'null', b'5', b'"/text"', b'{"a": 1}',
     b'[null, 5, ["x"], {"y": 1}]', b'["with a \\u0000 in it"]',
     pytest.param(b'[' * 100_000, id='nested too deeply')])
-def test_a_damaged_list_of_recent_folders(client, app, folder, outside, monkeypatch, content):
-    monkeypatch.setattr(app, 'detect_sd_cards', lambda: [])
+def test_a_damaged_list_of_recent_folders(client, folder, outside, monkeypatch, content):
+    monkeypatch.setattr(system, 'detect_sd_cards', lambda: [])
     paths.recents_file().write_bytes(content)
     shown = client.get('/api/shortcuts')
     assert shown.status_code == 200
@@ -172,59 +173,59 @@ def test_a_damaged_list_of_recent_folders(client, app, folder, outside, monkeypa
     assert client.get('/api/shortcuts').json['recent'][0] == str(folder)
 
 
-def test_a_missing_list_of_recent_folders(client, app, folder):
-    assert not paths.recents_file().exists() and app.load_recents() == []
+def test_a_missing_list_of_recent_folders(client, folder):
+    assert not paths.recents_file().exists() and system.load_recents() == []
     assert statuses(client, folder / 'mine.jpg') == {200}
 
 
-def test_a_list_of_recent_folders_that_cannot_be_used(client, app, folder):
+def test_a_list_of_recent_folders_that_cannot_be_used(client, folder):
     """It can neither be read nor written, here because it is a folder."""
     paths.recents_file().mkdir()
-    assert app.load_recents() == []
+    assert system.load_recents() == []
     assert statuses(client, folder / 'mine.jpg') == {200}
     assert start(client, 'cull', folder)['status'].startswith('Done')
 
 
-def test_a_defect_is_not_taken_for_a_damaged_list(app, monkeypatch):
+def test_a_defect_is_not_taken_for_a_damaged_list(monkeypatch):
     def defect(*args):
         raise RuntimeError('a defect')
     paths.recents_file().write_text('[]')
-    monkeypatch.setattr(app.json, 'loads', defect)
+    monkeypatch.setattr(system.json, 'loads', defect)
     with pytest.raises(RuntimeError):
-        app.load_recents()
+        system.load_recents()
 
 
 # ------------------------------------------------------------------ memory cards
 
 @pytest.fixture
-def windows(app, monkeypatch):
+def windows(monkeypatch):
     """The drives A: (removable, without a card), C: (fixed), D: (DVD), E: (a card) and Z: (in the
     network), as Windows says it."""
     kinds = {'A:\\': 2, 'C:\\': 3, 'D:\\': 5, 'E:\\': 2, 'Z:\\': 4}
-    system = SimpleNamespace(GetLogicalDrives=lambda: sum(1 << ord(d[0]) - 65 for d in kinds),
+    kernel = SimpleNamespace(GetLogicalDrives=lambda: sum(1 << ord(d[0]) - 65 for d in kinds),
                              GetDriveTypeW=kinds.__getitem__)
-    monkeypatch.setattr(ctypes, 'windll', SimpleNamespace(kernel32=system), raising=False)
-    monkeypatch.setattr(app, 'os', SimpleNamespace(name='nt'))
-    return system
+    monkeypatch.setattr(ctypes, 'windll', SimpleNamespace(kernel32=kernel), raising=False)
+    monkeypatch.setattr(system, 'os', SimpleNamespace(name='nt'))
+    return kernel
 
 
-def test_only_drives_that_can_have_a_card(app, windows):
-    assert list(map(str, app._sd_roots())) == ['A:\\', 'C:\\', 'E:\\']
+def test_only_drives_that_can_have_a_card(windows):
+    assert list(map(str, system._sd_roots())) == ['A:\\', 'C:\\', 'E:\\']
 
 
-def test_never_all_drives(app, windows):
+def test_never_all_drives(windows):
     """An error is reported, instead of looking for each letter from A to Z: that can take very
     long."""
     def defect(letter):
         raise OSError('a defect')
     windows.GetDriveTypeW = defect
     with pytest.raises(OSError):
-        app._sd_roots()
+        system._sd_roots()
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='asks Windows for the drives')
-def test_the_drives_of_this_computer(app):
-    assert Path(os.environ['SystemDrive'] + '\\') in app._sd_roots()
+def test_the_drives_of_this_computer():
+    assert Path(os.environ['SystemDrive'] + '\\') in system._sd_roots()
 
 
 def test_security_headers(client):

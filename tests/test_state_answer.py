@@ -10,6 +10,7 @@ from step_helpers import STEPS, prepare, session
 
 from curator import faces, models
 from curator.pipeline import DEFAULT_WEIGHTS, SETTINGS
+from web import system
 
 DEFAULTS = {'weights': DEFAULT_WEIGHTS, 'topn': 50, 'people_coverage': False,
             'suggest_crops': False, 'suggest_brighter': False, 'strictness': 1.0, 'adaptive': True,
@@ -186,19 +187,19 @@ def test_two_changes_at_once_are_both_kept(client, app, monkeypatch):
     assert (app.state['settings'].top, app.state['settings'].strictness) == (7, 1.3)
 
 
-def test_another_folder_was_chosen(folder, other, client, app, monkeypatch):
+def test_another_folder_was_chosen(folder, other, client, monkeypatch):
     start(client, 'rank', folder)
-    monkeypatch.setattr(app, 'native_folder_dialog', lambda *how, **options: str(other))
+    monkeypatch.setattr(system, 'native_folder_dialog', lambda *how, **options: str(other))
     assert client.post('/api/browse').json == {'folder': str(other)}
     answer = held(client)
     assert (answer['folder'], answer['ranked_folder']) == (str(other), str(folder))
 
 
-def test_the_folder_of_a_step_is_not_the_chosen_one(folder, other, client, app, threads,
+def test_the_folder_of_a_step_is_not_the_chosen_one(folder, other, client, threads,
                                                     monkeypatch):
     threads.hold()
     assert client.post('/api/run/cull', json={'folder': str(folder)}).json == {'ok': True}
-    monkeypatch.setattr(app, 'native_folder_dialog', lambda *how, **options: str(other))
+    monkeypatch.setattr(system, 'native_folder_dialog', lambda *how, **options: str(other))
     client.post('/api/browse')
     answer = held(client)
     assert (answer['folder'], answer['running_folder']) == (str(other), str(folder))
