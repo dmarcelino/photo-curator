@@ -160,7 +160,7 @@ def limit(text, end=False):
     if not parts:
         raise ValueError(text)
     time = f"{parts[1]}T{parts[2] or ('23:59' if end else '00:00')}"
-    datetime.fromisoformat(time)     # raises ValueError if there is no such day
+    datetime.strptime(time, '%Y-%m-%dT%H:%M')     # raises ValueError if there is no such time
     return time
 
 

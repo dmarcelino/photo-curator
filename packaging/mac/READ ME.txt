@@ -9,6 +9,11 @@ TO START:
 3. A small Terminal window opens showing progress, and your browser
    opens automatically at http://127.0.0.1:5018
 
+REQUIREMENTS:
+- A Mac with Apple Silicon and macOS 11 or newer.
+- Nothing else. Python 3.14 and every library are inside this folder, and nothing
+  is installed on your Mac.
+
 TO QUIT:
 Close the Terminal window, or press Ctrl-C in it.
 
@@ -68,5 +73,3 @@ NOTES:
   your home folder, under Library/Application Support/Photo Curator.
   Delete that folder to start afresh. It has no copies of photos.
 - Uses port 5018 (50mm f/1.8); macOS reserves port 5000 for AirPlay.
-- If the window shows a Python version that isn't 3.9, tell me and I'll
-  rebuild the libraries to match.
