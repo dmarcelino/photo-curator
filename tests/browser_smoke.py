@@ -243,11 +243,13 @@ class Window:
     # What a user does and sees.
 
     def reload(self, *asked):
-        """The page asks for the shortcuts again and again. `asked` names what else it can be asking
-        for: the progress of a step that runs, and the dates of a step that was just opened. A
-        reload can cut such a request off."""
+        """A reload can cut a request off. The page asks for the shortcuts again and again, and
+        for the dates of the photos soon after it got its folder, also by the reload before this
+        one. `asked` names what else it can be asking for: the progress of a step that runs, and
+        the dates that a step uses, if it was just opened."""
         before = self.expected
-        self.expected = before | {(path, CUT_OFF) for path in ('/api/shortcuts', *asked)}
+        self.expected = before | {(path, CUT_OFF) for path in (
+            '/api/shortcuts', '/api/dates', '/api/progress/dates', *asked)}
         self.page.reload()
         self.page.evaluate('0')              # what the reload cut off has been reported by then
         self.expected = before
