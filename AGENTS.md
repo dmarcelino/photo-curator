@@ -11,9 +11,9 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
 - Never apply a suggestion, such as a crop or a brighter version, that the user has not accepted.
 
 ## Map
-- The front end, for what the user sees in the browser, called "the page":
-  - `web/`: its markup in `web/templates/page.html`, its styles in `web/static/page.css`, its script in `web/static/page.js`.
-  - `photo_curator.py`: its Python, and the file that starts it. Flask routes, what the app remembers while it runs (`state`), the functions that run a step in a thread (`run_…`), and thumbnails.
+- The front end, for what the user sees in the browser, called "the page", is in `web/`. `photo_curator.py` only starts it:
+  - Its markup is in `web/templates/page.html`, its styles in `web/static/page.css`, its script in `web/static/page.js`.
+  - Its Python: `web/app.py` (the routes, and the only module that knows Flask), `web/steps.py` (starting and ending a step, and its work in a thread, `run_…`), `web/session.py` (what the app remembers while it runs, `state`, and the rules about it), `web/pictures.py` (thumbnails and previews), `web/system.py` (folder dialog, camera cards, recent folders).
 - `curator/`: the core. Knows neither Flask nor the page. Its levels are in `ARCHITECTURE.md`.
   - Steps and settings: `pipeline.py`. Crops and brighter versions, as a list of what can be suggested, and the search for them: `improvements.py`. The command line: `cli.py`.
   - Deciding: `decide.py` (sharp, soft or blurry; the selection), `coverage.py`, `people.py`, `crops.py`, `brighter.py`.
@@ -26,7 +26,7 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
 - A new measurement: a step in `curator/measure.py`, which can call a formula in another module, such as `sharpness.py`. Its version is in `VERSIONS` there. If it needs a model, or what a model found: in `curator/faces.py` or `curator/bodies.py`, with its version in the same file. Neither needs a new data format.
 - What a step does: in `Analysis` in `curator/pipeline.py`, so that the page and the command line do the same. A new setting is a field of `Settings` and a line of `SETTINGS` there: the page, the command line and the checks of a request take its default and limits from there.
 - A new kind of improvement, next to crops and brighter versions: in `KINDS` in `curator/improvements.py`, with the models that it needs. How its photos are measured goes in `Analysis`, and its rules in a deciding module. `tests/test_improvements.py` goes over the list and finds most places that you forgot.
-- A route: in `photo_curator.py`. It only parses the request, calls and answers. A rule that it needs goes in `curator/`.
+- A route: in `web/app.py`. It only checks the request, calls and answers. A rule that it needs goes in `curator/`, or in `web/session.py` if it is about what the app remembers, such as what a step can build on. What a step of the page does in its thread, and what it says meanwhile, goes in `web/steps.py`.
 
 ## Commands
 They need a `.venv` with `requirements.txt` installed, and those for the tests and the linter also need `uv`. `requirements-dev.txt` says how to run the tests without it. The demo has its own photos and data. `run`, and the page started with `photo_curator.py`, save to the real data folder unless `PHOTOCURATOR_DATA` names another one.

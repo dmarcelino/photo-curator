@@ -66,13 +66,28 @@ What the browser gets is in `web/`, as plain files without a build step:
 
 The script has a copy of what the app holds. It takes the folder, the settings (`options`) and the ranked folder from `/api/state` when it is loaded, and the settings and the ranked folder when it joins a step that it didn't start and when that step ends. Before it has the app's settings, it sends none, or a start would overwrite them with the defaults. A change of a setting goes to `/api/weights` at once, with only what was changed in this window, and the answer has all settings, for what another window changed. A start sends all that the window shows. The app doesn't hold the selected dates, so those are only on the page. The script asks the app with two functions: `ask()` never fails, but gives an error also if an answer takes too long, and `keepAsking()` polls and gives up after three failures in a row. Some requests that only read for one view, the dates and a few others don't use them.
 
-The routes and the rest of the front end's Python are in `photo_curator.py`. The request guard and the security headers apply to these files as to every answer. `copy_app()` in `packaging/build.py` puts all of `web/` and `curator/` in the bundles.
+The request guard and the security headers apply to these files as to every answer. `copy_app()` in `packaging/build.py` puts all of `web/` and `curator/` in the bundles.
+
+The front end's Python is in `web/` too. `photo_curator.py` only starts it, and nothing imports that file: the launchers use its name. Each module may import `curator/`, and from `web/` only what the table says:
+
+| Module | What is in it | Imports from `web/` |
+|---|---|---|
+| `web/app.py` | The Flask app, its port, the request guard, which photos may be served, and the routes | `steps`, `session`, `pictures`, `system` |
+| `web/steps.py` | Starting and ending a step, its work, what it says meanwhile, and what runs next to any step | `session`, `pictures`, `system` |
+| `web/session.py` | `state`, the fields of each step, what a step can build on, the selection that the page shows, and what the user marks, ignores and accepts | `pictures` |
+| `web/pictures.py` | Thumbnails, previews, their addresses, and the details of a photo | nothing |
+| `web/system.py` | The folder dialog, the camera cards and the recent folders | nothing |
+
+- Only `web/app.py` imports Flask, so the rest can be tested without a request. Where a request needs a rule or a lock that is not the route's own, a function of `steps` or `session` does the work, and most of these return the answer and its status.
+- `pictures` gets everything as arguments, and `session` looks up what the app remembers.
+- `session` doesn't know `steps`. `Refused`, which refuses a request, is in `steps`, so changing the settings is there too.
+- The modules use each other's names with the module, such as `session.ranking()`. Only `state` is imported by itself. So a test replaces a name in the one place that has it.
 
 ## Starting and ending a step
 
-This is about the page. The command line has no session and doesn't use any of it. The steps are the keys of `NEW_ENTRY` in `photo_curator.py`, which has a function for each that returns its complete entry in `state`. No field of an entry is added later.
+This is about the page. The command line has no session and doesn't use any of it. The steps are the keys of `NEW_ENTRY` in `web/session.py`, which has a function for each that returns its complete entry in `state`. No field of an entry is added later.
 
-Before that, `api_run()` refuses a request with 400 if its folder doesn't exist or one of its settings can't be used. This is the same whether a step runs or not, and changes nothing. Then `start_step()` starts each of them, in this order:
+Before that, `api_run()` in `web/app.py` refuses a request with 400 if its folder doesn't exist or one of its settings can't be used. This is the same whether a step runs or not, and changes nothing. Then `start_step()` in `web/steps.py` starts each of them, in this order:
 1. **Claim.** Under `_run_lock`, refuse with 409 if any step runs. Otherwise remember what the request says, and set `running`, `cancel`, `outcome` and `started_for`. From now on a Stop is kept, and a second start is refused.
 2. **Load the models** that the step needs. If that fails, the claim is taken back, and the last results are as before.
 3. **Empty** the entry, except for the fields of the claim, and remember in it the folder and the settings that the step runs with. `empty()` puts the dates into them: those of an earlier step that this one builds on, or else the selected ones. Finish gets none, because its photos are those of the ranking.
@@ -86,13 +101,15 @@ Rank builds on a Dedup that is complete for the folder and kept something, unles
 
 The same folder can have several names, for example with a separator at the end or through a link. The app finds the results of a folder under each of them: an entry has the folder itself in `place`, as the name meant it when the step started, because a link can point to another one later. But an entry and the answers keep the name that the request had, because the script compares names as text.
 
-An export, installing the model for People and reading the dates run next to any step. They have their own `running`, and no `outcome`.
+An export, installing the model for People and reading the dates run next to any step. They have their own `running`, and no `outcome`. Each of their routes starts its thread and has a lock for that.
 
-Four locks belong to this:
+Four locks belong to this. `_run_lock` and `_settings_lock` are in `web/steps.py`, the others in `web/session.py`:
 - `_run_lock` is held while a step is claimed and while face data is deleted, so that neither begins during the other. It is not held while a model is loaded.
 - `_ranking_lock` is held while a request reads the last ranking, and while a start of Rank empties it. So nobody gets a part of each. No other lock is taken while it is held.
 - `_marks_lock` is held while Cull reads the marks and publishes its list, and while a request saves a mark and shows it. So a mark is either in the list that Cull publishes, or changes that list. While it is held, the saved data is used, which has locks of its own, but no other lock of the page is taken. Cull publishes at most twice a second and at its end, so a mark normally waits for one list at most.
 - `_settings_lock` is held while the settings of a request are checked and put in place of the held ones, so that two requests at once don't undo each other's changes. No other lock is taken while it is held. Who reads the settings takes the whole value once, and needs no lock.
+
+`web/session.py` has three more: `_ignore_lock` for the ignored faces, `_face_lock` for the thumbnails of faces, and `_accepted_lock` for the accepted crops and brighter versions. Deleting the face data takes the first two while it holds `_run_lock`.
 
 ## Levels of `curator/`
 
@@ -113,7 +130,11 @@ Two places are higher than one would expect:
 - `decide` is above `folders`, because it takes the rules for file types from there. It opens nothing.
 - `store` and `export` need `brighter`, for the values of an accepted version and for the correction.
 
-`photo_curator.py` and `web/` are above all of them, and nothing in `curator/` imports them.
+`web/` and then `photo_curator.py` are above all of them, and nothing in `curator/` imports them.
+
+## One run, from the folder to the export
+
+On the page, each step is a request and a thread, and in God Mode the script starts one after the other. A step makes a new `Analysis` (`curator/pipeline.py`), and builds on what the session has of the earlier steps. `build_topn()` in `web/session.py` makes the selection whenever the page asks for it, and an export is a request of its own. On the command line, `run()` in `curator/pipeline.py` does the steps with one `Analysis`, and `curator/cli.py` prints the result and exports it if asked to. Both use the same measurements, deciding modules and `export_photos()`, and tests compare what they select.
 
 [add-finish-step]: openspec/changes/archive/2026-12-29-add-finish-step/design.md
 [brighten-dark-faces]: openspec/changes/archive/2026-12-30-brighten-dark-faces/design.md

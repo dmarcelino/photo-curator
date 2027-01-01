@@ -38,7 +38,7 @@ LEVELS = {
     'workers': 1,
 }
 
-# What each module of `web/` may import from the others.
+# What each module of `web/` may import from the others. ARCHITECTURE.md has the same table.
 WEB_IMPORTS = {
     '__init__': (),
     'app': ('pictures', 'session', 'steps', 'system'),
@@ -732,6 +732,18 @@ def test_architecture_md_has_the_same_levels():
         'The table "Levels of `curator/`" in ARCHITECTURE.md and LEVELS in '
         'tests/test_architecture.py have to name every module once, with the same level. '
         f'Different: {sorted(differences)}.')
+
+
+def test_architecture_md_says_the_same_about_web():
+    text = (ROOT / 'ARCHITECTURE.md').read_text(encoding='utf-8')
+    rows = re.findall(r'^\| `web/(\w+)\.py` \| .+ \| (.+) \|$', text, re.M)
+    in_document = {module: set(re.findall(r'`(\w+)`', others)) for module, others in rows}
+    expected = {module: set(others) for module, others in WEB_IMPORTS.items()
+                if module != '__init__'}
+    assert in_document == expected and len(rows) == len(expected), (
+        'The table in "The files of the page" in ARCHITECTURE.md and WEB_IMPORTS in '
+        'tests/test_architecture.py have to name every module of web/ once, with the same imports. '
+        f'The document has {in_document}.')
 
 
 # Not in the repository: everyone makes their own.
