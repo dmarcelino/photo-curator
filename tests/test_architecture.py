@@ -297,9 +297,9 @@ def test_a_deciding_module_reads_nothing(module):
         'name.')
 
 
-# What says which settings are valid. It is in a module that can read, because the limits of one
-# belong to a model.
-OF_THE_SETTINGS = ('defaults', 'limits_of', 'described', 'file_type', 'changed')
+# What says which settings are valid, and which results they make outdated. It is in a module that
+# can read, because the limits of one belong to a model.
+OF_THE_SETTINGS = ('defaults', 'limits_of', 'described', 'file_type', 'changed', 'outdated_by')
 
 
 @pytest.mark.parametrize('function', OF_THE_SETTINGS)
@@ -311,9 +311,9 @@ def test_checking_settings_reads_nothing(function):
     wrong = {f'{call} (in {place}.{caller})' for (place, caller), code in those.items()
              for call in opening(code, place)}
     assert not wrong, (
-        f'{function}() in curator/pipeline.py calls {listed(wrong)}. Whether a setting is valid '
-        'follows from its value alone, so that a request can be checked at any time, also while a '
-        'step runs. Open no file and no database in there.')
+        f'{function}() in curator/pipeline.py calls {listed(wrong)}. Whether a setting is valid, '
+        'or makes a result outdated, follows from the values alone, so that a request can be '
+        'checked at any time, also while a step runs. Open no file and no database in there.')
 
 
 # --------------------------------------------------------------------------- #

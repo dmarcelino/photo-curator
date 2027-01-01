@@ -78,6 +78,35 @@ SETTINGS = {setting.name: setting for setting in (
     Setting('suggest_brighter', 'Suggest brighter faces', 'switch'))}
 
 
+# For every field of Settings, the steps whose results no later step can build on once the field has
+# another value than they were made with. Only for the page: run() has no earlier results.
+MAKES_OUTDATED = {
+    'strictness': (),            # These three make the tiers, and a later step takes those.
+    'adaptive': (),
+    'rescue': (),
+    'similarity': (),            # Rank takes the groups as Dedup made them.
+    # Dedup groups only the photos of this type, and only one half of each pair. What it kept lacks
+    # those that another value asks for.
+    'type': ('dedup',),
+    'pairs': ('dedup',),
+    'weights': (),               # These seven are only used once the photos have scores.
+    'top': (),
+    'profile': (),
+    'people_coverage': (),
+    'alike': (),
+    'suggest_crops': (),
+    'suggest_brighter': (),
+    'start': (),                 # A later step takes the dates of the result that it builds on.
+    'end': ()}
+
+
+def outdated_by(step, made_with, asked):
+    """The names of the settings because of which a later step that runs with `asked` can't build on
+    the results of `step`, which were `made_with` others. Both are a Settings."""
+    return tuple(name for name, steps in MAKES_OUTDATED.items()
+                 if step in steps and getattr(made_with, name) != getattr(asked, name))
+
+
 def defaults():
     """The settings before the user chooses any. How alike faces must be depends on the model
     that is in use now."""

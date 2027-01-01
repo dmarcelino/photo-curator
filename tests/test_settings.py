@@ -1,14 +1,16 @@
 """The one definition of the settings in curator/pipeline.py: their defaults and limits. That the
 page and the command line use them is in test_cli.py, and that the page's server refuses what is
-outside them in test_invalid_requests.py."""
+outside them in test_invalid_requests.py. And which results a setting makes outdated. What Rank
+does then is in test_earlier_results.py."""
 
 import json
 from dataclasses import fields, replace
 
 import pytest
+from step_helpers import STEPS
 
 from curator import faces, pipeline
-from curator.pipeline import DEFAULT_WEIGHTS, SETTINGS, Settings
+from curator.pipeline import DEFAULT_WEIGHTS, MAKES_OUTDATED, SETTINGS, Settings
 
 
 @pytest.fixture
@@ -130,3 +132,39 @@ def test_what_is_not_named_stays(other_model):
     settings, _ = pipeline.changed(HELD, {'topn': 7, 'weights': {'sharpness': 50}})
     assert settings == replace(HELD, top=7, weights={**HELD.weights, 'sharpness': 50})
     assert HELD == before
+
+
+# ---------------------------------------------------- which results a setting makes outdated
+
+def test_every_setting_is_classified():
+    """A new field of Settings needs a line in the table."""
+    assert list(MAKES_OUTDATED) == [field.name for field in fields(Settings)]
+    for name, steps in MAKES_OUTDATED.items():
+        assert isinstance(steps, tuple) and set(steps) <= set(STEPS), name
+
+
+def test_only_the_file_type_and_the_pairs_make_a_dedup_outdated():
+    assert {name: steps for name, steps in MAKES_OUTDATED.items() if steps} == {
+        'type': ('dedup',), 'pairs': ('dedup',)}
+
+
+# Another value than HELD has, for each field.
+OTHERS = {'strictness': 0.7, 'adaptive': False, 'rescue': False, 'similarity': 0.9, 'type': 'jpg',
+          'pairs': 'raw', 'weights': {**DEFAULT_WEIGHTS, 'color': 41}, 'top': 21,
+          'profile': 'another', 'people_coverage': True, 'alike': 0.31, 'suggest_crops': True,
+          'suggest_brighter': True, 'start': '2026-05-01T10:00:00', 'end': '2026-05-01T11:00:00'}
+
+
+@pytest.mark.parametrize('changes, outdated', [
+    ({}, ()),
+    *(({name: value}, (name,) if name in ('type', 'pairs') else ())
+      for name, value in OTHERS.items()),
+    ({'pairs': 'raw', 'type': 'jpg'}, ('type', 'pairs')),        # in the order of Settings
+    (OTHERS, ('type', 'pairs')),
+], ids=lambda value: '+'.join(value) or 'nothing' if isinstance(value, dict) else '')
+def test_what_makes_a_result_outdated(changes, outdated):
+    asked = replace(HELD, **{'weights': dict(HELD.weights), **changes})
+    assert pipeline.outdated_by('dedup', HELD, asked) == outdated
+    assert pipeline.outdated_by('dedup', asked, HELD) == outdated
+    for step in set(STEPS) - {'dedup'}:
+        assert pipeline.outdated_by(step, HELD, asked) == ()

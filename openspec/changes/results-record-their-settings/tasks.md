@@ -20,10 +20,10 @@ The code runs on Python 3.9.
 
 ## 2. Which results a setting makes outdated (adding; nothing calls it yet)
 
-- [ ] 2.1 Write the tests first, in `tests/test_settings.py`: (a) the table of `curator/pipeline.py` has exactly the fields of `Settings` (`dataclasses.fields`), so a new field without a line fails, and each line names only steps that the page has; (b) `type` and `pairs` name Dedup, and every other field names no step, as the table of the design, decision 2; (c) the function that compares gives, for Dedup, `('type',)`, `('pairs',)`, both in the order of `Settings`, and nothing when only another field differs or when nothing differs; for Cull and Rank it gives nothing. Verify that they fail because the names don't exist
-- [ ] 2.2 Add the table and the function to `curator/pipeline.py`, next to `SETTINGS` (design, decision 2). Verify that 2.1 passes
-- [ ] 2.3 In `tests/test_architecture.py`, add the new function to the list of the test that says that the functions for the settings in `pipeline` open nothing. Verify that it passes, and that `test_every_module_has_a_level` and `test_a_module_imports_only_from_lower_levels` pass with no change of the levels
-- [ ] 2.4 Commit. Verify that it touches only `curator/pipeline.py`, `tests/test_settings.py` and `tests/test_architecture.py`
+- [x] 2.1 Write the tests first, in `tests/test_settings.py`: (a) the table of `curator/pipeline.py` has exactly the fields of `Settings` (`dataclasses.fields`), so a new field without a line fails, and each line names only steps that the page has; (b) `type` and `pairs` name Dedup, and every other field names no step, as the table of the design, decision 2; (c) the function that compares gives, for Dedup, `('type',)`, `('pairs',)`, both in the order of `Settings`, and nothing when only another field differs or when nothing differs; for Cull and Rank it gives nothing. Verify that they fail because the names don't exist
+- [x] 2.2 Add the table and the function to `curator/pipeline.py`, next to `SETTINGS` (design, decision 2). Verify that 2.1 passes
+- [x] 2.3 In `tests/test_architecture.py`, add the new function to the list of the test that says that the functions for the settings in `pipeline` open nothing. Verify that it passes, and that `test_every_module_has_a_level` and `test_a_module_imports_only_from_lower_levels` pass with no change of the levels
+- [x] 2.4 Commit. Verify that it touches only `curator/pipeline.py`, `tests/test_settings.py` and `tests/test_architecture.py`
 
 ## 3. Rank builds on a Dedup only if it fits (changing)
 
