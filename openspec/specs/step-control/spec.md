@@ -552,6 +552,22 @@ When the user presses Stop before the app has answered the start of a step, the 
 - **WHEN** the user stops God Mode before the app has answered the start of its first step
 - **THEN** that step ends as `stopped`, and God Mode starts no further step
 
+### Requirement: A Stop that doesn't reach the app
+When the page gets no answer to a request to stop a step or an export, because the connection failed or nothing arrived for about 10 seconds, it SHALL say that it couldn't be stopped, and SHALL show the Stop button again, so that the user can press it once more. It SHALL NOT go on showing that it is stopping.
+
+#### Scenario: Stop of a step fails
+- **WHEN** Cull runs, the user presses Stop, and the request doesn't reach the app
+- **THEN** the page says that Cull couldn't be stopped, the button says Stop again and can be pressed, and the progress of Cull goes on
+- **AND** a second press stops Cull
+
+#### Scenario: Stop of an export fails
+- **WHEN** an export runs, the user presses "Stop export", and the request doesn't reach the app
+- **THEN** the page says that the export couldn't be stopped, and the button says "Stop export" again and can be pressed
+
+#### Scenario: Command line
+- **WHEN** `python -m curator run` processes a folder
+- **THEN** none of this applies, because the command sends no requests
+
 ### Requirement: A photo folder that can't be used is refused
 The app SHALL refuse to start a step, and to read the dates, if the request names no folder or a folder that doesn't exist. The answer SHALL be HTTP 400 with a reason as JSON. Nothing that the app holds SHALL change, and the folder SHALL NOT be added to the recent folders.
 

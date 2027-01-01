@@ -702,12 +702,16 @@ async function canStart(){
   startBtn.disabled=godBtn.disabled=false;
   return has;
 }
-/* Before the app has taken a start, it would forget a Stop, or stop that step of another window. */
+/* Before the app has taken a start, it would forget a Stop, or stop that step of another window.
+   If the app doesn't get the Stop, the step goes on, and the button can stop it again. */
 function doStop(){
   if(!runningStep)return;
+  const step=runningStep;
   startBtn.textContent='Stopping…';startBtn.disabled=true;
   if(starting){stopWanted=true;return;}
-  fetch('/api/stop/'+runningStep,{method:'POST'}).finally(()=>{startBtn.disabled=false;});
+  ask('/api/stop/'+step,{body:null,failure:`${stepName(step)} couldn't be stopped. Is Photo Curator still running?`}).then(({d})=>{
+    startBtn.disabled=false;
+    if(d.error){toast(d.error,'bad');if(runningStep===step)setStartBtn(true);}});
 }
 startBtn.onclick=()=>{ isRunning?doStop():doStart(); };
 
@@ -1588,7 +1592,9 @@ document.getElementById('exportBrowse').onclick=()=>ask('/api/browse-output',{bo
   .then(({d})=>{if(d.error)toast(d.error,'bad');if(d.folder){exportOutput.value=d.folder;showExportFolder();}});
 exportBtn.onclick=()=>{
   if(exporting){exportBtn.disabled=true;exportBtn.textContent='Stopping…';
-    fetch('/api/stop/export',{method:'POST'});return;}
+    ask('/api/stop/export',{body:null,failure:"The export couldn't be stopped. Is Photo Curator still running?"}).then(({d})=>{
+      if(d.error){toast(d.error,'bad');exportBtn.disabled=false;showExportControls();}});   // it goes on
+    return;}
   const profile=exportProfile.value, output=exportOutput.value.trim();
   exportBtn.disabled=true;
   // First what was changed just now, so that the export has the photos on the page.

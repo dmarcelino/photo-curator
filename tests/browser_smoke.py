@@ -900,6 +900,30 @@ def test_a_start_that_gets_no_answer(started):
             "Cull couldn't be started. Is Photo Curator still running?") == 1      # the first start
 
 
+def test_a_stop_that_does_not_reach_the_app(started):
+    """The step goes on, so the page says so and the button can stop it again."""
+    with started() as app:
+        window = app.open_window()
+        page = window.page
+        app.hold()
+        window.start()
+        window.shows_progress('Culling')
+        window.expected = {('/api/stop/cull', NO_ANSWER)}
+        page.route('**/api/stop/cull', lambda route: route.abort(), times=1)
+        page.click('#startBtn')
+        window.says("Cull couldn't be stopped. Is Photo Curator still running?")
+        window.shows_stop()
+        expect(page.locator('#startBtn')).to_be_enabled()
+        window.shows_progress('Culling')
+
+        with page.expect_response('**/api/stop/cull'):
+            page.click('#startBtn')
+        app.release()
+        window.shows_progress('Stopped')
+        window.is_ready()
+        assert [path for path, _ in window.sent].count('/api/stop/cull') == 2
+
+
 def test_a_lost_connection_while_a_step_runs(started):
     with started() as app:
         window = app.open_window()
