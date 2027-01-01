@@ -215,10 +215,10 @@ def test_an_upgrade_keeps_everything(folder, monkeypatch):
     db.close()
 
 
-@pytest.mark.parametrize('version', [1, 2, 3])
+@pytest.mark.parametrize('version', [1, 2, 3, 4])
 def test_an_upgrade_from_an_earlier_format(folder, monkeypatch, version):
-    """1 is from before people could be ignored, 2 from before crops,
-    and 3 from before brighter versions."""
+    """1 is from before people could be ignored, 2 from before crops, 3 from before brighter
+    versions, and 4 from before photos could be included or removed."""
     def content(db):
         return [db._query(f'SELECT * FROM {table}') for table in ('photo', 'measurement', 'mark',
                                                                   'run')]
@@ -236,11 +236,14 @@ def test_an_upgrade_from_an_earlier_format(folder, monkeypatch, version):
             crop(folder, 'b.jpg')
     restart()
     with open_store() as db:
-        assert content(db) == before and db._query('PRAGMA user_version') == [(4,)]
+        assert content(db) == before and db._query('PRAGMA user_version') == [(5,)]
         before = {'b.jpg': {3}} if version > 1 else {}
         assert db.ignored_faces(folder, 'faces:x', 1) == before
         assert db.crops(folder) == ({'b.jpg': BOX} if version > 2 else {})
         assert db.brighter(folder) == {}
+        assert db.decisions(folder) == {}
+        db.set_decision(folder / 'c.jpg', 'included')
+        assert db.decisions(folder) == {'c.jpg': 'included'}
     ignore(folder, ('a.jpg', 0))
     assert ignored(folder) == {'a.jpg': {0}, **before}
     crop(folder, 'a.jpg')
@@ -695,3 +698,75 @@ def test_a_brighter_version_of_a_photo_that_was_changed_meanwhile(with_brighter)
             db.set_brighter(photo, NUMBERS)
         db.delete_measurements('')
     assert brightened(with_brighter) == {'a.jpg': NUMBERS}
+
+
+# --------------------------------------------------------------------------- #
+#  Included and removed photos
+# --------------------------------------------------------------------------- #
+def decided(folder):
+    """The decisions after a restart, once the folder was listed again."""
+    restart()
+    with open_store() as db:
+        listed(db, folder)
+        return db.decisions(folder)
+
+
+def decide(folder, name, choice):
+    with open_store() as db:
+        db.set_decision(folder / name, choice)
+
+
+def test_a_decision_is_remembered_and_the_later_one_counts(folder):
+    learn(folder)
+    decide(folder, 'a.jpg', 'included')
+    decide(folder, 'b.jpg', 'removed')
+    assert decided(folder) == {'a.jpg': 'included', 'b.jpg': 'removed'}
+    decide(folder, 'a.jpg', 'removed')
+    decide(folder, 'b.jpg', None)
+    assert decided(folder) == {'a.jpg': 'removed'}
+    decide(folder, 'b.jpg', None)                # nothing to take back
+    assert decided(folder) == {'a.jpg': 'removed'}
+
+
+def test_a_decision_needs_no_measurement_first(folder):
+    decide(folder, 'a.jpg', 'included')
+    assert decided(folder) == {'a.jpg': 'included'}
+    decide(folder, 'gone.jpg', 'included')       # no such photo: nothing is saved
+    assert decided(folder) == {'a.jpg': 'included'}
+
+
+def test_a_decision_is_not_a_mark(folder):
+    learn(folder)
+    with open_store() as db:
+        db.set_mark(folder / 'a.jpg', 'blurry')
+        db.set_decision(folder / 'a.jpg', 'included')
+        assert db.marks(folder) == {'a.jpg': 'blurry'}
+        db.set_decision(folder / 'a.jpg', None)
+        assert db.marks(folder) == {'a.jpg': 'blurry'} and db.decisions(folder) == {}
+
+
+def test_only_another_choice_is_refused(folder):
+    learn(folder)
+    with open_store() as db, pytest.raises(StoreError):
+        db.set_decision(folder / 'a.jpg', 'kept')
+    assert decided(folder) == {}
+
+
+def test_restoring_takes_back_the_removals_of_one_folder(folder, tmp_path):
+    other = tmp_path / 'other'
+    save(other / 'a.jpg', scene(9, (200, 150)))
+    for where, name, choice in ((folder, 'a.jpg', 'removed'), (folder, 'b.jpg', 'included'),
+                                (folder, 'c.jpg', 'removed'), (other, 'a.jpg', 'removed')):
+        decide(where, name, choice)
+    with open_store() as db:
+        db.restore(folder)
+    assert decided(folder) == {'b.jpg': 'included'} and decided(other) == {'a.jpg': 'removed'}
+
+
+def test_a_renamed_photo_keeps_its_decision_and_a_replaced_one_loses_it(folder):
+    learn(folder)
+    decide(folder, 'a.jpg', 'included')
+    decide(folder, 'b.jpg', 'removed')
+    (folder / 'a.jpg').rename(folder / 'renamed.jpg')
+    save(folder / 'b.jpg', scene(7, (200, 150)))
+    assert decided(folder) == {'renamed.jpg': 'included'}
