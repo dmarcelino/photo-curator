@@ -421,7 +421,7 @@ def test_from_the_settings_to_the_export(started):
         left = window.names()
         assert name in left and len(left) == count - 1
 
-        # The page sends no options before it has those of the app, and asks again after a failure.
+        # The page sends nothing before it has the options of the app, and asks again after a failure.
         # What is changed meanwhile comes on top of them.
         window.expected = {('/api/state', NO_ANSWER)}
         waiting, already_sent = [], len(window.sent)
@@ -443,8 +443,10 @@ def test_from_the_settings_to_the_export(started):
         page.check('#suggestBrighter')
         with page.expect_response('**/api/weights'):
             waiting[0].abort()
+        # And only that is sent, so the other number for TOP N never gets to the app.
         sent = [options for path, options in window.sent[already_sent:] if path == '/api/weights']
-        assert {options['topn'] for options in sent} == {12}
+        assert {'suggest_brighter': True} in sent
+        assert all(options in ({}, {'suggest_brighter': True}) for options in sent)
         window.shows_step('rank')
         expect(page.locator('#folderInput')).to_have_value(str(app.photos))
         expect(page.locator('#gallery .photo-name')).to_have_text(left)
@@ -515,6 +517,14 @@ def test_a_second_start_leads_to_the_step_that_runs(started):
             expect(window.page.locator('#topn')).to_have_value('4')
             expect(window.page.locator('#gallery .photo-card')).to_have_count(4)
         assert '/api/stop/rank' not in [path for path, _ in second.sent[already_sent:]]
+
+        # A window that only asks for the ranking keeps what the other one changed, and shows it.
+        first.set_top(6)
+        second.open_step('finish')
+        second.open_step('rank')
+        expect(second.page.locator('#topn')).to_have_value('6')
+        expect(second.page.locator('#gallery .photo-card')).to_have_count(6)
+        assert second.page.request.get(f'{app.url}/api/state').json()['options']['topn'] == 6
 
 
 def test_god_mode_stops_after_a_failure(started):

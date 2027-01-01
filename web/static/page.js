@@ -229,22 +229,32 @@ const isRanked=()=>!!folder&&folder===rankedFolder;
 /* After a change of any setting, and for what changes the selection without measuring anything.
    Resolves to whether the app has it. */
 let selectRequest=0, selecting=Promise.resolve(false);      // nothing was sent yet
-/* Sent with every request that needs it, because an earlier one can still be on its way. */
+/* Everything that the window shows. Sent with a start and before an export. */
 const chosenOptions=()=>({strictness,adaptive,rescue,similarity,type:cullType,pairs:pairMode,weights,topn,people_coverage:peopleCoverage,
   suggest_crops:suggestCrops,suggest_brighter:suggestBrighter,alike});
-function selectAgain(){
+/* Only what was changed here, so that a window doesn't undo what another one changed. */
+function changedOptions(){
+  const all=chosenOptions(),some={},those={};
+  changedHere.forEach(name=>{if(name in all)some[name]=all[name];else those[name]=weights[name];});
+  return Object.keys(those).length?{...some,weights:those}:some;
+}
+function selectAgain(everything=false){
   clearTimeout(weightTimer);weightTimer=null;
   const n=++selectRequest,failure=showsRanking(currentStep)?"The selection couldn't be updated. Is Photo Curator still running?":NOT_SAVED;
   let sent=[];
   return selecting=hasOptions().then(has=>{
       if(!has)return {status:0,d:{error:failure}};
-      // During a search they stay: the window that started it sends its options once more at its end.
+      const body=everything?chosenOptions():changedOptions();
+      // During a search they stay: the window that started it sends them once more at its end.
       if(runningStep!=='finish'){sent=[...changedHere];changedHere.clear();}
-      return ask('/api/weights',{body:chosenOptions(),failure});})
+      onTheWay.add(sent);
+      return ask('/api/weights',{body,failure});})
     .then(({status,d})=>{
+      onTheWay.delete(sent);
       if(d.error)sent.forEach(name=>changedHere.add(name));
       if(status&&n!==selectRequest)return !d.error;   // outdated
       if(d.error){toast(d.error,'bad');return false;}
+      showChanged(takeOptions(d.options));
       // The app still has the ranking of the folder before, or none after a restart.
       if(isRunning?d.folder===runFolder:isRanked()&&d.folder===folder)renderRanking(d);
       else if(!isRunning&&isRanked()&&showsRanking(currentStep)){rankedFolder=null;activateStep(currentStep);}
@@ -257,6 +267,7 @@ function selectAgain(){
    weight on its own. */
 let optionsKnown=false, readingOptions=null;
 const changedHere=new Set();
+const onTheWay=new Set();                  // such names, of each request that has no answer yet
 /* Resolves to what the app holds, or to null if it doesn't answer. */
 const readState=()=>new Promise(done=>keepAsking(()=>ask('/api/state'),d=>{done(d);},()=>done(null)));
 /* Resolves as readState() does, and takes the answer. */
@@ -267,12 +278,31 @@ function readOptions(){
 }
 /* Resolves to whether the page has the app's options, and asks for them if not. */
 const hasOptions=async()=>optionsKnown||!!await readOptions();
-/* Into the variables, with the names that chosenOptions() sends, and into the controls. What was
-   changed here stays as it is, and so does an option that the answer doesn't have. */
-function takeState(held){
-  const mine=chosenOptions(),now={...mine,...held.options,weights:{...weights,...held.options.weights}};
-  changedHere.forEach(name=>{if(name in mine)now[name]=mine[name];else now.weights[name]=weights[name];});
+/* Into the variables, with the names that chosenOptions() sends. What was changed here stays as it is,
+   also if the app can have got it after it gave this answer.
+   Returns the names of those that are different now. */
+function takeOptions(options){
+  const mine=chosenOptions(),now={...mine,...options,weights:{...weights,...options.weights}};
+  [...changedHere,...[...onTheWay].flat()].forEach(name=>{if(name in mine)now[name]=mine[name];else now.weights[name]=weights[name];});
   useOptions(now);
+  return Object.keys(now).filter(name=>JSON.stringify(now[name])!==JSON.stringify(mine[name]));
+}
+/* What another window changed, into the controls of this step. They stay the same ones: the user can
+   be moving one right now. */
+function showChanged(names){
+  if(!names.length)return;
+  const has=(...those)=>those.some(name=>names.includes(name)),top=document.getElementById('topn'),typed=top&&top.value;
+  fillControls();
+  if(top&&!has('topn'))top.value=typed;      // it can be empty while the user types another number
+  if(has('type')&&currentStep==='cull'){setupFilterBar();if(photos.length)renderCullStep(photos);}
+  if(has('people_coverage')&&currentStep==='rank'){document.getElementById('coverageProblem').innerHTML='';checkCoverage();}
+  if(has('suggest_crops','suggest_brighter')&&currentStep==='finish'){
+    ['crops','brighter'].forEach(kind=>{document.getElementById(kind+'Problem').innerHTML='';});
+    showStartBtn();checkSuggestions();}
+}
+/* And into the variables and the controls, when the page is loaded or follows a step. */
+function takeState(held){
+  takeOptions(held.options);
   optionsKnown=true;rankedFolder=held.ranked_folder;
   renderSettings();showStartBtn();
   if(currentStep==='cull'){setupFilterBar();if(photos.length)renderCullStep(photos);}
@@ -393,33 +423,43 @@ function applyStepStats(){
     row.style.display=row.dataset.steps.split(' ').includes(currentStep)?'':'none';
   });
 }
+/* The settings that the variables have, into the controls of this step. */
+function fillControls(){
+  const fill=(control,value)=>{if(control)control[typeof value==='boolean'?'checked':'value']=value;},
+    say=(label,text)=>{if(label)label.textContent=text;},opt=currentStep==='cull'?strictness:similarity;
+  fill(document.getElementById('opt'),opt);say(document.getElementById('optVal'),opt.toFixed(2));
+  fill(document.getElementById('cAdaptive'),adaptive);
+  fill(document.getElementById('cRescue'),rescue);
+  fill(document.getElementById('pairMode'),pairMode);
+  fill(document.getElementById('alike'),alike);say(document.getElementById('alikeVal'),alike.toFixed(2));
+  CATS.forEach(([k])=>{fill(document.getElementById('w_'+k),weights[k]);say(document.getElementById('wv_'+k),weights[k]);});
+  fill(document.getElementById('topn'),topn);
+  fill(document.getElementById('peopleCoverage'),peopleCoverage);
+  fill(document.getElementById('suggestCrops'),suggestCrops);
+  fill(document.getElementById('suggestBrighter'),suggestBrighter);
+}
 function renderSettings(){
   applyStepStats();
   document.getElementById('settingsPanel').innerHTML=(currentStep==='cull'?'':'<div class="slider-value" id="datesUsed"></div>')+settingsHTML(currentStep);
   renderDates();
   const opt=document.getElementById('opt'),val=document.getElementById('optVal');
   if(opt){
-    const show=n=>{val.textContent=n.toFixed(2);};
-    opt.value=currentStep==='cull'?strictness:similarity;show(parseFloat(opt.value));
-    opt.oninput=()=>{const n=parseFloat(opt.value);show(n);
+    opt.oninput=()=>{const n=parseFloat(opt.value);val.textContent=n.toFixed(2);
       if(currentStep==='cull'){strictness=n;changedHere.add('strictness');}else{similarity=n;changedHere.add('similarity');}
       scheduleReweight();};}
   if(currentStep==='cull'){
     const ad=document.getElementById('cAdaptive'),rs=document.getElementById('cRescue');
-    ad.checked=adaptive;rs.checked=rescue;
     ad.onchange=()=>{adaptive=ad.checked;changedHere.add('adaptive');selectAgain();};
     rs.onchange=()=>{rescue=rs.checked;changedHere.add('rescue');selectAgain();};}
   const pm=document.getElementById('pairMode');
-  if(pm){pm.value=pairMode;pm.onchange=()=>{pairMode=pm.value;changedHere.add('pairs');selectAgain();};}
+  if(pm)pm.onchange=()=>{pairMode=pm.value;changedHere.add('pairs');selectAgain();};
   const al=document.getElementById('alike');
   if(al)al.oninput=()=>{alike=parseFloat(al.value);changedHere.add('alike');document.getElementById('alikeVal').textContent=alike.toFixed(2);
     scheduleReweight();clearTimeout(alikeTimer);if(peopleShown)alikeTimer=setTimeout(loadPeople,140);};
   if(currentStep==='rank'){renderWeights();
     const tn=document.getElementById('topn'),pc=document.getElementById('peopleCoverage');
-    tn.value=topn;
     tn.oninput=()=>{const n=Number(tn.value);if(Number.isInteger(n)&&n>=SETTINGS.topn.min&&n<=SETTINGS.topn.max){topn=n;changedHere.add('topn');scheduleReweight();}};
     tn.onchange=()=>{tn.value=topn;};      // what isn't a number within the limits doesn't count
-    pc.checked=peopleCoverage;
     pc.onchange=()=>{peopleCoverage=pc.checked;changedHere.add('people_coverage');document.getElementById('coverageProblem').innerHTML='';
       checkCoverage();selectAgain();};
     checkCoverage();
@@ -427,12 +467,12 @@ function renderSettings(){
   if(currentStep==='people')offerDeletingFaces();
   if(currentStep==='finish'){
     const sc=document.getElementById('suggestCrops'),sb=document.getElementById('suggestBrighter');
-    sc.checked=suggestCrops;sb.checked=suggestBrighter;
     const changed=kind=>{document.getElementById(kind+'Problem').innerHTML='';
       showStartBtn();checkSuggestions();selectAgain();};
     sc.onchange=()=>{suggestCrops=sc.checked;changedHere.add('suggest_crops');changed('crops');};
     sb.onchange=()=>{suggestBrighter=sb.checked;changedHere.add('suggest_brighter');changed('brighter');};
     checkSuggestions();}
+  fillControls();
 }
 
 /* Switch the visible step (used by tab clicks AND God mode). */
@@ -1523,7 +1563,7 @@ exportBtn.onclick=()=>{
   const profile=exportProfile.value, output=exportOutput.value.trim();
   exportBtn.disabled=true;
   // First what was changed just now, so that the export has the photos on the page.
-  (weightTimer?selectAgain():selecting.then(ok=>ok||selectAgain())).then(ok=>ok?ask('/api/export',{
+  (weightTimer?selectAgain(true):selecting.then(ok=>ok||selectAgain(true))).then(ok=>ok?ask('/api/export',{
     body:{profile,output,topn},
     failure:"The export couldn't be started. Is Photo Curator still running?"}):null).then(answer=>{
       exportBtn.disabled=false;

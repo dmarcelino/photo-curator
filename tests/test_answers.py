@@ -47,6 +47,28 @@ path: text
 thumb: text
 """
 
+# The settings that the app holds.
+OPTIONS = """
+options: object
+options.adaptive: bool
+options.alike: number
+options.pairs: text
+options.people_coverage: bool
+options.rescue: bool
+options.similarity: number
+options.strictness: number
+options.suggest_brighter: bool
+options.suggest_crops: bool
+options.topn: number
+options.type: text
+options.weights: object
+options.weights.aesthetic: number
+options.weights.color: number
+options.weights.composition: number
+options.weights.sharpness: number
+options.weights.technical: number
+"""
+
 # What Rank and Finish show, and what every change of the selection answers.
 RANKING = RANGE + """
 brighter_suggestions: null or object
@@ -198,7 +220,7 @@ result.total: number
     '/api/progress/install': STEP + """
 error: null or text
 """,
-    '/api/weights': RANKING + """
+    '/api/weights': RANKING + OPTIONS + """
 ok: bool
 """,
     '/api/people': """
@@ -267,26 +289,8 @@ folder: null or text
     '/api/browse-output': """
 folder: null or text
 """,
-    '/api/state': """
+    '/api/state': OPTIONS + """
 folder: null or text
-options: object
-options.adaptive: bool
-options.alike: number
-options.pairs: text
-options.people_coverage: bool
-options.rescue: bool
-options.similarity: number
-options.strictness: number
-options.suggest_brighter: bool
-options.suggest_crops: bool
-options.topn: number
-options.type: text
-options.weights: object
-options.weights.aesthetic: number
-options.weights.color: number
-options.weights.composition: number
-options.weights.sharpness: number
-options.weights.technical: number
 ranked_folder: null or text
 running: null or text
 running_folder: null or text
@@ -417,10 +421,13 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
         return response.json
 
     def tell_the_selection(route, **request):
-        """These answer with what the page shows then, as /api/weights does."""
+        """These answer with what the page shows then, as /api/weights does, which also has the
+        options."""
         response = client.post(route, json=request)
         assert response.status_code == 200
-        assert fields_of([response.json]) == fields_of([choose(client)]), route
+        shown = choose(client)
+        del shown['options']
+        assert fields_of([response.json]) == fields_of([shown]), route
 
     def look():
         """Ask for everything that the page shows, as it is now."""

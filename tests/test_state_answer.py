@@ -113,6 +113,16 @@ def test_what_a_request_does_not_name_stays(client, asked):
     assert held(client)['options'] == {**before, **asked, 'weights': weights}
 
 
+def test_the_answer_to_a_change_has_all_options(client):
+    """So a window that asks for the ranking sees what another one changed."""
+    choose(client, strictness=1.3, weights={'color': 40})
+    for asked in {}, {'topn': 7}, {'weights': {'sharpness': 50}}:
+        before = held(client)['options']
+        answer = choose(client, **asked)
+        assert answer['options'] == held(client)['options']
+        assert (answer['options'] == before) == (not asked)
+
+
 def test_a_refused_search_and_a_missing_model(folder, client, app, monkeypatch):
     """A search that can't start keeps the settings as they were. If a model is missing, the switch
     stays on, so that the page can say what is missing."""

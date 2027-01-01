@@ -2187,7 +2187,7 @@ def api_weights():
         _put_options(request.get_json() or {})
     except Refused as e:
         return jsonify(e.answer), e.status
-    return jsonify({'ok': True, **ranking()})
+    return jsonify({'ok': True, 'options': _options(), **ranking()})
 
 
 @app.route('/api/exclude', methods=['POST'])
