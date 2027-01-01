@@ -56,7 +56,7 @@ ALSO_HARMLESS = {
 # Accepted limit: another name for one isn't noticed, such as `f = cv2.imread; f(path)` or
 # `from PIL.Image import open as get`.
 OPENING = re.compile(r'open|open_\w+|\w*imread\w*|connect|read|read_\w+|load|loadtxt|genfromtxt'
-                     r'|fromfile|memmap|stat|lstat|exists|is_file|is_dir|iterdir|r?glob|listdir'
+                     r'|fromfile|memmap|stat|lstat|exists|is_?file|is_?dir|iterdir|r?glob|listdir'
                      r'|scandir|walk|samefile|urlopen'
                      r'|\w*imwrite\w*|write|write_\w+|writelines|save|savez|savez_compressed'
                      r'|savetxt|tofile|dump|mkdir|rmdir|touch|unlink|rename|symlink_to'
@@ -295,6 +295,25 @@ def test_a_deciding_module_reads_nothing(module):
         'or bodies.py, and pass the values. This test goes by the name of what is called. If '
         'yours opens nothing, give it another name. A function of the module itself can have any '
         'name.')
+
+
+# What says which settings are valid. It is in a module that can read, because the limits of one
+# belong to a model.
+OF_THE_SETTINGS = ('defaults', 'limits_of', 'described', 'file_type')
+
+
+@pytest.mark.parametrize('function', OF_THE_SETTINGS)
+def test_checking_settings_reads_nothing(function):
+    those = with_what_it_calls('pipeline', function)
+    assert those, (
+        f'There is no {function}() in curator/pipeline.py. If it was renamed or removed, correct '
+        'OF_THE_SETTINGS in tests/test_architecture.py.')
+    wrong = {f'{call} (in {place}.{caller})' for (place, caller), code in those.items()
+             for call in opening(code, place)}
+    assert not wrong, (
+        f'{function}() in curator/pipeline.py calls {listed(wrong)}. Whether a setting is valid '
+        'follows from its value alone, so that a request can be checked at any time, also while a '
+        'step runs. Open no file and no database in there.')
 
 
 # --------------------------------------------------------------------------- #

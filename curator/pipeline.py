@@ -9,9 +9,9 @@ time either.
 """
 
 from dataclasses import dataclass, field, replace
-from typing import Optional
+from typing import Optional, Tuple
 
-from . import bodies, brighter, crops, dates, decide, faces, workers
+from . import bodies, brighter, crops, dates, decide, faces, images, workers
 from .coverage import Coverage, choose
 from .dedup import FastBatchDeduplicator, capture_time
 from .folders import list_images
@@ -25,7 +25,7 @@ DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
 
 @dataclass(frozen=True)
 class Settings:
-    """What the user can choose, with the defaults that the page shows."""
+    """What the user can choose, with the defaults. The limits are in SETTINGS."""
     strictness: float = 1.0
     adaptive: bool = True
     rescue: bool = True
@@ -42,6 +42,74 @@ class Settings:
     # Only the photos that were taken from `start` to `end`, as in dates.py, or None.
     start: Optional[str] = None
     end: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Setting:
+    """What a field of Settings can be. `kind` is 'number', 'whole' (a whole number), 'switch',
+    'choice', 'file type' or 'weights' (a whole number for each)."""
+    name: str                                       # of the field
+    label: str                                      # for messages
+    kind: str
+    limits: Optional[Tuple[float, float]] = None    # both are allowed. See limits_of()
+    choices: Tuple[str, ...] = ()
+    asked_as: Optional[str] = None                  # its name in a request, if that is another one
+
+    @property
+    def in_request(self):
+        """Its name in the requests and answers of the page's server."""
+        return self.asked_as or self.name
+
+
+# Every setting that the page and the command line can set, by the name of its field. Both take the
+# limits from here. Not `profile`, which the export checks, and not the dates, which each step has.
+SETTINGS = {setting.name: setting for setting in (
+    Setting('strictness', 'Strictness', 'number', (0.6, 1.6)),
+    Setting('adaptive', 'Adaptive thresholds', 'switch'),
+    Setting('rescue', 'Quality rescue', 'switch'),
+    Setting('similarity', 'Similarity', 'number', (0.5, 0.95)),
+    Setting('type', 'The file type', 'file type'),
+    Setting('pairs', 'RAW+JPG pairs', 'choice', choices=('both', 'raw', 'jpg')),
+    Setting('weights', 'The weights', 'weights', (0, 50)),
+    Setting('top', 'TOP N', 'whole', (1, 500), asked_as='topn'),
+    Setting('people_coverage', 'People Coverage', 'switch'),
+    Setting('alike', 'How alike', 'number'),        # its limits belong to the model
+    Setting('suggest_crops', 'Suggest crops', 'switch'),
+    Setting('suggest_brighter', 'Suggest brighter faces', 'switch'))}
+
+
+def defaults():
+    """The settings before the user chooses any. How alike faces must be depends on the model
+    that is in use now."""
+    return Settings(alike=faces.CURRENT.alike)
+
+
+def limits_of(name):
+    """(the lowest, the highest value) of a number, or of each weight."""
+    return faces.CURRENT.alike_range if name == 'alike' else SETTINGS[name].limits
+
+
+def described():
+    """{its name in a request: its default, and its limits or choices} of each setting, as plain
+    values for the page."""
+    held, result = defaults(), {}
+    for name, setting in SETTINGS.items():
+        result[setting.in_request] = those = {'default': getattr(held, name)}
+        if setting.choices:
+            those['choices'] = list(setting.choices)
+        elif setting.kind in ('number', 'whole', 'weights'):
+            those['min'], those['max'] = limits_of(name)
+    return result
+
+
+def file_type(text):
+    """A file type in the form that Settings has, such as `raw` or `ext:nef`, or None if there is
+    no such one."""
+    formats = {e.lstrip('.') for e in images.RAW_EXTS | images.HEIF_EXTS} | {
+        'jpg', 'png', 'tif', 'tiff', 'bmp', 'webp'}
+    value = text.lower()
+    return value if value in ('all', 'raw', 'jpg', 'heic') or (
+        value.startswith('ext:') and value[4:] in formats) else None
 
 
 class Analysis:

@@ -19,7 +19,7 @@ from helpers import blurred, raw_photo, save, scene, selected, wait_until
 import curator
 from curator import cli, export, images, measure, store
 from curator.paths import data_folder
-from curator.pipeline import DEFAULT_WEIGHTS, Settings
+from curator.pipeline import DEFAULT_WEIGHTS, Settings, limits_of
 from curator.store import open_store
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,11 +115,11 @@ def test_the_defaults_and_ranges_are_those_of_the_page():
         r'id="opt" min="([\d.]+)" max="([\d.]+)" step="[\d.]+" value="([\d.]+)"', html)
     (top,) = re.findall(r'id="topn" min="(\d+)" max="(\d+)" value="(\d+)"', html)
     default = Settings()
-    assert [float(v) for v in strictness] == [*cli.STRICTNESS, default.strictness]
-    assert [float(v) for v in similarity] == [*cli.SIMILARITY, default.similarity]
-    assert [int(v) for v in top] == [*cli.TOP, default.top]
+    assert [float(v) for v in strictness] == [*limits_of('strictness'), default.strictness]
+    assert [float(v) for v in similarity] == [*limits_of('similarity'), default.similarity]
+    assert [int(v) for v in top] == [*limits_of('top'), default.top]
     assert re.findall(r'type="range" min="(\d+)" max="(\d+)" value="\$\{weights',
-                      html) == [tuple(map(str, cli.WEIGHT))]
+                      html) == [tuple(map(str, limits_of('weights')))]
     for box, value in (('cAdaptive', default.adaptive), ('cRescue', default.rescue)):
         (tag,) = re.findall(rf'<input[^>]*id="{box}"[^>]*>', html)
         assert ('checked' in tag) == value
