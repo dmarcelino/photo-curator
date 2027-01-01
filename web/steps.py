@@ -301,15 +301,19 @@ def _not_searched(count, what):
 # --------------------------------------------------------------------------- #
 #  CULL
 # --------------------------------------------------------------------------- #
-def _narrow(analysis, s):
-    """Leave out the photos outside the range. Returns whether the step can go on."""
+def _reading_dates(s):
+    """What a step says while it reads when its photos were taken, and how it is stopped."""
     def watch(done, total, photo):
         if s['cancel']:
             _say(s, f"Stopped while reading when the photos were taken, at {done}/{total}")
             raise Stopped
         _say(s, f"Reading when the photos were taken ({done+1}/{total})")
+    return watch
 
-    analysis.narrow(watch)
+
+def _narrow(analysis, s):
+    """Leave out the photos outside the range. Returns whether the step can go on."""
+    analysis.narrow(_reading_dates(s))
     if not analysis.photos and (analysis.outside or analysis.problems):
         what = 'No readable photo' if analysis.problems else 'No photo'
         _say(s, f'{what} in this folder was taken in the selected dates, so nothing was measured'
