@@ -10,7 +10,7 @@ from step_helpers import STEPS, prepare, session
 
 from curator import faces, models
 from curator.pipeline import DEFAULT_WEIGHTS, SETTINGS
-from web import system
+from web import session as web_session, system
 
 DEFAULTS = {'weights': DEFAULT_WEIGHTS, 'topn': 50, 'people_coverage': False,
             'suggest_crops': False, 'suggest_brighter': False, 'strictness': 1.0, 'adaptive': True,
@@ -171,7 +171,7 @@ def test_a_running_step_keeps_the_settings_it_started_with(step, folder, client,
 
 def test_two_changes_at_once_are_both_kept(client, app, monkeypatch):
     """The second request begins while the first one has read the settings but not put them back."""
-    check, inside, second = app.changed, [], threading.Thread(
+    check, inside, second = web_session.changed, [], threading.Thread(
         target=lambda: app._put_options({'topn': 7}))
 
     def then_the_second(held, asked):
@@ -181,7 +181,7 @@ def test_two_changes_at_once_are_both_kept(client, app, monkeypatch):
             second.start()
             second.join(0.3)                 # in vain if it has to wait for the first one
         return result
-    monkeypatch.setattr(app, 'changed', then_the_second)
+    monkeypatch.setattr(web_session, 'changed', then_the_second)
     app._put_options({'strictness': 1.3})
     second.join(30)
     assert (app.state['settings'].top, app.state['settings'].strictness) == (7, 1.3)
@@ -258,7 +258,7 @@ def test_no_option_is_forgotten(client, app):
         def __contains__(self, name):
             read.append(name)
             return super().__contains__(name)
-    assert app._take_options(Request()) == (app.state['settings'], None)
+    assert web_session._take_options(Request()) == (app.state['settings'], None)
     assert set(held(client)['options']) == set(read) == {s.in_request for s in SETTINGS.values()}
 
 

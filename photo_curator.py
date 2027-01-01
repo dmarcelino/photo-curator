@@ -46,9 +46,7 @@ from functools import partial
 from flask import (Flask, render_template, request, jsonify, make_response, send_file,
                    abort)
 
-from curator import coverage, dates, decide, export, faces, folders, improvements, models, paths
-from curator.brighter import a_little
-from curator.decide import weighted_overall
+from curator import dates, decide, export, faces, folders, improvements, models, paths
 from curator.export import PROFILES, dated_name, export_photos, output_problem
 from curator.folders import (IMG_EXTS, fmt_of, folder_problem, ftype_label, list_images,
                              same_folder)
@@ -56,12 +54,12 @@ from curator.images import HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_prev
 from curator.measure import CHANGED
 from curator.models import IncludedError, ModelError
 from curator.people import everyone, without_ignored
-from curator.pipeline import (SETTINGS, Analysis, changed, defaults, described, outdated_by,
-                              to_apply, with_everyone)
+from curator.pipeline import Analysis, described
 from curator.store import (TIERS, Photo, StoreError, damaged_files, delete_measured, notice,
                            open_store)
 from curator.workers import Stopped
-from web import pictures, system
+from web import pictures, session, system
+from web.session import state
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -189,120 +187,6 @@ def _safe_image_path(raw):
     return None
 
 
-# A range of dates without a limit: the start and the end as in curator/dates.py.
-ALL_DATES = {'start': None, 'end': None}
-
-
-# The fields of a step that say whether it runs, for which folder it was started, and how it
-# ended: `outcome` is 'finished', 'stopped' or 'failed'. Only starting and ending a step writes
-# them, except that a request to stop sets `cancel`.
-NOT_RUNNING = {'running': False, 'cancel': False, 'started_for': None, 'outcome': None}
-
-
-def _blank():
-    """The fields that every step has. `settings` is the Settings that its results were made with,
-    `src_folder` the name of the folder that they are from, as the request had it, and `place`
-    the folder itself: its realpath() when the step started, because a link can point to another
-    one later. All three are None before the step has run."""
-    return {**NOT_RUNNING, 'progress': 0, 'status': 'Idle', 'photos': [], 'settings': None,
-            'src_folder': None, 'place': None}
-
-
-def _range_of(step):
-    """The range of dates that the results of a step are from, as the answers have it."""
-    settings = state[step]['settings']
-    return {end: settings and getattr(settings, end) for end in ALL_DATES}
-
-
-def _no_dates(folder=None):
-    """What is known about when the photos in a folder were taken. Each reading gets a new one,
-    so one that is still running for another folder can't add to it."""
-    return {'folder': folder, 'running': False, 'cancel': False, 'done': 0, 'total': 0,
-            'error': None, 'times': [], 'sessions': [], 'undated': 0}
-
-
-def _no_search():
-    """What was found for one ranking when looking for improvements: the crops to suggest,
-    {name: its Crops}, and the names of the photos that were searched for them, and the same for
-    brighter versions, {name: its Brighter}. Each ranking gets a new one."""
-    return {'suggested': {}, 'searched': set(), 'brighter': {}, 'brighter_searched': set()}
-
-
-# What _no_search() has for each kind of improvement, by its name.
-_SEARCH_OF = {'crops': ('suggested', 'searched'), 'brighter': ('brighter', 'brighter_searched')}
-
-
-# The complete entry of each step in `state`, as it is before the step has run. A new one each
-# time, because the lists and sets in it are changed. `complete` says whether a later step can
-# build on the results.
-
-def _new_cull():
-    return {**_blank(), 'sharp': 0, 'soft': 0, 'blurry': 0, 'sharp_paths': [], 'unread': [],
-            'complete': False}
-
-
-def _new_dedup():
-    """`outdated` says whether the photos that Cull keeps changed since then."""
-    return {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None, 'complete': False,
-            'outdated': False}
-
-
-def _new_rank():
-    """`scores` are of the photos that can be in the TOP N, `left_out` of the others. `people` is
-    what People Coverage needs, once it is complete, and `covered` the last selection made with
-    it. `photos` has each Photo by its name. `crops` and `brighter` have what the user accepted,
-    {name: box} and {name: Brighter}, and `kept` the names of the photos that the user keeps as
-    they are. `without_dedup` says why Rank didn't build on the last Dedup, or is empty.
-    `cull_changed` says whether the user changed since then which photos Cull keeps, `replaced`
-    whether Cull or Dedup was started again for the folder since then, and `complete`
-    whether all of `scores` are there."""
-    return {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
-            'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
-            'without_dedup': '', 'cull_changed': False, 'replaced': False, 'complete': False}
-
-
-def _new_finish():
-    return _blank()
-
-
-def _new_people():
-    """`found`: {name: (its Photo, its Faces)}, replaced as a whole when a run ends. `ignored`:
-    {name: the numbers of its faces that the user ignores}, too."""
-    return {**_blank(), 'found': {}, 'ignored': {}}
-
-
-# The steps that the page starts with /api/run/, in this order.
-NEW_ENTRY = {'cull': _new_cull, 'dedup': _new_dedup, 'rank': _new_rank, 'finish': _new_finish,
-             'people': _new_people}
-STEPS = tuple(NEW_ENTRY)
-
-
-def _initial_state():
-    return {
-        'folder': None,
-        # A Settings, replaced as a whole by _put_options(). Each step has its own range of dates,
-        # and the export's request names the profile, so those fields stay as they are.
-        'settings': defaults(),
-        'excluded': set(),          # paths of photos removed in Rank: the next one moves up
-        'taken_out': set(),         # and in Finish: nothing takes their place
-        'dates': _no_dates(),
-        'places': {},               # for _known_place()
-        **{step: NEW_ENTRY[step]() for step in STEPS},
-        'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
-        # The download for People. `error` says why the last one failed.
-        'install': {'running': False, 'progress': 0, 'status': 'Idle', 'error': None},
-    }
-
-
-# What the app remembers while it runs. It is changed, but never replaced by another one.
-state = _initial_state()
-
-
-def reset_state():
-    """Forget everything, as if the app had just started. Each test begins with this."""
-    state.update(_initial_state())
-
-
 # --------------------------------------------------------------------------- #
 #  DATES
 # --------------------------------------------------------------------------- #
@@ -341,7 +225,7 @@ def run_dates(s, folder):
 def _asked_range(data):
     """(the range of dates in a request, None), or (None, why it can't be used)."""
     asked = {}
-    for key in ALL_DATES:
+    for key in session.ALL_DATES:
         value = data.get(key)
         try:
             asked[key] = None if value is None else dates.limit(value, end=key == 'end')
@@ -373,26 +257,13 @@ def claim(step, folder, prepare=lambda: None):
     it is kept. Returns what `prepare` returns, which can refuse the start too, and how the
     fields were before."""
     with _run_lock:
-        for other in STEPS:
+        for other in session.STEPS:
             if state[other]['running']:
                 raise Refused(f'{other.capitalize()} is still running. Wait for it, or stop it '
                               'first', 409, running=other, folder=state[other]['started_for'])
-        prepared, before = prepare(), {field: state[step][field] for field in NOT_RUNNING}
+        prepared, before = prepare(), {field: state[step][field] for field in session.NOT_RUNNING}
         state[step].update(running=True, cancel=False, started_for=str(folder), outcome=None)
     return prepared, before
-
-
-def _as_name(folder):
-    """A folder's name without what doesn't matter in it, such as a separator at the end, and on
-    Windows its case. Follows no link, because it looks at nothing on the disk."""
-    return os.path.normcase(os.path.normpath(folder))
-
-
-def _known_place(folder):
-    """Where a folder of this name was when a step was last started for it, or None if none was.
-    For a name that nobody checked: on Windows, looking up one such as //server/share would make
-    the system contact that computer."""
-    return state['places'].get(_as_name(folder)) if folder else None
 
 
 def empty(step, folder, settings, selected=None):
@@ -400,10 +271,11 @@ def empty(step, folder, settings, selected=None):
     made with. Returns those: `settings` with the dates that the step uses. `selected` is the range
     of dates that is selected on the page, or None for all. It only counts if there is no
     range_from() an earlier step. A request to stop stays."""
-    new = {field: value for field, value in NEW_ENTRY[step]().items() if field not in NOT_RUNNING}
+    new = {field: value for field, value in session.NEW_ENTRY[step]().items()
+           if field not in session.NOT_RUNNING}
     if step != 'finish':                     # which has its photos from the ranking
-        settings = replace(settings, **_range_for(step, folder, settings, selected))
-    place = state['places'][_as_name(folder)] = os.path.realpath(folder)
+        settings = replace(settings, **session._range_for(step, folder, settings, selected))
+    place = state['places'][session._as_name(folder)] = os.path.realpath(folder)
     new.update(src_folder=str(folder), place=place, settings=settings,
                status='Scanning…' if step == 'cull' else 'Preparing…')
     # The name counts too: the page would show that ranking as the one of this folder.
@@ -413,7 +285,7 @@ def empty(step, folder, settings, selected=None):
     if step != 'rank':
         state[step].update(new)
         return settings
-    with _ranking_lock:
+    with session._ranking_lock:
         state['rank'].update(new)
         state['excluded'], state['taken_out'] = set(), set()
     return settings
@@ -444,19 +316,19 @@ def _asked(step, folder, data):
     """Remember what a request to start a step says. Returns what the thread has to call, with the
     settings that come next, in which empty() puts the dates, and then the loaded models of the
     entries after them. Last comes the range of dates that is selected."""
-    settings, problem = _take_options(data)  # not yet remembered: the start can be refused
+    settings, problem = session._take_options(data)  # not yet remembered: the start can be refused
     if problem:
         raise Refused(problem)
     if step == 'finish':                     # its folder and its dates are those of the ranking
-        problem = finish_problem(folder, settings)
+        problem = session.finish_problem(folder, settings)
         if problem:
             raise Refused(problem)
         settings = _put_options(data)
         needed = improvements.entries_of(improvements.asked_for(settings))
-        names = [p['name'] for p in build_topn(settings=settings)]
+        names = [p['name'] for p in session.build_topn(settings=settings)]
         return partial(run_finish, dict(state['rank']), names), settings, needed, None
     selected, problem = _asked_range(data)
-    if problem and not range_from(step, folder, settings):
+    if problem and not session.range_from(step, folder, settings):
         raise Refused(problem)
     settings = _put_options(data)
     state['folder'] = folder
@@ -497,18 +369,6 @@ def _ending(step):
 # --------------------------------------------------------------------------- #
 #  CULL
 # --------------------------------------------------------------------------- #
-# Held while Cull reads the marks and publishes its list with them, and while a mark is saved and
-# shown. So the list never lacks a mark that was made meanwhile. Only the saved data is used while
-# it is held, and no other lock of this file is taken.
-_marks_lock = threading.Lock()
-
-
-def _badge_for(tier, star):
-    if tier == 'sharp':
-        return 'Sharp', 'good'
-    if tier == 'soft':
-        return ('Soft ★' if star else 'Soft'), 'soft'
-    return 'Blurry', 'bad'
 
 
 def _duration(sec):
@@ -583,42 +443,6 @@ def _unread(analysis):
     return f" · couldn't read {_files(names)}" if names else ''
 
 
-def _is_complete(step, folder):
-    s = state[step]
-    return s['complete'] and same_folder(s['place'], folder)
-
-
-def _changed_since_dedup(folder, settings):
-    """Why a Rank with these settings can't build on the last Dedup of this folder, for its status.
-    '' if it can, and None if there is no such Dedup, or if that kept nothing."""
-    dedup = state['dedup']
-    if not (_is_complete('dedup', folder) and dedup['kept_paths']):
-        return None
-    if dedup['outdated']:                    # one note is enough: one Dedup cures both
-        return 'Cull changed'
-    labels = [SETTINGS[name].label for name in outdated_by('dedup', dedup['settings'], settings)]
-    return f"{' and '.join(labels)} changed since Dedup" if labels else ''
-
-
-def _usable_dedup(folder, settings):
-    """Whether a Rank with these settings can build on the last Dedup."""
-    return _changed_since_dedup(folder, settings) == ''
-
-
-def range_from(step, folder, settings):
-    """The earlier step whose range of dates this step has to use for the folder with these
-    settings, or None if it uses the one that is selected on the page. With another range than
-    Cull had, photos that Cull never saw could get into the TOP N."""
-    if step != 'cull' and _is_complete('cull', folder):
-        return 'cull'
-    return 'dedup' if step == 'rank' and _usable_dedup(folder, settings) else None
-
-
-def _range_for(step, folder, settings, selected):
-    source = range_from(step, folder, settings)
-    return _range_of(source) if source else dict(selected or ALL_DATES)
-
-
 def _narrow(analysis, s):
     """Leave out the photos outside the range. Returns whether the step can go on."""
     def watch(done, total, photo):
@@ -641,7 +465,7 @@ def run_cull(folder, settings):
     emptied its entry before, and `settings` has the range of dates."""
     s, clock, last_shown = state['cull'], _Clock(), [0.0]
     with _ending('cull'):
-        _outdate_dedup(s['place'])
+        session._outdate_dedup(s['place'])
         with open_store() as store:
             analysis = Analysis(store, folder, settings)
             if not _narrow(analysis, s):
@@ -654,7 +478,7 @@ def run_cull(folder, settings):
                     count[tier] += 1
                     if tier != 'blurry':
                         kept.append(path)
-                    badge, bt = _badge_for(tier, star)
+                    badge, bt = session._badge_for(tier, star)
                     photos.append({'name': name, 'path': path, 'thumb': pictures.thumb_url(path),
                                    'score': f"{analysis.culled[name]['sharpness']:.0f}",
                                    'badge': badge, 'badgeType': bt, 'tier': tier,
@@ -668,7 +492,7 @@ def run_cull(folder, settings):
                 s['sharp_paths'] = kept   # kept = sharp + soft (flows to Dedup/Rank)
 
             def show():
-                with _marks_lock:
+                with session._marks_lock:
                     publish()
                 last_shown[0] = time.time()
 
@@ -705,29 +529,6 @@ def run_cull(folder, settings):
             _say(s, f"Done in {clock.elapsed()} · {summary()}")
 
 
-def _outdate_dedup(folder):
-    """Cull's keepers in this folder changed, so Rank must not use a Dedup that was based on the
-    old ones. After a mark by hand, that can be a Dedup that is still running."""
-    if same_folder(state['dedup']['place'], folder):
-        state['dedup']['outdated'] = True
-
-
-def _names_in(analysis, paths):
-    """The names of those photos that are still in the folder. The user may have
-    moved or deleted some since an earlier step listed them."""
-    return [name for name in (Path(p).name for p in paths) if name in analysis.photos]
-
-
-def _culled_names(analysis):
-    """The photos that a COMPLETED Cull of this folder kept, or None. A stopped
-    one, or one of another folder, must not silently shrink the input of the
-    next step. A finished one counts even if it left nothing: all blurry."""
-    if not _is_complete('cull', analysis.folder):
-        return None
-    kept = set(_names_in(analysis, state['cull']['sharp_paths']))
-    return [name for name in analysis.photos if name in kept]
-
-
 # --------------------------------------------------------------------------- #
 #  DEDUP
 # --------------------------------------------------------------------------- #
@@ -745,7 +546,7 @@ def run_dedup(folder, settings):
             analysis = Analysis(store, folder, settings)
             if not _narrow(analysis, s):
                 return
-            names = _culled_names(analysis)
+            names = session._culled_names(analysis)
             if names is None:
                 names = list(analysis.photos)
             # Honor the Cull file-type filter (RAW / JPG / specific format), and
@@ -808,197 +609,6 @@ def run_dedup(folder, settings):
 # --------------------------------------------------------------------------- #
 #  RANK
 # --------------------------------------------------------------------------- #
-# Held while the last ranking is read, and while Rank empties it to start again. So a request
-# never gets a part of the old ranking and a part of the empty one. No other lock is taken
-# while it is held.
-_ranking_lock = threading.Lock()
-
-
-def with_people(topn, settings):
-    """(what the selection is made from, and what with_everyone() returns) with People
-    Coverage, or None if it is off or Rank hasn't looked for everyone yet. The page asks often, so
-    the last result is kept until something changes."""
-    s = state['rank']
-    known = s['people']
-    if not settings.people_coverage or not known:
-        return None
-    removed = frozenset(state['excluded'])
-    left_out = known['left_out'] | {Path(path).name for path in removed}
-    made_from = (known, topn, settings.alike, left_out, settings.weights, known['ignored'])
-    last = s['covered']
-    if last and last[0][0] is known and last[0][1:] == made_from[1:]:
-        return last
-    scores = [x for x in s['scores'] if x.path not in removed]
-    others = s['left_out'] + [x for x in s['scores'] if x.path in removed]
-    s['covered'] = result = (made_from, *with_everyone(
-        scores, others, made_from[4], topn, known['groups'], left_out,
-        {name: those for name, (_, those) in known['found'].items()}, known['sharpness'],
-        settings.alike, known['ignored']))
-    return result
-
-
-def build_topn(topn=None, settings=None):
-    settings = settings or state['settings']
-    topn, weights = topn or settings.top, settings.weights
-    rank_state, excluded = state['rank'], state['excluded']
-    covered = with_people(topn, settings)
-    if covered:
-        by_name = {s.filename: s for s in rank_state['scores'] + rank_state['left_out']}
-        top = [by_name[name] for name in covered[1].selected]     # at most `topn`
-    else:
-        top = decide.ranked([s for s in rank_state['scores'] if s.path not in excluded],
-                            weights)[:topn]
-    top = [s for s in top if s.path not in state['taken_out']]
-    out = []
-    for rank, s in enumerate(top, 1):
-        ov = weighted_overall(s, weights)
-        out.append({
-            'name': s.filename, 'path': s.path, 'thumb': pictures.thumb_url(s.path),
-            **improvements_of(s.filename, settings), 'rank': rank, 'score': f"{ov:.1f}",
-            'scores': {'composition': round(s.composition), 'technical': round(s.technical),
-                       'sharpness': round(s.sharpness), 'color': round(s.color),
-                       'aesthetic': round(s.aesthetic)},
-            'detail': {'Rule of thirds': round(s.rule_of_thirds), 'Horizon level': round(s.horizon_level),
-                       'Balance': round(s.balance), 'Exposure': round(s.exposure),
-                       'Dynamic range': round(s.dynamic_range), 'Tonal range': round(s.tonal),
-                       'White balance': round(s.white_balance), 'Noise (clean)': round(s.noise),
-                       'Colorfulness': round(s.colorfulness), 'Color harmony': round(s.harmony)},
-            'for_coverage': bool(covered) and s.filename in covered[1].chosen,
-            'blurred_face': bool(covered) and s.filename in covered[1].blurred,
-        })
-    return out
-
-
-WHY_MISSING = {coverage.NO_PLACE: 'No place left', coverage.BLURRED: 'Only face is blurred',
-               coverage.LEFT_OUT: 'You left out their photos',
-               coverage.UNREADABLE: "Photo couldn't be read",
-               coverage.REMOVED: 'You removed them in Finish'}
-
-
-def who_appears(settings):
-    """For the page: who appears in the TOP N, or why that isn't known. None without
-    People Coverage, or if nothing was ranked."""
-    s = state['rank']
-    if not settings.people_coverage or not (s['running'] or s['scores'] or s['left_out']):
-        return None
-    covered = with_people(settings.top, settings)
-    if not covered:
-        return {'applied': False, 'message': (
-            'People are not taken into account yet.' if s['running'] else
-            'People Coverage is not applied, because Rank has not looked for all people yet. '
-            'Press Start in Rank to do it. What is done already is not done again.')}
-    (known, *_), result, people, ignored = covered
-    # A copy, because another request can change the set in the meantime.
-    result = result.without({Path(path).name for path in frozenset(state['taken_out'])})
-
-    def as_json(person, reason):
-        face = max(person, key=lambda f: known['sharpness'].get(f.photo, {f.number: 0})[
-            f.number])
-        photo, _ = known['found'][face.photo]
-        return {'name': photo.name, 'path': str(photo.path),
-                'thumb': pictures._face_url(photo, face.number), 'reason': reason}
-    return {'applied': True, 'people': result.people, 'covered': result.covered,
-            'missing': [as_json(people[person], WHY_MISSING[reason])
-                        for person, reason in sorted(result.missing.items())],
-            'ignored': [as_json(person, 'Ignored') for person in ignored]}
-
-
-def improvements_of(name, settings):
-    """For the page: the crops and the brighter version of a ranked photo, and a thumbnail
-    with everything that was accepted. Without any, there is nothing to say."""
-    s = state['rank']
-    result = {**crops_of(name, settings), **brighter_of(name, settings)}
-    if name in s['crops'] or name in s['brighter']:
-        result['accepted_thumb'] = pictures._crop_url(s['photos'][name], 'used', _used_box(name),
-                                                      s['brighter'].get(name))
-    return result
-
-
-def brighter_of(name, settings):
-    s = state['rank']
-    accepted = s['brighter'].get(name)
-    suggested = s['search']['brighter'].get(name) if settings.suggest_brighter else None
-    if not accepted and not suggested:
-        return {}
-    photo, box = s['photos'][name], _used_box(name)
-    those = [{'kind': kind, 'image': pictures._brighter_url(photo, kind, box, how),
-              'accepted': how == accepted}
-             for kind, how in _brighter_versions(suggested).items()]
-    if accepted and not any(v['accepted'] for v in those):
-        # From before the rules or the switch were changed. It stays as it is.
-        those.append({'kind': 'accepted', 'accepted': True,
-                      'image': pictures._brighter_url(photo, 'accepted', box, accepted)})
-    return {'brighter': {'accepted': bool(accepted), 'kept': name in s['kept'],
-                         'before': pictures._brighter_url(photo, 'before', box, None),
-                         'versions': those}}
-
-
-def crops_of(name, settings):
-    s = state['rank']
-    accepted = s['crops'].get(name)
-    suggested = s['search']['suggested'].get(name, []) if settings.suggest_crops else []
-    if not accepted and not suggested:
-        return {}
-    photo, how = s['photos'][name], s['brighter'].get(name)
-    those = [{'kind': c.kind, 'zoom': c.zoom,
-              'image': pictures._crop_url(photo, c.kind, c.box, how), 'accepted': c.box == accepted}
-             for c in suggested]
-    if accepted and not any(c['accepted'] for c in those):
-        # From before the rules, the models or the switch were changed.
-        those.append({'kind': 'accepted', 'zoom': None, 'accepted': True,
-                      'image': pictures._crop_url(photo, 'accepted', accepted, how)})
-    return {'crops': those, 'cropped': bool(accepted),
-            'whole': pictures._crop_url(photo, 'whole', WHOLE, how)}
-
-
-def suggestions(names, settings):
-    """For the page: for each kind of suggestion, whether the photos of the TOP N, with these
-    `names`, were searched for it, or None if it is off or if nothing was ranked. And what the
-    user can do if some were not."""
-    search, ranked = state['rank']['search'], ranked_folder()
-    crops = ({'complete': search['searched'].issuperset(names)}
-             if ranked and settings.suggest_crops else None)
-    light = ({'complete': search['brighter_searched'].issuperset(names)}
-             if ranked and settings.suggest_brighter else None)
-    missing = ' and '.join(what for what, known in (('crops', crops), ('brighter versions', light))
-                           if known and not known['complete'])
-    return {'crop_suggestions': crops, 'brighter_suggestions': light, 'not_searched': missing and (
-        f'Photo Curator has not looked for {missing} in all of these photos yet.'
-        + ('' if state['finish']['running'] else
-           ' Press Start to do it. What is done already is not done again.'))}
-
-
-def ranked_folder():
-    """The folder that the TOP N is from, or None if nothing was ranked."""
-    s = state['rank']
-    return s['src_folder'] if s['scores'] or s['left_out'] else None
-
-
-def _is_ranked(folder):
-    """Whether the TOP N is from this folder."""
-    return ranked_folder() is not None and same_folder(state['rank']['place'], folder)
-
-
-def only_scored():
-    """For the page: how many of the photos that can be selected have a score, if Rank ended
-    before it got to all of them."""
-    s = state['rank']
-    if s['running'] or s['complete'] or not s['scores']:
-        return None
-    return {'scored': len(s['scores']), 'total': s['total']}
-
-
-def ranking():
-    """What Rank and Finish show."""
-    with _ranking_lock:
-        settings = state['settings']         # once: another request can replace it meanwhile
-        photos = build_topn(settings=settings)
-        return {'folder': ranked_folder(), 'photos': photos, 'coverage': who_appears(settings),
-                'range': _range_of('rank'),
-                'removed': len(state['excluded'] | state['taken_out']),
-                'taken_out': len(state['taken_out']), 'cull_changed': state['rank']['cull_changed'],
-                'without_dedup': state['rank']['without_dedup'], 'only_scored': only_scored(),
-                **suggestions([p['name'] for p in photos], settings)}
 
 
 def run_rank(folder, settings, model=None):
@@ -1009,7 +619,7 @@ def run_rank(folder, settings, model=None):
             analysis = Analysis(store, folder, settings)
             if not _narrow(analysis, s):
                 return
-            with _accepted_lock:
+            with session._accepted_lock:
                 s.update(photos=analysis.photos, crops=store.crops(folder),
                          brighter=store.brighter(folder), kept=store.kept_as_they_are(folder))
             # Prefer a COMPLETED Dedup on this folder, then a COMPLETED Cull on this
@@ -1017,9 +627,9 @@ def run_rank(folder, settings, model=None):
             # or off a Dedup from before the latest Cull decisions, or with another file type or
             # RAW+JPG setting: what it kept can lack the photos that are asked for now.
             dd = state['dedup']
-            culled, why = _culled_names(analysis), _changed_since_dedup(folder, settings)
+            culled, why = session._culled_names(analysis), session._changed_since_dedup(folder, settings)
             if why == '':
-                names, chain = _names_in(analysis, dd['kept_paths']), 'dedup survivors'
+                names, chain = session._names_in(analysis, dd['kept_paths']), 'dedup survivors'
                 analysis.use_groups(dd['grouping'])
             elif culled is not None:
                 names, chain = culled, 'sharp photos'
@@ -1097,7 +707,7 @@ def run_rank(folder, settings, model=None):
                                for name, those in found.items()}
                 groups = analysis.groups.group_of if analysis.groups else {}
                 can_be_selected = list(analysis.photos if culled is None else culled)
-                with _ignore_lock:
+                with session._ignore_lock:
                     ignored = analysis.ignored_faces(faces.CURRENT)
                     s['people'] = {
                         'found': with_photos, 'sharpness': sharpness, 'ignored': ignored,
@@ -1133,13 +743,6 @@ def _not_searched(count, what):
 # --------------------------------------------------------------------------- #
 #  FINISH
 # --------------------------------------------------------------------------- #
-def finish_problem(folder, settings):
-    """Why improvements can't be looked for in the photos of this folder now, or None."""
-    if not _is_ranked(folder):
-        return 'Rank this folder first'
-    if not improvements.asked_for(settings):
-        return 'Switch on what Photo Curator should look for'
-    return None
 
 
 def run_finish(ranking, names, settings, *loaded):
@@ -1151,8 +754,8 @@ def run_finish(ranking, names, settings, *loaded):
     kinds = improvements.asked_for(settings)
     with _ending('finish'):
         # What earlier searches for this ranking found. This one adds to it.
-        suggested = {kind.name: search[_SEARCH_OF[kind.name][0]] for kind in kinds}
-        searched = {kind.name: search[_SEARCH_OF[kind.name][1]] for kind in kinds}
+        suggested = {kind.name: search[session._SEARCH_OF[kind.name][0]] for kind in kinds}
+        searched = {kind.name: search[session._SEARCH_OF[kind.name][1]] for kind in kinds}
         with open_store() as store:
             analysis = Analysis(store, ranking['src_folder'], settings,
                                 photos={name: ranking['photos'][name] for name in names})
@@ -1232,9 +835,6 @@ def run_finish(ranking, names, settings, *loaded):
 # --------------------------------------------------------------------------- #
 #  PEOPLE
 # --------------------------------------------------------------------------- #
-# Held while the marks of ignored faces are changed or read again, so that a slower request
-# doesn't bring back what a faster one has changed.
-_ignore_lock = threading.Lock()
 
 
 def people_problem():
@@ -1308,7 +908,7 @@ def run_people(folder, settings, entry, model):
                         f"{sum(map(bool, found.values()))} of {len(found)} photos")
 
             def show():
-                with _ignore_lock:
+                with session._ignore_lock:
                     s.update(ignored=analysis.ignored_faces(entry),
                              found={name: (analysis.photos[name], those)
                                     for name, those in found.items()})
@@ -1330,49 +930,9 @@ def run_people(folder, settings, entry, model):
                     f"{_changed(analysis)}")
 
 
-# The faces of a photo are asked for all at once. Also held while they are deleted.
-_face_lock = threading.Lock()
-
-
-def face_file(path, number, size=160):
-    """A thumbnail of a face that People or Rank found in the photo, or None. The first
-    request for a photo makes those of all its faces, because decoding is slow."""
-    with _face_lock:
-        photo, those = _found_faces(path, number)
-        return pictures._face_file(photo, those, number, size) if photo else None
-
-
-def _found_faces(path, number):
-    """(the Photo at this path, its Faces) as People or Rank found them, if one of them has this
-    number, or (None, [])."""
-    for found in (state['people']['found'], (state['rank']['people'] or {}).get('found', {})):
-        photo, those = found.get(Path(path).name, (None, []))
-        if 0 <= number < len(those) and str(photo.path) == path:
-            return photo, those
-    return None, []
-
-
 # --------------------------------------------------------------------------- #
 #  CROPS AND BRIGHTER VERSIONS
 # --------------------------------------------------------------------------- #
-# Held while what the user accepted is changed or read again.
-_accepted_lock = threading.Lock()
-
-
-WHOLE = (0.0, 0.0, 1.0, 1.0)
-
-
-def _used_box(name):
-    return state['rank']['crops'].get(name, WHOLE)
-
-
-def _brighter_versions(how):
-    """{kind: its Brighter} that the user can choose from, if `how` is suggested."""
-    return {'little': a_little(how), 'full': how} if how else {}
-
-
-def _suggested_brighter(name):
-    return _brighter_versions(state['rank']['search']['brighter'].get(name))
 
 
 def _send_picture(photo, box, how, size=1600):
@@ -1391,11 +951,6 @@ def _ranked_photo(path):
     """The Photo at this path in the ranked folder, or None."""
     photo = state['rank']['photos'].get(Path(path).name) if isinstance(path, str) else None
     return photo if photo and str(photo.path) == path and _safe_image_path(path) else None
-
-
-def _suggested_box(photo, kind):
-    return next((c.box for c in state['rank']['search']['suggested'].get(photo.name, [])
-                 if c.kind == kind), None)
 
 
 # --------------------------------------------------------------------------- #
@@ -1423,11 +978,11 @@ def api_state():
     """What the app holds for the page, which asks when it is loaded and when it follows a step
     that it didn't start. Changes nothing, and waits for no lock. The ranking doesn't count once
     Cull or Dedup was started again for its folder: the page that did that stops showing it."""
-    running = next((step for step in STEPS if state[step]['running']), None)
+    running = next((step for step in session.STEPS if state[step]['running']), None)
     return jsonify({'folder': state['folder'], 'running': running,
                     'running_folder': state[running]['started_for'] if running else None,
-                    'ranked_folder': None if state['rank']['replaced'] else ranked_folder(),
-                    'options': _options()})
+                    'ranked_folder': None if state['rank']['replaced'] else session.ranked_folder(),
+                    'options': session._options()})
 
 
 @app.route('/api/shortcuts')
@@ -1487,7 +1042,7 @@ def api_face():
     path, number = request.args.get('path', ''), request.args.get('number', type=int)
     if number is None or not _safe_image_path(path):
         abort(404)
-    f = face_file(path, number)
+    f = session.face_file(path, number)
     if not f:
         abort(404)
     resp = send_file(str(f))
@@ -1512,7 +1067,7 @@ def api_dates():
         return jsonify({'error': problem}), 400
     with _dates_lock:
         state['dates']['cancel'] = True
-        state['dates'] = s = {**_no_dates(folder), 'running': True}
+        state['dates'] = s = {**session._no_dates(folder), 'running': True}
     threading.Thread(target=run_dates, args=(s, folder), daemon=True).start()
     return jsonify({'ok': True})
 
@@ -1522,30 +1077,19 @@ def api_ranges():
     """For the page: for each step after Cull, the range of dates that its results for this
     folder are from, if it has any, and the range that it would use now, with the step that this
     one is from. None is the selected one, which only the page knows. Any page in the browser can
-    send this request, so it doesn't look the folder up: a link, or another case of the name, is
-    only known once a step was started for it."""
-    folder, settings = _known_place(request.args.get('folder')), state['settings']
-    has_results = {'dedup': _is_complete('dedup', folder),
-                   'rank': _is_ranked(folder),
-                   'people': bool(state['people']['found'])
-                   and same_folder(state['people']['place'], folder)}
-
-    def about(step):
-        source = range_from(step, folder, settings)
-        return {'used': _range_of(step) if has_results[step] else None,
-                'next': _range_of(source) if source else None, 'from': source}
-    return jsonify({step: about(step) for step in has_results})
+    send this request, so it doesn't look the folder up."""
+    return jsonify(session.ranges(request.args.get('folder')))
 
 
 @app.route('/api/run/<step>', methods=['POST'])
 def api_run(step):
     """Start a step. What is wrong with the request itself is refused first, in the same way
     whether a step runs or not."""
-    if step not in STEPS:
+    if step not in session.STEPS:
         return jsonify({'error': 'bad step'}), 404
     data = _request_body()
     folder = data.get('folder')
-    problem = folder_problem(folder) or _take_options(data)[1]
+    problem = folder_problem(folder) or session._take_options(data)[1]
     if problem:
         return jsonify({'error': problem}), 400
     try:
@@ -1569,33 +1113,21 @@ def _people_refusal():
 _settings_lock = threading.Lock()
 
 
-def _take_options(data):
-    """The settings that the app would have with those in the request: (they, None), or (None, why
-    one can't be used). Changes nothing."""
-    return changed(state['settings'], data)
-
-
 def _put_options(data):
     """Remember the settings in a request, and return all that the app has then. If one can't be
     used, raise Refused and change nothing."""
     with _settings_lock:
-        settings, problem = _take_options(data)
+        settings, problem = session._take_options(data)
         if problem:
             raise Refused(problem)
         state['settings'] = settings
     return settings
 
 
-def _options():
-    """The settings that the app holds, with the names that a request has for them."""
-    held = state['settings']
-    return {setting.in_request: getattr(held, name) for name, setting in SETTINGS.items()}
-
-
 @app.route('/api/stop/<step>', methods=['POST'])
 def api_stop(step):
     """Signal a running step to cancel at its next iteration (e.g. wrong folder)."""
-    if step in (*STEPS, 'export', 'install'):
+    if step in (*session.STEPS, 'export', 'install'):
         state[step]['cancel'] = True
         return jsonify({'ok': True})
     abort(404)
@@ -1606,23 +1138,24 @@ def api_progress(step):
     if step == 'dates':
         s = state['dates']
         return jsonify({k: v for k, v in s.items() if k != 'cancel'})
-    if step in STEPS:
+    if step in session.STEPS:
         s = state[step]
         running = s['running']               # first: it can end while the rest is read
         answer = {'running': running, 'progress': s['progress'], 'status': s['status'],
                   'outcome': None if running else s['outcome']}
         if step == 'cull':
-            answer.update(photos=s['photos'], range=_range_of(step),
+            answer.update(photos=s['photos'], range=session._range_of(step),
                           stats={'images': len(s['photos']), 'sharp': s['sharp'],
                                  'soft': s['soft'], 'blurry': s['blurry']})
         elif step == 'dedup':
-            answer.update(photos=s['photos'], range=_range_of(step), stats={'groups': s['groups']})
+            answer.update(photos=s['photos'], range=session._range_of(step),
+                          stats={'groups': s['groups']})
         elif step == 'rank':
-            answer.update(stats={'images': s['total']}, **ranking())
+            answer.update(stats={'images': s['total']}, **session.ranking())
         elif step == 'finish':
-            answer.update(ranking())
+            answer.update(session.ranking())
         elif step == 'people':
-            answer.update(range=_range_of(step),
+            answer.update(range=session._range_of(step),
                           stats={'images': len(s['found']),
                                  'faces': sum(len(those) for _, those in s['found'].values())})
         return jsonify(answer)
@@ -1671,7 +1204,7 @@ def api_people():
     the page can ask whenever that changes."""
     entry = faces.CURRENT
     alike = request.args.get('alike', entry.alike, type=float)
-    _, problem = _take_options({'alike': alike})
+    _, problem = session._take_options({'alike': alike})
     if problem:
         return jsonify({'error': problem}), 400
     found, marks = state['people']['found'], state['people']['ignored']
@@ -1698,22 +1231,8 @@ def api_ignore_people():
     asked, ignored = data.get('faces'), data.get('ignored')
     if not isinstance(asked, list) or not asked or not isinstance(ignored, bool):
         return jsonify({'error': 'Say which faces, and whether to ignore them'}), 400
-    entry = faces.CURRENT
-    try:
-        with _ignore_lock, open_store() as store:
-            those = [_known_face(face) for face in asked]
-            if None in those:
-                return jsonify({'error': 'Photo Curator no longer has these faces. '
-                                         'Please run People again'}), 404
-            store.set_ignored(those, entry.step, entry.version, ignored)
-            # The selection follows at once. Each has its own folder: they can differ.
-            for known, folder in ((state['people'], state['people']['src_folder']),
-                                  (state['rank']['people'], state['rank']['src_folder'])):
-                if known:
-                    known['ignored'] = store.ignored_faces(folder, entry.step, entry.version)
-    except StoreError as e:
-        return jsonify({'error': str(e)}), 500
-    return jsonify({'ok': True})
+    answer, status = session.ignore_faces(asked, ignored)
+    return jsonify(answer), status
 
 
 @app.route('/api/people/delete', methods=['POST'])
@@ -1721,11 +1240,11 @@ def api_delete_people():
     """Delete all face data, of every folder, and also what this program has in memory. Like
     `models remove people`, but the model file stays, because it isn't personal."""
     with _run_lock:
-        if any(state[step]['running'] for step in (*STEPS, 'export')):
+        if any(state[step]['running'] for step in (*session.STEPS, 'export')):
             return jsonify({'error': 'Wait until the current step is done, or stop it first'}), 400
         # So that a request that has already begun brings nothing back.
-        with _ignore_lock, _face_lock:
-            state['people'].update(_new_people())
+        with session._ignore_lock, session._face_lock:
+            state['people'].update(session._new_people())
             state['rank'].update(people=None, covered=None)
             # How light faces are follows from these. What was accepted stays.
             state['rank']['search'].update(brighter={}, brighter_searched=set())
@@ -1740,16 +1259,6 @@ def api_delete_people():
     if problems:
         return jsonify({'error': f'Not everything could be deleted: {". ".join(problems)}'}), 500
     return jsonify({'deleted': deleted, 'damaged': [str(path) for path in damaged_files()]})
-
-
-def _known_face(face):
-    """(its Photo, its number) of a face in the People view that a request names, or None."""
-    face = face if isinstance(face, dict) else {}
-    path, number = face.get('path'), face.get('number')
-    if not isinstance(path, str) or type(number) is not int:
-        return None
-    photo, those = state['people']['found'].get(Path(path).name, (None, []))
-    return (photo, number) if 0 <= number < len(those) and str(photo.path) == path else None
 
 
 @app.route('/api/crops/problems')
@@ -1770,8 +1279,9 @@ def api_crop():
     if not photo:
         abort(404)
     box = (state['rank']['crops'].get(photo.name) if kind == 'accepted'
-           else WHOLE if kind == 'whole' else _used_box(photo.name) if kind == 'used'
-           else _suggested_box(photo, kind))
+           else session.WHOLE if kind == 'whole'
+           else session._used_box(photo.name) if kind == 'used'
+           else session._suggested_box(photo, kind))
     return _send_picture(photo, box, state['rank']['brighter'].get(photo.name))
 
 
@@ -1783,11 +1293,12 @@ def api_brighter():
     if not photo:
         abort(404)
     accepted = state['rank']['brighter'].get(photo.name)
-    those = {**_suggested_brighter(photo.name), **({'accepted': accepted} if accepted else {})}
+    those = {**session._suggested_brighter(photo.name),
+             **({'accepted': accepted} if accepted else {})}
     if not those or kind not in ('before', *those):
         abort(404)
     # Larger than a crop, because only one is shown at a time.
-    return _send_picture(photo, _used_box(photo.name), those.get(kind), 2048)
+    return _send_picture(photo, session._used_box(photo.name), those.get(kind), 2048)
 
 
 @app.route('/api/brighter', methods=['POST'])
@@ -1803,20 +1314,8 @@ def api_accept_brighter():
     if not photo:
         return jsonify({'error': 'Photo Curator no longer has this photo. '
                                  'Please run Rank again'}), 404
-    s = state['rank']
-    try:
-        with _accepted_lock, open_store() as store:
-            suggested = _suggested_brighter(photo.name)
-            how = suggested.get(data['kind'])
-            if not (how or data['kind'] is None and (suggested or photo.name in s['brighter'])):
-                return jsonify({'error': 'Photo Curator no longer has this suggestion. '
-                                         'Please look for brighter versions again'}), 404
-            store.set_brighter(photo, how)
-            s['brighter'] = store.brighter(s['src_folder'])
-            s['kept'] = store.kept_as_they_are(s['src_folder'])
-    except StoreError as e:
-        return jsonify({'error': str(e)}), 500
-    return jsonify({'ok': True, **ranking()})
+    answer, status = session.accept_brighter(photo, data['kind'])
+    return jsonify(answer), status
 
 
 @app.route('/api/crop', methods=['POST'])
@@ -1831,18 +1330,8 @@ def api_accept_crop():
     if not photo:
         return jsonify({'error': 'Photo Curator no longer has this photo. '
                                  'Please run Rank again'}), 404
-    box = data['kind'] and _suggested_box(photo, data['kind'])
-    if data['kind'] and not box:
-        return jsonify({'error': 'Photo Curator no longer has this suggestion. '
-                                 'Please look for crops again'}), 404
-    s = state['rank']
-    try:
-        with _accepted_lock, open_store() as store:
-            store.set_crop(photo, box)
-            s['crops'] = store.crops(s['src_folder'])
-    except StoreError as e:
-        return jsonify({'error': str(e)}), 500
-    return jsonify({'ok': True, **ranking()})
+    answer, status = session.accept_crop(photo, data['kind'])
+    return jsonify(answer), status
 
 
 @app.route('/api/weights', methods=['POST'])
@@ -1852,7 +1341,7 @@ def api_weights():
         _put_options(_request_body())
     except Refused as e:
         return jsonify(e.answer), e.status
-    return jsonify({'ok': True, 'options': _options(), **ranking()})
+    return jsonify({'ok': True, 'options': session._options(), **session.ranking()})
 
 
 @app.route('/api/exclude', methods=['POST'])
@@ -1862,7 +1351,7 @@ def api_exclude():
     data = request.get_json() or {}
     if data.get('path'):
         state['taken_out' if data.get('step') == 'finish' else 'excluded'].add(data['path'])
-    return jsonify({'ok': True, **ranking()})
+    return jsonify({'ok': True, **session.ranking()})
 
 
 @app.route('/api/restore', methods=['POST'])
@@ -1874,7 +1363,7 @@ def api_restore():
     elif data.get('path'):
         state['excluded'].discard(data['path'])
         state['taken_out'].discard(data['path'])
-    return jsonify({'ok': True, **ranking()})
+    return jsonify({'ok': True, **session.ranking()})
 
 
 @app.route('/api/toggle-status', methods=['POST'])
@@ -1886,40 +1375,8 @@ def api_toggle_status():
     tier = data.get('tier', 'sharp')
     if tier not in TIERS:
         tier = 'sharp'
-    with _marks_lock:
-        s = state['cull']
-        photo = next((p for p in s['photos'] if p['path'] == path), None)
-        if not photo:
-            return jsonify({'error': 'photo not found'}), 404
-        try:
-            with open_store() as store:
-                store.set_mark(path, tier)
-                marks = store.marks(s['src_folder'])
-        except StoreError as e:
-            return jsonify({'error': str(e)}), 500
-        now_kept = tier != 'blurry'
-        known = state['rank']['people']
-        was_ranked = same_folder(state['rank']['place'], s['place'])
-        if known and was_ranked:
-            # People Coverage follows the marks at once, also before Rank runs again.
-            known['left_out'] = known['left_out_with'](marks)
-        if now_kept != photo['kept']:
-            _outdate_dedup(s['place'])
-            if was_ranked:
-                state['rank']['cull_changed'] = True
-        badge, bt = _badge_for(tier, False)
-        photo.update({'tier': tier, 'kept': now_kept, 'rejected': not now_kept,
-                      'badge': badge, 'badgeType': bt})
-        sp = s['sharp_paths']
-        if path in sp:
-            sp.remove(path)
-        if now_kept:
-            sp.append(path)
-        s['sharp'] = sum(1 for p in s['photos'] if p['tier'] == 'sharp')
-        s['soft'] = sum(1 for p in s['photos'] if p['tier'] == 'soft')
-        s['blurry'] = sum(1 for p in s['photos'] if p['tier'] == 'blurry')
-        return jsonify({'ok': True, 'tier': tier, 'kept': now_kept, 'badge': badge, 'badgeType': bt,
-                        'sharp': s['sharp'], 'soft': s['soft'], 'blurry': s['blurry']})
+    answer, status = session.set_tier(path, tier)
+    return jsonify(answer), status
 
 
 # --------------------------------------------------------------------------- #
@@ -1963,17 +1420,10 @@ def api_export():
         return jsonify({'error': 'Unknown export profile'}), 400
     # Only TOP N is asked for here: the selection is made with the held settings. An export doesn't
     # change what the app holds.
-    settings, problem = _take_options({k: v for k, v in data.items() if k == 'topn'})
+    settings, problem = session._take_options({k: v for k, v in data.items() if k == 'topn'})
     if problem:
         return jsonify({'error': problem}), 400
-    # Together, or a Rank of another folder that starts now could write that one's photos into
-    # the folder that they are in: the output is checked against the folder that is read here.
-    with _ranking_lock:
-        ranked = state['rank']
-        folder = ranked['src_folder']      # state['folder'] follows Browse
-        paths = [item['path'] for item in build_topn(topn=settings.top)]
-        crops = to_apply(ranked['photos'], ranked['crops'])
-        light = to_apply(ranked['photos'], ranked['brighter'])
+    folder, paths, crops, light = session.to_export(settings.top)
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'Rank a folder first'}), 400
     output, name = str(data.get('output') or '').strip(), None

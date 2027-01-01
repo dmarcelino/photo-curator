@@ -10,6 +10,7 @@ from PIL import Image
 from step_helpers import run_here
 
 from curator import models
+from web import session
 
 
 @pytest.fixture
@@ -29,7 +30,7 @@ def rank_starts_after(app, monkeypatch):
         return False
 
     def arrange(name, folder):
-        function = getattr(app, name)
+        function = getattr(session, name)
 
         def then_start(*args, **options):
             result = function(*args, **options)
@@ -39,7 +40,7 @@ def rank_starts_after(app, monkeypatch):
                 threads[0].start()
                 emptied.wait(0.5)            # in vain if Rank has to wait for the request
             return result
-        monkeypatch.setattr(app, name, then_start)
+        monkeypatch.setattr(session, name, then_start)
     monkeypatch.setattr(app, '_narrow', wait)
     yield arrange
     assert emptied.wait(30)                  # after the request, nothing holds Rank up
@@ -86,7 +87,7 @@ def test_stop_while_rank_waits_for_a_request(ranked, folder, client, app):
     def begin():
         answers.append(client.post('/api/run/rank', json={'folder': str(folder)}).json)
     starting = threading.Thread(target=begin)
-    with app._ranking_lock:                  # as if a request was reading the last ranking
+    with session._ranking_lock:              # as if a request was reading the last ranking
         starting.start()
         wait_until(lambda: app.state['rank']['running'])
         assert client.post('/api/stop/rank').json == {'ok': True}

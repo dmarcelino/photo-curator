@@ -9,6 +9,7 @@ from helpers import save, scene
 from page_helpers import names, photo, start, wait_for_export
 
 from curator import faces, pipeline
+from web import session
 
 
 @pytest.fixture
@@ -34,7 +35,7 @@ def test_an_export_while_another_folder_is_ranked(folder, tmp_path, client, app,
         problem = problem_of(*args)
         if not ranking:
             # If so, Rank waits for this request. It takes the lock too, so look before it starts.
-            locked = app._ranking_lock.locked()
+            locked = session._ranking_lock.locked()
             ranking.append(threading.Thread(target=in_worker(start), args=(client, 'rank', other)))
             ranking[0].start()
             if not locked:

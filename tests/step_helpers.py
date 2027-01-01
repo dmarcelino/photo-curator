@@ -3,9 +3,9 @@
 from page_helpers import start
 
 import photo_curator
-from web import system
+from web import session as web_session, system
 
-STEPS = photo_curator.STEPS                  # so that the tests cover a new step too
+STEPS = web_session.STEPS                    # so that the tests cover a new step too
 
 
 def prepare(client, step, folder):

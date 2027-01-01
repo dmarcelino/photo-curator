@@ -15,7 +15,7 @@ from curator import bodies, faces, images, models
 from curator.measure import CHANGED
 from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings
 from curator.store import open_store
-from web import system
+from web import session, system
 
 
 @pytest.fixture
@@ -374,7 +374,7 @@ def test_it_needs_a_ranking(folder, client, model, body_model):
     assert refusal(client, folder) == 'Rank this folder first'
     start(client, 'cull', folder)
     assert refusal(client, folder) == 'Rank this folder first'
-    assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert model.calls == body_model.calls == 0 and app.state['finish'] == session._blank()
 
 
 def test_another_folder(folder, client, tmp_path, model, body_model):
@@ -382,13 +382,13 @@ def test_another_folder(folder, client, tmp_path, model, body_model):
     up_to_rank(client, folder)
     assert refusal(client, tmp_path / 'other') == 'Rank this folder first'
     assert app.state['folder'] == str(folder) and system.load_recents() == [str(folder)]
-    assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert model.calls == body_model.calls == 0 and app.state['finish'] == session._blank()
 
 
 def test_nothing_is_switched_on(folder, client, model, body_model):
     up_to_rank(client, folder)
     assert 'Switch on' in refusal(client, folder, suggest_crops=False)
-    assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert model.calls == body_model.calls == 0 and app.state['finish'] == session._blank()
 
 
 def test_while_the_search_is_running(folder, client, held, body_model):
@@ -414,7 +414,7 @@ def test_while_rank_is_running(folder, client, monkeypatch, body_model, in_worke
     assert 'still running' in refusal(client, folder, status=409)
     go_on.set()
     wait_until_done(client, 'rank')
-    assert body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert body_model.calls == 0 and app.state['finish'] == session._blank()
 
 
 @pytest.mark.parametrize('damaged', ['FINDER', 'bodies'])
@@ -433,7 +433,7 @@ def test_a_damaged_model(folder, client, monkeypatch, model, body_model, damaged
     assert error == ('a.onnx is part of Photo Curator, but is missing or damaged. '
                      'Download Photo Curator again.')
     assert client.get('/api/crops/problems').json == {'problems': [error]}
-    assert model.calls == body_model.calls == 0 and app.state['finish'] == app._blank()
+    assert model.calls == body_model.calls == 0 and app.state['finish'] == session._blank()
     assert choose(client)['photos'] == ranked['photos']
 
 

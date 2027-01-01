@@ -7,8 +7,8 @@ import re
 from helpers import wait_until
 from PIL import Image
 
-import photo_curator
 from curator import store
+from web import session
 
 
 def whole_page(client):
@@ -82,8 +82,8 @@ def image(client, url):
 
 
 def restart():
-    photo_curator.state['rank'].update(scores=[], left_out=[], photos={}, crops={},
-                                       search=photo_curator._no_search())
+    session.state['rank'].update(scores=[], left_out=[], photos={}, crops={},
+                                 search=session._no_search())
     store._checked.clear()
 
 

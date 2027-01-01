@@ -11,6 +11,7 @@ from page_helpers import choose, names, start, up_to_rank, wait_until_done
 from step_helpers import run_here
 
 from curator import cli, faces, images, models
+from web import session
 
 
 @pytest.fixture
@@ -222,11 +223,11 @@ def test_the_export_has_the_photos_of_the_page(folder, client, model, export, tm
     assert exported == [f'{i:03d}_{name}' for i, name in enumerate(names(page), 1)]
 
 
-def test_the_selection_is_only_made_again_if_something_changed(folder, client, app, model,
+def test_the_selection_is_only_made_again_if_something_changed(folder, client, model,
                                                                monkeypatch):
     up_to_rank(client, folder, people_coverage=True)
-    calls, function = [], app.with_everyone
-    monkeypatch.setattr(app, 'with_everyone', lambda *a: calls.append(a) or function(*a))
+    calls, function = [], session.with_everyone
+    monkeypatch.setattr(session, 'with_everyone', lambda *a: calls.append(a) or function(*a))
     client.get('/api/progress/rank'), client.get('/api/progress/rank')
     assert calls == []
     for options in ({'topn': 3}, {'alike': 0.5}, {'weights': {'color': 50}}):
@@ -354,11 +355,11 @@ def test_rank_of_another_folder_is_not_affected(folder, client, model, tmp_path)
     assert len(client.get('/api/progress/rank').json['coverage']['ignored']) == 1
 
 
-def test_the_selection_is_only_made_again_if_who_is_ignored_changed(folder, client, app, model,
+def test_the_selection_is_only_made_again_if_who_is_ignored_changed(folder, client, model,
                                                                     monkeypatch):
     up_to_rank(client, folder, people_coverage=True)
-    calls, function = [], app.with_everyone
-    monkeypatch.setattr(app, 'with_everyone', lambda *a: calls.append(a) or function(*a))
+    calls, function = [], session.with_everyone
+    monkeypatch.setattr(session, 'with_everyone', lambda *a: calls.append(a) or function(*a))
     for ignored, count in ((True, 1), (True, 1), (False, 2), (False, 2)):
         ignore(client, *GREEN, ignored=ignored)
         client.get('/api/progress/rank'), client.get('/api/progress/rank')

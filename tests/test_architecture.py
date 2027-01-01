@@ -42,6 +42,7 @@ LEVELS = {
 WEB_IMPORTS = {
     '__init__': (),
     'pictures': (),
+    'session': ('pictures',),
     'system': (),
 }
 WITH_THE_ROUTES = 'app'                      # the only module that may know Flask

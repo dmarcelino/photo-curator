@@ -12,6 +12,7 @@ from step_helpers import run_here
 import photo_curator
 from curator import (bodies, cli, crops, export as export_module, faces, models, paths,
                      workers)
+from web import session
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -43,7 +44,7 @@ def app(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(paths, 'cache_folder', lambda: thumbs)       # face_folder() is in it
     (private / 'Downloads').mkdir()
     monkeypatch.setattr(export_module, 'downloads_folder', lambda: private / 'Downloads')
-    photo_curator.reset_state()
+    session.reset_state()
     return photo_curator
 
 
@@ -177,8 +178,8 @@ def finish(app):
     """Look for the improvements that the settings ask for in the TOP N of what `rank` ranked,
     with the fake models that these need: one that finds faces, and for crops one for bodies."""
     def run(*loaded):
-        run_here('finish', app.ranked_folder(), dict(app.state['rank']),
-                 [p['name'] for p in app.build_topn()], app.state['settings'], *loaded)
+        run_here('finish', session.ranked_folder(), dict(app.state['rank']),
+                 [p['name'] for p in session.build_topn()], app.state['settings'], *loaded)
         assert app.state['finish']['outcome'] in ('finished', 'stopped')
         return app.state['finish']['status']
     return run

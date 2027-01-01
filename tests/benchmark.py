@@ -102,6 +102,10 @@ def main():
     os.environ['PHOTOCURATOR_DATA'] = args.data or tempfile.mkdtemp()
     sys.path.insert(0, str(args.app.resolve()))
     import photo_curator as app
+    try:
+        from web import session
+    except ImportError:              # an earlier version of the app
+        session = app
     logging.disable(logging.INFO)
     cache = Path(tempfile.mkdtemp())
     app.THUMB_DIR = cache            # earlier versions keep signatures there
@@ -176,7 +180,7 @@ def main():
         decoded.clear()
         timed('rank', *chosen('all', 'both', people_coverage=True), with_prepared)
         start = time.perf_counter()
-        covered = app.ranking()['coverage']
+        covered = session.ranking()['coverage']
         print(f'People Coverage decoded {len(decoded)} times. Selecting took '
               f'{time.perf_counter() - start:.3f} s, and covers {covered["covered"]} of '
               f'{covered["people"]} people')
@@ -191,7 +195,7 @@ def main():
         def with_body(bgr):
             return find(bgr) + [(0.43, 0.18, 0.08, 0.5)]
         def top():
-            return [p['name'] for p in app.build_topn()]
+            return [p['name'] for p in session.build_topn()]
         faces.CURRENT = dataclasses.replace(entry_of_faces, id='benchmark-crops')      # reuse nothing
         # Rank has its scores already. It doesn't look for faces or bodies.
         decoded.clear()
@@ -202,7 +206,7 @@ def main():
             timed('finish', dict(app.state['rank']), top(), *chosen(), with_distant, with_body)
             print(f'The search for crops decoded {len(decoded)} times')
         start = time.perf_counter()
-        ranked = app.ranking()['photos']
+        ranked = session.ranking()['photos']
         print(f'{len(app.state["rank"]["search"]["suggested"])} photos with suggestions, '
               f'{sum("crops" in p for p in ranked)} of them in the TOP {len(ranked)}. '
               f'Selecting took {time.perf_counter() - start:.3f} s')
