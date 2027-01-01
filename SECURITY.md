@@ -63,8 +63,8 @@ A browser leaves out the port in `Origin` if it is 80, and the app accepts an `O
 without a port. So if another program on your computer serves a page at `http://localhost`
 or `http://127.0.0.1`, that page can send the app requests that need no JSON content. With
 them, it can stop a step or an export, open the dialog for choosing a folder, start the
-download for People, or delete the face data. It can't start a step or an export, mark
-photos or change settings: those requests need JSON content, and the browser only sends that
+download for People, or delete the face data. It can't start a step or an export, mark,
+include or remove photos or change settings: those requests need JSON content, and the browser only sends that
 to another address if the app allows it, which it doesn't. For the same reason, the page's
 script can't read the app's answers.
 
@@ -72,9 +72,14 @@ script can't read the app's answers.
 
 | What | Where | Content |
 |---|---|---|
-| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, and the settings and result of each command line run. If you use People or People Coverage: the installed model file and [face data](#face-data). If you use crop suggestions: [where faces and bodies are](#body-data) and the crops you accepted. If you use suggestions for brighter faces: where faces are, [how light they are](#how-light-faces-are) and the brighter versions you accepted. No copies of photos, and no GPS locations. |
+| Data | The app's data folder: `~/Library/Application Support/Photo Curator` (macOS), `%LOCALAPPDATA%\Photo Curator` (Windows), `~/.local/share/photo-curator` (Linux), or the folder in `PHOTOCURATOR_DATA` | Names of photo folders and photos, their sizes, dates and checksums, the capture time from the EXIF data, scores and similarity data, the tiers you set by hand, which photos you included or removed, and the settings and result of each command line run. If you use People or People Coverage: the installed model file and [face data](#face-data). If you use crop suggestions: [where faces and bodies are](#body-data) and the crops you accepted. If you use suggestions for brighter faces: where faces are, [how light they are](#how-light-faces-are) and the brighter versions you accepted. No copies of photos, and no GPS locations. |
 | Thumbnails and previews | `photocurator_thumbs` in the system's temporary folder | Small and larger JPEGs of photos you looked at, also of suggested and accepted crops and brighter versions, and in the subfolder `faces` thumbnails of faces, if you use People or People Coverage |
 | Recent folders | `.photo_curator_recents.json` in your home folder | Paths of the last eight photo folders |
+
+Which photos you included or removed is saved for the photo folder in which you did
+it, until you take it back: press **★ Included** in the large view of a photo again, or
+**restore all** in Rank or Finish for the removed photos. Nothing of it is written
+to the photo folder or into an exported photo.
 
 On macOS and Linux, the data folder is created so that only your user account
 can open it. On Windows, it is in your user profile, which other users can't
@@ -115,8 +120,8 @@ To delete all of it, select **Delete face data…** in People, and confirm. This
 works in every package. It deletes the face data of all photo folders, also where
 faces were found for suggestions and how light they are, which faces you ignored and
 the face thumbnails, clears them from the memory of the running app, and rewrites the saved
-data so that nothing of the faces is left in the file. The tiers you set by hand
-and all other measurements are kept.
+data so that nothing of the faces is left in the file. The tiers you set by hand,
+the photos you included or removed and all other measurements are kept.
 
 If you run the app from source, this command does the same and also deletes the
 installed model file. Quit the app first, and run it in the app's folder:
