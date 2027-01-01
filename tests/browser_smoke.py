@@ -926,6 +926,25 @@ def test_a_stop_that_does_not_reach_the_app(started):
         window.is_ready()
         assert [path for path, _ in window.sent].count('/api/stop/cull') == 2
 
+        # The same for an export. The page follows it for as long as it has no answer about it.
+        window.run_god_mode()
+        button, held, released = page.locator('#exportBtn'), [], []
+        window.expected = {('/api/stop/export', NO_ANSWER), ('/api/progress/export', CUT_OFF)}
+        page.route('**/api/progress/export',
+                   lambda route: route.continue_() if released else held.append(route))
+        button.click()
+        expect(button).to_have_text('■ Stop export')
+        page.route('**/api/stop/export', lambda route: route.abort(), times=1)
+        button.click()
+        window.says("The export couldn't be stopped. Is Photo Curator still running?")
+        expect(button).to_have_text('■ Stop export')
+        expect(button).to_be_enabled()
+        released.append(True)
+        held.pop().continue_()
+        window.says('exported')
+        expect(button).to_contain_text('⬇ Export')
+        expect(button).to_be_enabled()
+
 
 def test_a_lost_connection_while_a_step_runs(started):
     with started() as app:
