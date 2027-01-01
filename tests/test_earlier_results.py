@@ -6,6 +6,7 @@ from dataclasses import fields, replace
 import pytest
 from helpers import blurred, link_to, raw_photo, save, scene, selected
 from page_helpers import names, start, wait_until_done
+from step_helpers import STEPS, prepare
 
 from curator import images, pipeline
 
@@ -105,6 +106,33 @@ def test_dedup_again_with_the_new_setting(deduped, client):
     ranked = start(client, 'rank', deduped, type='raw')
     assert names(ranked) == ['shot.rw2']
     assert 'dedup survivors' in ranked['status'] and 'run Dedup again' not in ranked['status']
+
+
+def test_dedup_remembers_the_settings_that_it_started_with(deduped, client, threads):
+    """Not those that the app holds when it ends: the user can change them meanwhile."""
+    threads.hold()
+    request = {'folder': str(deduped), 'type': 'all'}
+    assert client.post('/api/run/dedup', json=request).json == {'ok': True}
+    client.post('/api/weights', json={'type': 'raw'})
+    threads.release()
+    assert sorted(names(wait_until_done(client, 'dedup'))) == ['one.jpg', 'shot.jpg', 'two.jpg']
+    status = start(client, 'rank', deduped, type='raw')['status']
+    assert f'The file type{AGAIN}' in status and 'dedup survivors' not in status
+    assert 'dedup survivors' in start(client, 'rank', deduped, type='all')['status']
+
+
+@pytest.mark.parametrize('step', STEPS)
+def test_a_result_has_the_settings_that_its_step_started_with(three, client, app, model, threads,
+                                                              step):
+    prepare(client, step, three)
+    threads.hold()
+    request = {'folder': str(three), 'topn': 7, 'suggest_brighter': True}
+    assert client.post(f'/api/run/{step}', json=request).json == {'ok': True}
+    started_with = app.state['settings']
+    client.post('/api/weights', json={'topn': 8, 'type': 'jpg', 'similarity': 0.9})
+    threads.release()
+    assert wait_until_done(client, step)['outcome'] == 'finished'
+    assert app.state[step]['settings'] == started_with != app.state['settings']
 
 
 def test_nothing_of_the_new_file_type(deduped, client):
