@@ -57,6 +57,9 @@ def measuring(model):
 # --------------------------------------------------------------------------- #
 _INPUT = 416                             # pixels, square
 _STRIDES = (8, 16, 32)                   # the output has a grid of cells for each
+# The scores and the distances for each stride, as the model file names them: the order in which
+# OpenCV lists them depends on its version.
+_OUTPUTS = ('792', '795', '814', '817', '836', '839')
 _STEPS = np.arange(8)                    # distances to a side of the box, in strides
 _PERSON = 0                              # the first of the 80 kinds of things it knows
 _CONFIDENCE, _OVERLAP = 0.35, 0.6        # as in OpenCV's example for NanoDet
@@ -114,14 +117,13 @@ class _NanoDet:
     def __init__(self, contents):
         # From memory, for the same reasons as the models in faces.py.
         self._net = cv2.dnn.readNetFromONNX(np.frombuffer(contents[_NANODET.name], np.uint8))
-        self._names = self._net.getUnconnectedOutLayersNames()
         self._lock = threading.Lock()    # it keeps the current photo between calls
 
     def __call__(self, bgr):
         blob, place = network_input(bgr)
         with self._lock:
             self._net.setInput(blob)
-            outputs = self._net.forward(self._names)
+            outputs = self._net.forward(_OUTPUTS)
         return people_in(outputs, place)
 
 
@@ -131,6 +133,6 @@ _NANODET = ModelFile(
     size=3800954, sha256='4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186',
     licence='Apache 2.0', included=True)
 
-NANODET = Entry(id='nanodet-2022nov', version=1, files=(_NANODET,), load=_NanoDet)
+NANODET = Entry(id='nanodet-2022nov', version=2, files=(_NANODET,), load=_NanoDet)
 
 CURRENT = NANODET

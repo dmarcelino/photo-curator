@@ -154,7 +154,7 @@ Packages of this version are not published yet, so Photo Curator runs from sourc
 
 ### 🛠️ Run from source
 
-Needs **Python 3.14**, the version that it is tested with. On a Mac with an Intel processor, `rawpy` has no ready-made package for it, so the command below may fail or take long.
+Needs **Python 3.14**, the version that it is tested with. On a Mac, it also needs **macOS 15** or newer. With an Intel processor, `rawpy` has no ready-made package, so the command below may fail or take long.
 
 ```bash
 pip install -r requirements.txt -c packaging/constraints.txt
@@ -372,7 +372,7 @@ This says which of the selected photos have a suggestion. To see and accept them
 - What people hold or wear, such as a balloon or a long dress, isn't looked for.
 - If two of the main people stand so close that they are found as one body, there is no suggestion.
 - Photos without a face of at least 40 pixels get no suggestion.
-- Nor do WebP photos that have to be turned, photos that only say so in their XMP data, and RAW files whose preview has to be turned but doesn't say so.
+- Nor do photos that have to be turned but only say so in their XMP data, and RAW files whose preview has to be turned but doesn't say so.
 - For RAW files, the 2048 pixels are counted in the embedded preview, not in the sensor data.
 
 ## Brighter faces

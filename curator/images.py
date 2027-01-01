@@ -150,8 +150,8 @@ def _missing_turn(preview, sizes):
 def is_read_upright(path):
     """False for the few photos that imread_bgr() leaves lying on their side or upside
     down, so that a place in what it returns is somewhere else in the upright photo: a RAW
-    file whose preview doesn't say that it has to be turned, a turned WebP file, and a photo
-    that only says so in its XMP data. Goes by the content, because names can be wrong.
+    file whose preview doesn't say that it has to be turned, and a photo that only says so in
+    its XMP data. Goes by the content, because names can be wrong.
     Raises OSError if the photo can't be read."""
     if is_raw(path):
         data = _embedded_jpeg(path)
@@ -167,7 +167,7 @@ def is_read_upright(path):
             return img.tag_v2.get(0x0112) == turn
         exif = Image.Exif()              # without what Pillow adds from the XMP data
         exif.load(img.info.get('exif', b''))
-        return img.format != 'WEBP' and exif.get(0x0112) == turn
+        return exif.get(0x0112) == turn
 
 
 # Where the image of a RAW file comes from.
@@ -244,13 +244,23 @@ def open_image_pil(path):
     return Image.fromarray(rgb)
 
 
+def _decode(data, flag):
+    """cv2.imdecode(), except that a JPEG whose end is missing, such as from a damaged memory
+    card, still gives the part that is there. Newer versions of OpenCV
+    refuse it, but not if it has an end marker. None if it can't be read."""
+    img = cv2.imdecode(data, flag)
+    if img is None and data[:2].tobytes() == b'\xff\xd8':
+        img = cv2.imdecode(np.append(data, np.array([0xff, 0xd9], np.uint8)), flag)
+    return img
+
+
 def _imread(path, reduced_flag, full_flag):
     """cv2.imread(), except that it also opens paths with accents on Windows,
     where OpenCV can't. A flag of None is skipped. Returns None on failure."""
     try:
         data = np.fromfile(str(path), np.uint8)
         for flag in (reduced_flag, full_flag):
-            img = cv2.imdecode(data, flag) if flag is not None else None
+            img = _decode(data, flag) if flag is not None else None
             if img is not None:
                 return img
     except (OSError, cv2.error) as e:    # missing, unreadable or empty
@@ -268,7 +278,7 @@ def imread_bgr(path, reduced=True):
         data = _embedded_jpeg(path)
         if data is not None:
             flag = cv2.IMREAD_REDUCED_COLOR_2 if reduced else cv2.IMREAD_COLOR
-            bgr = cv2.imdecode(np.frombuffer(data, np.uint8), flag)
+            bgr = _decode(np.frombuffer(data, np.uint8), flag)
             if bgr is not None:
                 return bgr
         rgb = _demosaic_rgb(path, half=reduced)

@@ -20,7 +20,7 @@ from .store import identity
 
 logger = logging.getLogger(__name__)
 
-VERSIONS = {'cull': 1, 'dedup': 1, 'orb': 1, 'rank': 1}
+VERSIONS = {'cull': 2, 'dedup': 2, 'orb': 2, 'rank': 2}
 
 CHANGED = 'it changed while it was measured'
 UNREADABLE = 'the file is damaged or not a photo'

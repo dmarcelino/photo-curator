@@ -169,8 +169,7 @@ class AdvancedPhotoAnalyzer:
             return 0.6
         tilts = []
         weights = []
-        for l in lines[:200]:
-            x1, y1, x2, y2 = l[0]
+        for x1, y1, x2, y2 in lines[:200]:
             length = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
             ang = np.degrees(np.arctan2(y2 - y1, x2 - x1))  # -180..180
             ang = abs(ang) % 180

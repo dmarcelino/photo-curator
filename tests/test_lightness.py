@@ -235,7 +235,7 @@ def test_it_is_saved_as_face_data(folder):
 
 def test_what_is_saved_about_lightness_keeps_its_name():
     assert faces.FINDER.lightness_step == 'faces:found:yunet-2026may:lightness'
-    assert faces.FINDER.lightness_version == 1001
+    assert faces.FINDER.lightness_version == 2001
     assert faces.FINDER.lightness_step.startswith(faces.FOUND_PREFIX)
 
 

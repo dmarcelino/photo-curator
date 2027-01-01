@@ -343,10 +343,10 @@ _SFACE = ModelFile(
 # what the other one would.
 _SMALLEST = 40
 YUNET = Entry(
-    id='yunet-2026may', version=1, files=(_YUNET,), load=_YuNet, smallest=_SMALLEST,
+    id='yunet-2026may', version=2, files=(_YUNET,), load=_YuNet, smallest=_SMALLEST,
     name='the model that finds faces')
 YUNET_SFACE = Entry(
-    id='yunet-2026may+sface-2021dec', version=1, files=(_YUNET, _SFACE), load=_YuNetSFace,
+    id='yunet-2026may+sface-2021dec', version=2, files=(_YUNET, _SFACE), load=_YuNetSFace,
     smallest=_SMALLEST,
     # OpenCV gives 0.363. Stricter, because two merged people are worse than one
     # person split in two.

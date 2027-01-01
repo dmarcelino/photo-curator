@@ -99,6 +99,20 @@ def test_empty_and_missing_files_do_not_raise(tmp_path):
 
 # ------------------------------------------------------------------ the browser
 
+@pytest.mark.parametrize('reduced', [True, False])
+def test_a_cut_off_jpeg_gives_the_part_that_is_there(tmp_path, reduced):
+    """Newer versions of OpenCV refuse it without an end marker."""
+    path = save(tmp_path / 'photo.jpg', scene(1))
+    whole = images.imread_bgr(str(path), reduced), images.imread_gray(str(path), reduced)
+    data = path.read_bytes()
+    path.write_bytes(data[:len(data) * 3 // 4])
+    part = images.imread_bgr(str(path), reduced), images.imread_gray(str(path), reduced)
+    for before, after in zip(whole, part):
+        half = len(before) // 2
+        assert after.shape == before.shape and (after[:half] == before[:half]).all()
+        assert (after[-8:] != before[-8:]).any()
+
+
 def test_the_browser_gets_a_small_copy_of_a_large_photo(tmp_path, client, app):
     """An original can take so long to load that the connection breaks off."""
     path = tmp_path / 'a.jpg'
