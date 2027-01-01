@@ -1,5 +1,7 @@
 """Tiers, groups and the selection follow from saved values and settings."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 from helpers import blurred, raw_photo, save, scene
@@ -14,6 +16,13 @@ from curator.store import open_store
 def process(folder, **settings):
     with open_store() as store:
         return run(store, str(folder), Settings(**settings), lambda *progress: None)
+
+
+def decide_about(folder, **choices):
+    """Include or remove photos, as the page does: each by its name without `.jpg`."""
+    with open_store() as store:
+        for name, choice in choices.items():
+            store.set_decision(Path(folder) / f'{name}.jpg', choice)
 
 
 # ---------------------------------------------------------------------------- tiers
@@ -147,3 +156,104 @@ def test_equal_scores_keep_their_order():
     scores = [PhotoScoreV3(name, name, sharpness=value)
               for name, value in (('b', 5), ('a', 5), ('c', 9))]
     assert [s.filename for s in decide.ranked(scores, Settings().weights)] == ['c', 'b', 'a']
+
+
+# ----------------------------------------------------------- included and removed
+
+def scores(**values):
+    return [PhotoScoreV3(name, name, sharpness=value) for name, value in values.items()]
+
+
+def chosen(top, included=(), **values):
+    return [s.filename for s in decide.chosen(scores(**values), Settings().weights, top, included)]
+
+
+def test_included_photos_take_their_places_first():
+    values = dict(a=90, b=80, c=70, d=60, e=50)
+    assert chosen(3, **values) == ['a', 'b', 'c']
+    assert chosen(3, {'e'}, **values) == ['a', 'b', 'e']          # by score, not in front
+    assert chosen(3, {'b', 'e'}, **values) == ['a', 'b', 'e']
+    assert chosen(3, {'c', 'd', 'e'}, **values) == ['c', 'd', 'e']
+    assert chosen(3, {'gone'}, **values) == ['a', 'b', 'c']       # it has no score
+
+
+def test_more_included_photos_than_places():
+    assert chosen(2, {'b', 'c', 'd'}, a=90, b=80, c=70, d=60) == ['b', 'c', 'd']
+
+
+def test_cull_hands_on_an_included_blurry_photo():
+    tiers = {'a': 'sharp', 'b': 'blurry', 'c': 'soft', 'd': 'blurry'}
+    assert decide.kept(tiers) == ['a', 'c']
+    assert decide.kept(tiers, {'d', 'gone'}) == ['a', 'c', 'd']
+
+
+def test_an_included_photo_is_not_left_out_by_its_mark():
+    names, marks = ['a.jpg', 'b.jpg', 'c.heic'], {'a.jpg': 'blurry', 'b.jpg': 'blurry'}
+    jpg = Settings(type='jpg')
+    assert decide.left_out(names, names, marks, jpg) == {'a.jpg', 'b.jpg', 'c.heic'}
+    # The file type still wins.
+    assert decide.left_out(names, names, marks, jpg, included={'a.jpg', 'c.heic'}) == {
+        'b.jpg', 'c.heic'}
+
+
+def test_an_included_blurry_photo_is_selected(folder):
+    decide_about(folder, blurry='included')
+    result = process(folder, top=2)
+    decisions = {d.name: d for d in result.decisions}
+    assert decisions['blurry.jpg'].reason == 'selected'
+    assert decisions['blurry.jpg'].detail == decide.INCLUDED
+    assert result.tiers['blurry.jpg'] == 'blurry'                 # only the selection changes
+    assert len(result.selected()) == 2 and result.decided == {'blurry.jpg': 'included'}
+    ranks = [d.name for d in result.selected()]
+    best = [s.filename for s in decide.ranked(
+        [result.scores[name] for name in ranks], Settings().weights)]
+    assert ranks == best                                          # ordered by score
+
+
+def test_an_included_photo_stands_for_its_group(tmp_path):
+    save(tmp_path / 'sharp.jpg', scene(1))
+    save(tmp_path / 'softer.jpg', blurred(scene(1), 0.5))
+    save(tmp_path / 'softest.jpg', blurred(scene(1), 0.8))
+    save(tmp_path / 'other.jpg', scene(2))
+    before = process(tmp_path)
+    assert {d.name for d in before.selected()} == {'sharp.jpg', 'other.jpg'}
+
+    decide_about(tmp_path, softer='included')
+    result = process(tmp_path)
+    decisions = {d.name: d for d in result.decisions}
+    assert {d.name for d in result.selected()} == {'softer.jpg', 'other.jpg'}
+    assert (decisions['sharp.jpg'].reason, decisions['sharp.jpg'].represented_by) == (
+        'similar', 'softer.jpg')
+    assert decisions['softest.jpg'].represented_by == 'softer.jpg'
+
+    decide_about(tmp_path, softest='included')
+    result = process(tmp_path)
+    assert {d.name for d in result.selected()} == {'softer.jpg', 'softest.jpg', 'other.jpg'}
+    assert {d.name: d.reason for d in result.decisions}['sharp.jpg'] == 'similar'
+
+
+def test_a_removed_photo_is_never_selected(folder):
+    best = process(folder, top=2).selected()[0].name
+    decide_about(folder, **{Path(best).stem: 'removed'})
+    result = process(folder, top=2)
+    decisions = {d.name: d for d in result.decisions}
+    assert decisions[best].reason == 'removed' and len(result.selected()) == 2
+    assert result.decided == {best: 'removed'}
+    assert best in result.scores                                  # it is still measured
+
+
+def test_the_file_type_wins_over_an_inclusion(folder):
+    decide_about(folder, one='included')
+    result = process(folder, type='heic')
+    decisions = {d.name: d.reason for d in result.decisions}
+    assert decisions['one.jpg'] == 'other type' and decisions['phone.heic'] == 'selected'
+    assert result.decided == {'one.jpg': 'included'}
+
+
+def test_the_dates_win_over_an_inclusion(tmp_path):
+    save(tmp_path / 'early.jpg', scene(1), taken='2024:06:01 12:00:00')
+    save(tmp_path / 'late.jpg', scene(2), taken='2024:06:02 12:00:00')
+    decide_about(tmp_path, early='included')
+    result = process(tmp_path, start='2024-06-02T00:00')
+    assert {d.name: d.reason for d in result.decisions} == {
+        'early.jpg': 'other date', 'late.jpg': 'selected'}
