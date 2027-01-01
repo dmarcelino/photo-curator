@@ -1,12 +1,11 @@
-"""Whether Rank uses the results of the steps before it, if they were made with something
-else than what Rank gets."""
+"""Whether a step uses the results of the steps before it, if they were made with something
+else than what it gets: other settings, or another name of the folder."""
 
 from dataclasses import fields, replace
 
 import pytest
-from helpers import blurred, raw_photo, save, scene, selected
-from page_helpers import names, start
-from step_helpers import KnownDefect, contract
+from helpers import blurred, link_to, raw_photo, save, scene, selected
+from page_helpers import names, start, wait_until_done
 
 from curator import images, pipeline
 
@@ -125,8 +124,6 @@ def test_similar_photos_stay_without_a_dedup_that_fits(tmp_path, client):
     assert sorted(names(ranked)) == ['a.jpg', 'b.jpg'] and 'run Dedup again' in ranked['status']
 
 
-@pytest.mark.xfail(strict=True, raises=KnownDefect, reason=(
-    'REF-013: a folder is only recognised if it is spelled the same'))
 def test_another_spelling_of_the_folder(tmp_path, client):
     folder = tmp_path / 'photos'
     save(folder / 'sharp.jpg', scene(1))
@@ -135,5 +132,101 @@ def test_another_spelling_of_the_folder(tmp_path, client):
     culled = start(client, 'cull', folder)
     assert culled['stats']['blurry'] == 1
     ranked = start(client, 'rank', f'{folder}/')
-    with contract():
-        assert sorted(names(ranked)) == ['sharp too.jpg', 'sharp.jpg']
+    assert sorted(names(ranked)) == ['sharp too.jpg', 'sharp.jpg']
+
+
+# ----------------------------------------------------------- the same folder under another name
+
+@pytest.fixture
+def three(tmp_path):
+    """Two sharp photos and a blurry one."""
+    folder = tmp_path / 'photos'
+    save(folder / 'sharp.jpg', scene(1))
+    save(folder / 'sharp too.jpg', scene(2))
+    save(folder / 'blurry.jpg', blurred(scene(9)))
+    return folder
+
+
+def ranked_folder(client):
+    return client.get('/api/state').json['ranked_folder']
+
+
+def test_a_link_to_the_folder(three, tmp_path, client):
+    link = link_to(tmp_path / 'link', three)
+    start(client, 'cull', three)
+    ranked = start(client, 'rank', link)
+    assert sorted(names(ranked)) == ['sharp too.jpg', 'sharp.jpg']
+    assert ranked['folder'] == str(link)
+
+
+def test_another_case_of_the_folder(three, tmp_path, client):
+    other = tmp_path / 'PHOTOS'
+    if not other.is_dir():
+        pytest.skip('this system keeps case apart')
+    start(client, 'cull', three)
+    ranked = start(client, 'rank', other)
+    assert sorted(names(ranked)) == ['sharp too.jpg', 'sharp.jpg']
+    assert ranked['folder'] == str(other)
+
+
+def test_two_folders_whose_names_differ_in_case(three, tmp_path, client):
+    other = tmp_path / 'PHOTOS'
+    if other.is_dir():
+        pytest.skip('this system ignores case')
+    save(other / 'blurry.jpg', blurred(scene(9)))
+    start(client, 'cull', three)
+    assert names(start(client, 'rank', other)) == ['blurry.jpg']
+
+
+@pytest.mark.parametrize('step', ['cull', 'dedup'])
+def test_an_earlier_step_replaces_the_ranking(three, client, step):
+    start(client, 'rank', three)
+    assert ranked_folder(client) == str(three)
+    start(client, step, f'{three}/')
+    assert ranked_folder(client) is None
+    start(client, 'rank', three)
+    assert ranked_folder(client) == str(three)
+
+
+def test_a_mark_under_another_name(three, client):
+    start(client, 'cull', three)
+    for step in ('dedup', 'rank'):
+        progress = start(client, step, f'{three}/')
+    assert not progress['cull_changed'] and 'dedup survivors' in progress['status']
+    mark(client, three / 'sharp.jpg', 'blurry')
+    assert client.get('/api/progress/rank').json['cull_changed']
+    ranked = start(client, 'rank', f'{three}/')
+    assert names(ranked) == ['sharp too.jpg']
+    assert 'Cull changed, run Dedup again' in ranked['status']
+
+
+def test_the_answers_keep_the_name_of_the_request(three, client, model, threads):
+    """The page compares it with the one that it sent, as text."""
+    asked = f'{three}/'
+    threads.hold()
+    request = {'folder': asked, 'suggest_brighter': True}
+    assert client.post('/api/run/rank', json=request).json == {'ok': True}
+    held = client.get('/api/state').json
+    assert (held['folder'], held['running_folder']) == (asked, asked)
+    refused = client.post('/api/run/cull', json={'folder': str(three)})
+    assert refused.status_code == 409 and refused.json['folder'] == asked
+    threads.release()
+    assert wait_until_done(client, 'rank')['folder'] == asked
+    assert ranked_folder(client) == asked
+    # And the search for improvements accepts the other name.
+    assert start(client, 'finish', three)['folder'] == asked
+
+
+def test_the_ranges_for_another_name(three, client, model):
+    for step in ('dedup', 'rank', 'people'):
+        start(client, step, three)
+
+    def ranges(folder):
+        return client.get('/api/ranges', query_string={'folder': folder}).json
+    known = ranges(str(three))
+    assert all(known[step]['used'] for step in ('dedup', 'rank', 'people'))
+    assert known['rank']['from'] == 'dedup'
+    assert ranges(f'{three}/') == known
+    for other in ('', str(three.parent), 'a\0b'):
+        assert all(about == {'used': None, 'next': None, 'from': None}
+                   for about in ranges(other).values()), other

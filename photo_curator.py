@@ -58,7 +58,8 @@ from curator import (bodies, coverage, dates, decide, export, faces, folders, im
 from curator.brighter import a_little
 from curator.decide import weighted_overall
 from curator.export import PROFILES, dated_name, export_photos, output_problem, write_preview
-from curator.folders import IMG_EXTS, fmt_of, folder_problem, ftype_label, list_images
+from curator.folders import (IMG_EXTS, fmt_of, folder_problem, ftype_label, list_images,
+                             same_folder)
 from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_preview,
                             open_image_pil)
 from curator.measure import CHANGED
@@ -613,7 +614,7 @@ def empty(step, folder, settings, selected=None):
         settings = replace(settings, **_range_for(step, folder, settings, selected))
     new.update(src_folder=str(folder), settings=settings,
                status='Scanning…' if step == 'cull' else 'Preparing…')
-    if step in ('cull', 'dedup') and state['rank']['src_folder'] == str(folder):
+    if step in ('cull', 'dedup') and same_folder(state['rank']['src_folder'], folder):
         state['rank']['replaced'] = True
     if step != 'rank':
         state[step].update(new)
@@ -790,7 +791,7 @@ def _unread(analysis):
 
 def _is_complete(step, folder):
     s = state[step]
-    return s['complete'] and s['src_folder'] == str(folder)
+    return s['complete'] and same_folder(s['src_folder'], folder)
 
 
 def _changed_since_dedup(folder, settings):
@@ -913,7 +914,7 @@ def run_cull(folder, settings):
 def _outdate_dedup(folder):
     """Cull's keepers in this folder changed, so Rank must not use a Dedup that was based on the
     old ones. After a mark by hand, that can be a Dedup that is still running."""
-    if state['dedup']['src_folder'] == str(folder):
+    if same_folder(state['dedup']['src_folder'], folder):
         state['dedup']['outdated'] = True
 
 
@@ -1327,7 +1328,7 @@ def _not_searched(count, what):
 # --------------------------------------------------------------------------- #
 def finish_problem(folder, settings):
     """Why improvements can't be looked for in the photos of this folder now, or None."""
-    if ranked_folder() != str(folder):
+    if not same_folder(ranked_folder(), folder):
         return 'Rank this folder first'
     if not (settings.suggest_crops or settings.suggest_brighter):
         return 'Switch on what Photo Curator should look for'
@@ -1906,9 +1907,9 @@ def api_ranges():
     one is from. None is the selected one, which only the page knows."""
     folder, settings = request.args.get('folder', ''), state['settings']
     has_results = {'dedup': _is_complete('dedup', folder),
-                   'rank': bool(folder) and ranked_folder() == folder,
+                   'rank': same_folder(ranked_folder(), folder),
                    'people': bool(state['people']['found'])
-                   and state['people']['src_folder'] == folder}
+                   and same_folder(state['people']['src_folder'], folder)}
 
     def about(step):
         source = range_from(step, folder, settings)
@@ -2278,14 +2279,14 @@ def api_toggle_status():
         except StoreError as e:
             return jsonify({'error': str(e)}), 500
         now_kept = tier != 'blurry'
-        known, same_folder = state['rank']['people'], (
-            state['rank']['src_folder'] == s['src_folder'])
-        if known and same_folder:
+        known = state['rank']['people']
+        was_ranked = same_folder(state['rank']['src_folder'], s['src_folder'])
+        if known and was_ranked:
             # People Coverage follows the marks at once, also before Rank runs again.
             known['left_out'] = known['left_out_with'](marks)
         if now_kept != photo['kept']:
             _outdate_dedup(s['src_folder'])
-            if same_folder:
+            if was_ranked:
                 state['rank']['cull_changed'] = True
         badge, bt = _badge_for(tier, False)
         photo.update({'tier': tier, 'kept': now_kept, 'rejected': not now_kept,

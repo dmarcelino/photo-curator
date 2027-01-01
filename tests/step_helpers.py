@@ -1,6 +1,4 @@
-"""Tests about all steps of the page, and about defects that are known but not fixed yet."""
-
-from contextlib import contextmanager
+"""For tests about all steps of the page."""
 
 from page_helpers import start
 
@@ -39,18 +37,3 @@ def session(app):
             return type(value)(map(copy, value)) if type(value) in (list, tuple) else value
         return set(value) if isinstance(value, set) else value
     return copy(app.state), app.load_recents()
-
-
-class KnownDefect(AssertionError):
-    """The app doesn't do yet what contract() asks for."""
-
-
-@contextmanager
-def contract():
-    """For the asserts that fail because of a known defect. With `raises=KnownDefect`, the
-    marker xfail only expects those to fail. Anything else, such as a mistake in what the test
-    prepares, still fails the test. Once the defect is fixed, the marker has to go."""
-    try:
-        yield
-    except AssertionError as error:
-        raise KnownDefect(str(error)) from error
