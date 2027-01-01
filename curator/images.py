@@ -150,8 +150,8 @@ def _missing_turn(preview, sizes):
 def is_read_upright(path):
     """False for the few photos that imread_bgr() leaves lying on their side or upside
     down, so that a place in what it returns is somewhere else in the upright photo: a RAW
-    file whose preview doesn't say that it has to be turned, a turned WebP file, and a photo
-    that only says so in its XMP data. Goes by the content, because names can be wrong.
+    file whose preview doesn't say that it has to be turned, and a photo that only says so in
+    its XMP data. Goes by the content, because names can be wrong.
     Raises OSError if the photo can't be read."""
     if is_raw(path):
         data = _embedded_jpeg(path)
@@ -167,7 +167,7 @@ def is_read_upright(path):
             return img.tag_v2.get(0x0112) == turn
         exif = Image.Exif()              # without what Pillow adds from the XMP data
         exif.load(img.info.get('exif', b''))
-        return img.format != 'WEBP' and exif.get(0x0112) == turn
+        return exif.get(0x0112) == turn
 
 
 # Where the image of a RAW file comes from.

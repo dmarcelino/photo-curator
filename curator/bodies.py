@@ -133,6 +133,6 @@ _NANODET = ModelFile(
     size=3800954, sha256='4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186',
     licence='Apache 2.0', included=True)
 
-NANODET = Entry(id='nanodet-2022nov', version=1, files=(_NANODET,), load=_NanoDet)
+NANODET = Entry(id='nanodet-2022nov', version=2, files=(_NANODET,), load=_NanoDet)
 
 CURRENT = NANODET
