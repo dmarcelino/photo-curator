@@ -45,7 +45,9 @@ BUNDLES = {
         'archive': 'PhotoCurator-Mac-AppleSilicon-Offline-v{version}.zip',
         'launcher': 'Start Photo Curator.command',
         'readme': PACKAGING / 'mac' / 'READ ME.txt',
-        'platforms': ['macosx_11_0_arm64'],
+        # The newest first. OpenCV has the highest minimum, which the README names.
+        'platforms': ['macosx_15_0_arm64', 'macosx_14_0_arm64', 'macosx_13_0_arm64',
+                      'macosx_12_0_arm64', 'macosx_11_0_arm64'],
         'runtime': ('aarch64-apple-darwin',
                     '31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c'),
     },

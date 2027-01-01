@@ -10,7 +10,7 @@ TO START:
    opens automatically at http://127.0.0.1:5018
 
 REQUIREMENTS:
-- A Mac with Apple Silicon and macOS 11 or newer.
+- A Mac with Apple Silicon and macOS 15 or newer.
 - Nothing else. Python 3.14 and every library are inside this folder, and nothing
   is installed on your Mac.
 
