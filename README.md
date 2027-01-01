@@ -11,7 +11,7 @@ Built for photographers who come home from a trip with a few thousand frames and
   <img src="https://img.shields.io/badge/pipeline-Cull%20→%20Dedup%20→%20Rank%20→%20Finish-blue" alt="pipeline: Cull → Dedup → Rank → Finish">
   <img src="https://img.shields.io/badge/RAW-CR2%20·%20CR3%20·%20NEF%20·%20ARW%20·%20DNG%20%2B%20more-8a2be2" alt="RAW support">
   <img src="https://img.shields.io/badge/HEIC-iPhone%20·%20HEIF%20·%20HIF-0d9488" alt="HEIC support">
-  <img src="https://img.shields.io/badge/tested%20with-Python%203.9%20·%203.11-blue" alt="Tested with Python 3.9 and 3.11">
+  <img src="https://img.shields.io/badge/needs-Python%203.14-blue" alt="Needs Python 3.14">
   <img src="https://img.shields.io/badge/runs-100%25%20local-16a34a" alt="100% local">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
 </p>
@@ -154,7 +154,7 @@ Packages of this version are not published yet, so Photo Curator runs from sourc
 
 ### 🛠️ Run from source
 
-Tested with **Python 3.9 and 3.11**. With 3.13 or newer, the command below may fail or take long, because the `numpy` version used here has no ready-made package for them.
+Needs **Python 3.14**, the version that it is tested with. On a Mac, it also needs **macOS 15** or newer. With an Intel processor, `rawpy` has no ready-made package, so the command below may fail or take long.
 
 ```bash
 pip install -r requirements.txt -c packaging/constraints.txt
@@ -372,7 +372,7 @@ This says which of the selected photos have a suggestion. To see and accept them
 - What people hold or wear, such as a balloon or a long dress, isn't looked for.
 - If two of the main people stand so close that they are found as one body, there is no suggestion.
 - Photos without a face of at least 40 pixels get no suggestion.
-- Nor do WebP photos that have to be turned, photos that only say so in their XMP data, and RAW files whose preview has to be turned but doesn't say so.
+- Nor do photos that have to be turned but only say so in their XMP data, and RAW files whose preview has to be turned but doesn't say so.
 - For RAW files, the 2048 pixels are counted in the embedded preview, not in the sensor data.
 
 ## Brighter faces

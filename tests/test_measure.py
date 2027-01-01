@@ -117,7 +117,7 @@ def test_a_new_version_repeats_only_its_step(folder, steps, monkeypatch, step):
     first = process(folder)
     of_step = {done for done in steps if done[0] == step}
     steps.clear()
-    monkeypatch.setitem(measure.VERSIONS, step, 2)
+    monkeypatch.setitem(measure.VERSIONS, step, measure.VERSIONS[step] + 1)
     assert outcome(process(folder)) == outcome(first)
     assert steps == of_step and steps
     steps.clear()

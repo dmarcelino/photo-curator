@@ -1,35 +1,32 @@
 # Photo Curator — the libraries it needs
-# The versions are exact, except for rawpy and pillow-heif, which have a range.
-# packaging/constraints.txt has the exact versions of those two, and of libraries that only
-# some systems need. Use both files, so that installs are reproducible and a vulnerability scan
-# checks the versions that you get.
+# The versions are exact. packaging/constraints.txt has those of libraries that only some
+# systems need. Use both files, so that installs are reproducible and a vulnerability scan
+# checks the versions that you get. They need Python 3.14, as in the offline bundles.
 #
 #   pip install -r requirements.txt -c packaging/constraints.txt
 #   pip install pip-audit && pip-audit -r requirements.txt -r packaging/constraints.txt
 #
 # The app imports cv2 only for image decoding/analysis (no GUI), so the
 # lighter "headless" OpenCV build is used. If you prefer the full build,
-# swap in: opencv-python==4.10.0.84
+# swap in: opencv-python==5.1.0.95
 
 Flask==3.1.3
-Pillow==11.3.0
-numpy==1.26.4
-opencv-python-headless==4.10.0.84
+Pillow==13.0.0
+numpy==2.6.0
+opencv-python-headless==5.1.0.95
 
 # RAW photo support (CR2/CR3, NEF, ARW, DNG, ...) via LibRaw bindings.
 # Optional: the app runs without it, but RAW files won't be recognised.
-rawpy>=0.21,<1.0
+rawpy==0.28.0
 
 # HEIC/HEIF photo support (iPhone .heic, .heif, Canon/Sony .hif) via libheif.
 # Optional: the app runs without it, but HEIC files won't be recognised.
-# Note: 1.x needs Pillow>=11.1; on Python 3.9 the last supported release is
-# 1.1.1 (the offline bundles pin exactly that).
-pillow-heif>=0.18,<2.0
+pillow-heif==1.9.0
 
 # Transitive (pinned for reproducibility; pulled in by Flask)
-Werkzeug==3.1.8
+Werkzeug==3.1.9
 Jinja2==3.1.6
 itsdangerous==2.2.0
-click==8.1.8
+click==8.5.1
 blinker==1.9.0
-MarkupSafe==3.0.3
+MarkupSafe==3.0.4

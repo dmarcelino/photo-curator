@@ -412,13 +412,43 @@ def secure(server, tmp_path):
     subprocess.run([openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
                     '-config', str(tmp_path / 'openssl.cnf'), '-keyout', str(key),
                     '-out', str(certificate)], check=True, capture_output=True)
+    use_certificate(server, certificate, key)
+    return certificate
+
+
+def use_certificate(server, certificate, key):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificate, key)
     server.http.socket = context.wrap_socket(server.http.socket, server_side=True)
     faces.CURRENT = dataclasses.replace(faces.CURRENT, files=tuple(
         dataclasses.replace(file, url=file.url.replace('http:', 'https:'))
         for file in faces.CURRENT.files))
-    return certificate
+
+
+@pytest.fixture
+def company(server, tmp_path):
+    """The server with a certificate as on some company networks: signed by the company, whose own
+    certificate is returned, and without saying with which key. Python refuses that by itself
+    since 3.13."""
+    openssl = shutil.which('openssl')
+    if not openssl:
+        pytest.skip('making a certificate needs openssl')
+
+    def run(*args):
+        subprocess.run([openssl, *args], check=True, capture_output=True, cwd=tmp_path)
+    (tmp_path / 'company.cnf').write_text(
+        '[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=Company\n'
+        '[ext]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n'
+        'subjectKeyIdentifier=hash\n')
+    (tmp_path / 'server.cnf').write_text('subjectAltName=IP:127.0.0.1\n')
+    run('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-config', 'company.cnf',
+        '-keyout', 'company.key', '-out', 'company.pem')
+    run('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-config', 'company.cnf',
+        '-subj', '/CN=127.0.0.1', '-keyout', 'server.key', '-out', 'server.csr')
+    run('x509', '-req', '-in', 'server.csr', '-CA', 'company.pem', '-CAkey', 'company.key',
+        '-CAcreateserial', '-days', '2', '-extfile', 'server.cnf', '-out', 'server.pem')
+    use_certificate(server, tmp_path / 'server.pem', tmp_path / 'server.key')
+    return tmp_path / 'company.pem'
 
 
 def own_places(cafile=None, capath=None):
@@ -439,6 +469,15 @@ def test_the_other_place_is_not_used_if_there_are_certificates(secure, server, c
     monkeypatch.setattr(models.ssl, 'get_default_verify_paths', own_places(
         **{place: str(tmp_path)}))
     assert command('models', 'install', 'people')[0] == 1 and server.requests == []
+
+
+def test_the_certificate_of_a_company_network(company, server, command, monkeypatch, tmp_path):
+    monkeypatch.setattr(models.ssl, 'get_default_verify_paths', own_places())
+    monkeypatch.setattr(models, '_OTHER_CERTIFICATES', tmp_path / 'missing')
+    assert command('models', 'install', 'people')[0] == 1                # an unknown company
+    assert server.requests == [] and in_folder() == {}
+    monkeypatch.setattr(models, '_OTHER_CERTIFICATES', company)
+    assert command('models', 'install', 'people')[0] == 0 and in_folder() == CONTENTS
 
 
 def test_the_other_place_is_used_if_there_are_none(secure, command, monkeypatch, tmp_path):

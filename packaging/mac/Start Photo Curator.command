@@ -6,16 +6,14 @@ PORT=5018
 URL="http://127.0.0.1:$PORT"
 xattr -dr com.apple.quarantine "$DIR" 2>/dev/null
 
-# ---- find Apple's Python 3 ----
-PY=""
-for c in /usr/bin/python3 python3; do
-  command -v "$c" >/dev/null 2>&1 && { PY="$(command -v "$c")"; break; }
-done
-if [ -z "$PY" ]; then
-  echo "Python isn't installed yet. A macOS window will offer to install"
-  echo "Apple's Command Line Tools — click Install, wait, then run this again."
-  xcode-select --install 2>/dev/null
-  read -n 1 -s -r -p "Press any key to close..."; exit 0
+PY="$DIR/python/bin/python3"
+
+if [ ! -x "$PY" ]; then
+  echo
+  echo "  Bundled Python not found next to this script."
+  echo "  Keep the whole PhotoCurator folder together and try again."
+  echo
+  read -n 1 -s -r -p "Press any key to close..."; exit 1
 fi
 
 export PYTHONPATH="$DIR/libs"

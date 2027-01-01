@@ -98,7 +98,7 @@ def drawn_photos():
 def test_what_is_saved_about_faces_keeps_its_name():
     """Or the face data and the ignored people of everybody would be lost."""
     assert faces.CURRENT.step == 'faces:yunet-2026may+sface-2021dec'
-    assert faces.CURRENT.version == 1 and faces.CURRENT.sharpness_version == 1002
+    assert faces.CURRENT.version == 2 and faces.CURRENT.sharpness_version == 2002
     assert faces.FINDER.step == 'faces:found:yunet-2026may'
 
 

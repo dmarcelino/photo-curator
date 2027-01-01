@@ -33,11 +33,11 @@ They need a `.venv` with `requirements.txt` installed, and those for the tests a
 
 ```sh
 # one test file
-uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q tests/test_decide.py
+uv run --no-project --python .venv/bin/python --with pytest==9.2.0 python -m pytest -q tests/test_decide.py
 # all tests, in several processes. Without the last two options they run one after another (a few minutes)
-uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with pytest-xdist==3.8.0 python -m pytest -q -n auto --dist worksteal
+uv run --no-project --python .venv/bin/python --with pytest==9.2.0 --with pytest-xdist==3.9.0 python -m pytest -q -n auto --dist worksteal
 # the page in a browser: the file says how to install it. Without -k, all scenarios
-uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py -k god_mode
+uv run --no-project --python .venv/bin/python --with pytest==9.2.0 --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py -k god_mode
 # the linter
 uv run --no-project --with ruff==0.17.8 ruff check
 # the command line: lists the best photos of the folder PHOTOS
@@ -49,7 +49,7 @@ uv run --no-project --with ruff==0.17.8 ruff check
 `tests/browser_smoke.py` runs the page's script in Chromium: the settings and God Mode up to an accepted crop and the export, a reload after that and one while a step runs, a photo that is included and an export with its original names, the order by date in Finish and People, a second start, a setting that changes during God Mode, a step that fails, a start without an answer, a Stop before the answer, lost answers, small pictures that are cut off, a lost connection, an answer that arrives slowly or stops, a Stop that doesn't reach the app, a tier that is saved after another step was opened, a file type that the photos don't have, and changes that another window makes or that fail. The normal tests don't include it and only check the script's syntax, addresses and ids. List the names for `-k` with `grep '^def test_' tests/browser_smoke.py`.
 
 ## Traps
-- The code has to run on Python 3.9, which the Mac bundle uses. Your `.venv` can be newer.
+- The app needs Python 3.14, which all bundles have inside. To update it, also for a security release, see `PYTHON_VERSION` in `packaging/build.py`.
 - Cull and Dedup measure sharpness differently on purpose. If a measurement gives other values for the same photo, also because of a new library version, raise its version. Otherwise old and new values are mixed. For `CURRENT` in `curator/faces.py`, a new version also makes every face that the user ignored count again, and the app doesn't say so.
 - All steps start in `start_step()` and end in `_ending()`. But each one checks `cancel` and sets `complete` itself: if you fix a bug there in one, check the others.
 - A new data format upgrades the saved data as soon as the app opens it. Set `PHOTOCURATOR_DATA` on such a branch, or your real data is upgraded.

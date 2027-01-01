@@ -161,15 +161,12 @@ def test_the_size_is_of_the_upright_photo(tmp_path, ext, orientation):
     exif[0x0112] = orientation
     path = save(tmp_path / f'a.{ext}', scene(1, (320, 200)), exif=exif)
     values = measured(path, lambda bgr: [(0.1, 0.2, 0.3, 0.4)])
-    if ext == 'webp' and orientation != 1:              # OpenCV doesn't turn it
-        assert values['boxes'] == []
-    else:
-        assert values == {'size': [200, 320] if orientation == 6 else [320, 200],
-                          'boxes': [[0.1, 0.2, 0.3, 0.4]]}
+    assert values == {'size': [200, 320] if orientation == 6 else [320, 200],
+                      'boxes': [[0.1, 0.2, 0.3, 0.4]]}
 
 
 def test_photos_that_say_in_other_ways_how_to_turn_them(tmp_path):
-    """OpenCV ignores both of these, and Pillow doesn't. A name can be wrong."""
+    """OpenCV ignores the XMP data, and Pillow doesn't. A name can be wrong."""
     xmp = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/'
            b'22-rdf-syntax-ns#"><rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" '
            b'tiff:Orientation="6"/></rdf:RDF></x:xmpmeta>')
@@ -180,8 +177,9 @@ def test_photos_that_say_in_other_ways_how_to_turn_them(tmp_path):
     save(tmp_path / 'a.jpg', scene(1, (320, 200)), exif=exif).rename(tmp_path / 'jpg.webp')
     find = [(0.1, 0.2, 0.3, 0.4)]
     assert measured(tmp_path / 'xmp.jpg', lambda bgr: find)['boxes'] == []
-    assert measured(tmp_path / 'webp.jpg', lambda bgr: find)['boxes'] == []
-    assert len(measured(tmp_path / 'jpg.webp', lambda bgr: find)['boxes']) == 1
+    for name in ('webp.jpg', 'jpg.webp'):
+        assert measured(tmp_path / name, lambda bgr: find) == {
+            'size': [200, 320], 'boxes': [list(find[0])]}
 
 
 class SidewaysRaw:
