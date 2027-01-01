@@ -3,7 +3,10 @@ uses."""
 
 import errno
 import json
+import re
 import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 from fake_faces import face_photo
@@ -394,3 +397,22 @@ def test_people_are_the_same_after_rank_and_after_people(folder, client, model):
                                                ['lunch2.png', 'lunch3.png']]
     start(client, 'people', folder, **DINNER)
     assert people() == after_rank and ranges(client, folder)['people'] == about
+
+
+@pytest.mark.parametrize('step', ['cull', *STEPS])
+def test_reading_the_dates_does_not_count_for_the_remaining_time(folder, client, model,
+                                                                 monkeypatch, step):
+    """A step says how long it still takes from how long its photos took so far. Here reading
+    the dates takes an hour each time, which is only in the time since the start."""
+    late, said, read, say = [0], [], dates.read, steps._say
+
+    def slowly(*args, **options):
+        late[0] += 3600
+        return read(*args, **options)
+    monkeypatch.setattr(dates, 'read', slowly)
+    monkeypatch.setattr(steps, 'time', SimpleNamespace(time=lambda: time.time() + late[0]))
+    monkeypatch.setattr(steps, '_say', lambda s, text: said.append(text) or say(s, text))
+    assert start(client, step, folder, **LUNCH)['outcome'] == 'finished'
+    remaining = [text for text in said if 'ETA' in text]
+    assert remaining and all(re.search(r'ETA \d+s($| )', text) for text in remaining), remaining
+    assert late[0] and re.search(r'(Done in|elapsed) \dh\d\dm', said[-1]), said[-1]

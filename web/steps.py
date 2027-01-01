@@ -227,16 +227,21 @@ def _duration(sec):
 
 
 class _Clock:
-    """Elapsed and remaining time of a step."""
+    """Elapsed and remaining time of a step. The remaining time only counts what came after
+    measuring(): what a step reads before its photos, such as their dates, says nothing about
+    how long a photo takes."""
 
     def __init__(self):
-        self.start = time.time()
+        self.start = self.since = time.time()
+
+    def measuring(self):
+        self.since = time.time()
 
     def elapsed(self):
         return _duration(time.time() - self.start)
 
     def eta(self, done, total):
-        return _duration((time.time() - self.start) / max(done, 1) * (total - done))
+        return _duration((time.time() - self.since) / max(done, 1) * (total - done))
 
 
 # A first look at a photo finds the faces. The later ones take about half as long, because the
@@ -340,6 +345,7 @@ def run_cull(folder, settings):
             session.read_decisions(store, 'cull')
             if not _narrow(analysis, s):
                 return
+            clock.measuring()
 
             def publish():
                 photos, count = [], dict.fromkeys(TIERS, 0)
@@ -420,6 +426,7 @@ def run_dedup(folder, settings):
             session.read_decisions(store, 'dedup')
             if not _narrow(analysis, s):
                 return
+            clock.measuring()
             hands_on = session._culled_with(analysis)
             names = hands_on(session._included(s['place'])) if hands_on else list(analysis.photos)
             s['from_cull'] = hands_on.keeps if hands_on else None
@@ -480,6 +487,7 @@ def run_rank(folder, settings, model=None):
             if not _narrow(analysis, s):
                 return
             s['dates'] = _when_taken(analysis, s)
+            clock.measuring()
             with session._accepted_lock:
                 s.update(photos=analysis.photos, crops=store.crops(folder),
                          brighter=store.brighter(folder), kept=store.kept_as_they_are(folder))
@@ -729,6 +737,7 @@ def run_people(folder, settings, entry, model):
             if not _narrow(analysis, s):
                 return
             s['dates'] = _when_taken(analysis, s)
+            clock.measuring()
 
             def summary():
                 count = sum(map(len, found.values()))
