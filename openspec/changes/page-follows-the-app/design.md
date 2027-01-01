@@ -44,7 +44,7 @@ It answers with exactly these fields:
 | `folder` | null or text | `state['folder']` |
 | `running` | null or text | the first step of `STEPS` whose entry has `running` true |
 | `running_folder` | null or text | `started_for` of that entry; null if none runs |
-| `ranked_folder` | null or text | `ranked_folder()` |
+| `ranked_folder` | null or text | `ranked_folder()`, or null if the ranking is `replaced` (decision 13) |
 | `options.weights` | object with a number for each of the five categories | `state['weights']` |
 | `options.topn` | number | `state['topn']` |
 | `options.people_coverage` | bool | `state['people_coverage']` |
@@ -189,6 +189,15 @@ A browser can put earlier values into controls after a reload or a step back in 
 - the folder field (`folderInput`) in `page.html`, which the script now fills when the page loads.
 
 Not the two controls of the export (`exportProfile`, `exportOutput`): the script fills them from what the browser remembered, and reads them when Export is pressed, so what they show is what is used. Whether a browser restores each of the new ones was not tried. The attribute costs nothing where it doesn't.
+
+### 13. A ranking from before the last Cull or Dedup
+
+The window that starts Cull or Dedup stops showing the ranking (`showRunning()` empties `rankedFolder`), because it is from before. The app keeps it. So the entry of Rank gets one more field, `replaced`: `empty()` sets it when it empties the entry of Cull or Dedup for the folder that the ranking is from, and a new Rank begins with a new entry, where it is false. `/api/state` then answers with null as the ranked folder. A loaded page, or one that followed the step, shows what the window that started it shows.
+
+- Only this answer uses the field. The ranking itself, its other answers, the start of a search and the export are as before, also for a window that was open all the time and still shows the ranking.
+- A start that is refused doesn't empty anything, so it doesn't set the field.
+- *Why not `cull_changed`?* It is about marks by hand, after which the TOP N stays with a note. Setting it here too would change what the other answers say.
+- *To undo:* remove the field. A reload then shows the ranking from before.
 
 ### Earlier decisions that this replaces
 

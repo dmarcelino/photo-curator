@@ -82,6 +82,33 @@ def test_another_folder_was_chosen(folder, other, client, app, monkeypatch):
     assert (answer['folder'], answer['ranked_folder']) == (str(other), str(folder))
 
 
+@pytest.mark.parametrize('step', ['cull', 'dedup'])
+def test_a_ranking_from_before_the_last_cull_or_dedup(step, folder, client, threads):
+    """The window that started the step no longer shows the ranking, so a loaded one doesn't either."""
+    ranked = start(client, 'rank', folder)
+    threads.hold()
+    assert client.post(f'/api/run/{step}', json={'folder': str(folder)}).json == {'ok': True}
+    assert held(client)['ranked_folder'] is None              # from the start on
+    threads.release()
+    wait_until_done(client, step)
+    assert held(client)['ranked_folder'] is None
+    assert client.get('/api/progress/rank').json == ranked    # which the app still has
+    start(client, 'rank', folder)
+    assert held(client)['ranked_folder'] == str(folder)
+
+
+def test_what_does_not_replace_a_ranking(folder, other, client, model):
+    """A step for another folder, a start that is refused, and the steps that come after Rank."""
+    start(client, 'rank', folder, suggest_brighter=True)
+    for step in ('cull', 'dedup'):
+        start(client, step, other)
+        refused = client.post(f'/api/run/{step}', json={'folder': str(folder), 'start': 'no date'})
+        assert refused.status_code == 400
+    start(client, 'people', folder)
+    start(client, 'finish', folder)
+    assert held(client)['ranked_folder'] == str(folder)
+
+
 def test_asking_changes_nothing(folder, client, app):
     start(client, 'rank', folder)
     ranked = client.get('/api/progress/rank').json

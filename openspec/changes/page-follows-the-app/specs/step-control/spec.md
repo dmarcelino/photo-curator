@@ -41,6 +41,22 @@ The app SHALL answer `GET /api/state` with what it holds for the page: the chose
 - **WHEN** `python -m curator run` processes a folder while the app runs
 - **THEN** the answer doesn't change, because the command has no part in what the app holds for the page
 
+### Requirement: Cull or Dedup replaces the ranking
+Once Cull or Dedup was started again for the folder of the last ranking, the app SHALL answer `null` as the ranked folder, until Rank has made a new ranking.
+
+#### Scenario: Cull or Dedup after Rank
+- **WHEN** a folder was ranked, and the user then starts Cull or Dedup again for the same folder
+- **THEN** the ranked folder is `null`, from the start of that step on and also when it has ended
+- **AND** it is that folder again after the next Rank
+
+#### Scenario: Another folder
+- **WHEN** a folder was ranked, and the user then runs Cull for another one
+- **THEN** the ranked folder is still the one before
+
+#### Scenario: A refused start
+- **WHEN** a folder was ranked, and a start of Cull for it is refused
+- **THEN** the ranked folder is still that folder
+
 ### Requirement: A loaded page shows what the app holds
 When the page is loaded, it SHALL choose the folder that the app holds, and SHALL show the app's options of the selection in its controls and use them. If a step runs, it SHALL open that step with its progress and its Stop button. If none runs and the chosen folder is ranked, it SHALL open Rank with the last ranking, without the photos that the user removed. Otherwise it SHALL open Cull. Loading the page SHALL NOT change the options, the ranking or the removed photos.
 
@@ -58,6 +74,10 @@ When the page is loaded, it SHALL choose the folder that the app holds, and SHAL
 - **WHEN** a folder is ranked with a TOP 20, the user removed two photos in Rank, and reloads the page
 - **THEN** the page opens Rank with the same 20 photos as before the reload, without the two
 - **AND** it says that two photos are removed, and "restore all" brings them back
+
+#### Scenario: Reload after another Cull
+- **WHEN** a folder is ranked, the user runs Cull again with another strictness, and reloads the page
+- **THEN** the page opens Cull, and Rank and Finish are empty, as they were before the reload
 
 #### Scenario: Reload after removing in Finish
 - **WHEN** the user removed one of the TOP 20 in Finish, and reloads the page

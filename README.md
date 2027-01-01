@@ -170,7 +170,7 @@ python photo_curator.py
 
 Then open <http://127.0.0.1:5014> (note 50 mm, F1.4 in the port) in your browser. Pick a folder (or paste a path), choose a step, and press **Start**.
 
-If you reload the page or open it in a second window, it shows the folder you chose with **Browse** or started a step for, the options of Rank and Finish, and the last TOP N of that folder, without the photos you removed. It also follows a step that is running; if that was part of God Mode, the next steps don't start. The settings of Cull and Dedup and the [selected dates](#choosing-dates) start anew. Once you close Photo Curator, it forgets all of this.
+If you reload the page or open it in a second window, it shows the folder you chose with **Browse** or started a step for, the options of Rank and Finish, and the last TOP N of that folder, without the photos you removed. If you started Cull or Dedup again since, run Rank again first. It also follows a step that is running; if that was part of God Mode, the next steps don't start. The settings of Cull and Dedup and the [selected dates](#choosing-dates) start anew. Once you close Photo Curator, it forgets all of this.
 
 ## Workflow
 

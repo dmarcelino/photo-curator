@@ -244,11 +244,12 @@ def _new_rank():
     what People Coverage needs, once it is complete, and `covered` the last selection made with
     it. `photos` has each Photo by its name. `crops` and `brighter` have what the user accepted,
     {name: box} and {name: Brighter}, and `kept` the names of the photos that the user keeps as
-    they are. `cull_changed` says whether the user changed since then which photos Cull keeps, and
-    `complete` whether all of `scores` are there."""
+    they are. `cull_changed` says whether the user changed since then which photos Cull keeps,
+    `replaced` whether Cull or Dedup was started again for the folder since then, and `complete`
+    whether all of `scores` are there."""
     return {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
             'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
-            'cull_changed': False, 'complete': False}
+            'cull_changed': False, 'replaced': False, 'complete': False}
 
 
 def _new_finish():
@@ -604,6 +605,8 @@ def empty(step, folder, selected=None):
     new.update(src_folder=str(folder), status='Scanning…' if step == 'cull' else 'Preparing…')
     if step != 'finish':                     # which has its photos from the ranking
         new['range'] = _range_for(step, folder, selected)
+    if step in ('cull', 'dedup') and state['rank']['src_folder'] == str(folder):
+        state['rank']['replaced'] = True
     if step != 'rank':
         state[step].update(new)
         return
@@ -1657,11 +1660,13 @@ def index():
 @app.route('/api/state')
 def api_state():
     """What the app holds for the page, which asks when it is loaded and when it follows a step
-    that it didn't start. Changes nothing, and waits for no lock."""
+    that it didn't start. Changes nothing, and waits for no lock. The ranking doesn't count once
+    Cull or Dedup was started again for its folder: the page that did that stops showing it."""
     running = next((step for step in STEPS if state[step]['running']), None)
     return jsonify({'folder': state['folder'], 'running': running,
                     'running_folder': state[running]['started_for'] if running else None,
-                    'ranked_folder': ranked_folder(), 'options': _options()})
+                    'ranked_folder': None if state['rank']['replaced'] else ranked_folder(),
+                    'options': _options()})
 
 
 @app.route('/api/shortcuts')
