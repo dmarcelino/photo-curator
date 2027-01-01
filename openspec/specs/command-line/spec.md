@@ -22,7 +22,7 @@ The command `run` SHALL cull, dedup and rank a photo folder and select the TOP N
 - **THEN** the WhatsApp HD profile is used
 
 ### Requirement: Same settings and results as the page
-The command `run` SHALL offer the page's settings for the date range, strictness, adaptive thresholds, quality rescue, similarity, file type, RAW+JPG pairs, weights, TOP N and export profile, with the same defaults, and SHALL apply the tiers that the user set by hand.
+The command `run` SHALL offer the page's settings for the date range, strictness, adaptive thresholds, quality rescue, similarity, file type, RAW+JPG pairs, weights, TOP N and export profile, with the same defaults and the same limits, and SHALL apply the tiers that the user set by hand.
 
 #### Scenario: Default settings
 - **WHEN** the same folder is processed with God Mode and with `run`, both with default settings
@@ -31,6 +31,11 @@ The command `run` SHALL offer the page's settings for the date range, strictness
 #### Scenario: Manual marks
 - **WHEN** the user marked a photo blurry on the page and then uses `run` on that folder
 - **THEN** the photo is not selected
+
+#### Scenario: The same limits
+- **WHEN** a value for strictness, similarity, a weight, TOP N, the file type or the RAW+JPG pairs is one that the page's controls can't be set to
+- **THEN** `run` refuses it with exit code 2, before it opens any photo
+- **AND** the page's server refuses the same value in a request
 
 ### Requirement: Refusals before the work starts
 The command `run` SHALL check its options, the photo folder and the output folder before it measures any photo. With People Coverage, it SHALL also check that people recognition can be used.

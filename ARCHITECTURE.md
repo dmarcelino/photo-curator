@@ -115,7 +115,7 @@ Two places are higher than one would expect:
 [ignore-people]: openspec/changes/archive/2026-12-29-ignore-people/design.md
 [include-small-models]: openspec/changes/archive/2026-12-30-include-small-models/design.md
 [keep-settings]: openspec/changes/archive/2026-12-31-keep-settings-across-tabs-and-god-mode/design.md
-[one-definition]: openspec/changes/one-definition-of-a-setting/design.md
+[one-definition]: openspec/changes/archive/2027-01-01-one-definition-of-a-setting/design.md
 [one-way-to-start]: openspec/changes/archive/2026-12-31-one-way-to-start-and-end-a-step/design.md
 [page-follows-the-app]: openspec/changes/archive/2027-01-01-page-follows-the-app/design.md
 [parallel-analysis]: openspec/changes/archive/2026-12-28-parallel-analysis/design.md

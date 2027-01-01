@@ -73,7 +73,7 @@ A change of the script is verified in three ways, and each task says which apply
 
 - [x] 7.1 Run all tests and the linter once, on the last commit, with the commands of `AGENTS.md`, and the browser test. Verify that all pass, and that `grep -rn "xfail" tests/` shows only the two markers of `tests/test_earlier_results.py` (three cases), which belong to the second half of this work
 - [x] 7.2 Run `openspec validate one-definition-of-a-setting --strict`. Verify that it says the change is valid
-- [ ] 7.3 Say in the pull request: what was checked by hand (2.6, 4.4, 4.6, 5.3); each test that was corrected because it sent a value that is now refused; and that a search refused for "Rank this folder first" no longer keeps the options of its request
+- [x] 7.3 Say in the pull request: what was checked by hand (2.6, 4.4, 4.6, 5.3); each test that was corrected because it sent a value that is now refused; and that a search refused for "Rank this folder first" no longer keeps the options of its request
 
 ## 8. Corrections after a review
 
