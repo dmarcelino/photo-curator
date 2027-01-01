@@ -135,7 +135,7 @@ What changes for a caller:
 
 `/api/weights` calls `_put_options(data)` and answers 400 with the reason, or the ranking. It takes no part in the start lock, as today.
 
-`api_export` keeps its own check of N and its message ("The number of photos must be at least 1"), which tests pin. It reads the held N from the settings value, and the lowest N from the table in place of the literal `1`. It doesn't apply the highest N: the export takes what is ranked, and a larger N exports no more than that.
+`api_export` checks the N in its request with `_take_options` too, so it has the same limits and the same reason as everywhere. Without an N, it uses the held one, and it remembers none. The page sends the N that it shows, which is always within the limits.
 
 ### 5. The folder
 

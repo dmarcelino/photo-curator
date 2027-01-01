@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from helpers import raw_photo, save, scene, snapshot, the_entry
-from page_helpers import whole_page
+from page_helpers import wait_for_export, whole_page
 from PIL import Image
 
 from curator import export as export_module
@@ -436,7 +436,8 @@ def paused(monkeypatch, one_at_a_time, in_worker):
 @pytest.mark.parametrize('change, reason', [
     ({'profile': 'poster'}, 'Unknown export profile'), ({'profile': None}, 'Unknown export profile'),
     ({'output': '{folder}'}, 'never writes there'), ({'output': '{folder}/missing'}, 'does not exist'),
-    ({'topn': 0}, 'at least 1'), ({'topn': 'all'}, 'at least 1'), ({'topn': None}, 'at least 1')])
+    *(({'topn': value}, 'TOP N must be a whole number from 1 to 500')
+      for value in (0, 501, 100000, 2.9, True, '3', 'all', None))])
 def test_a_wrong_request_writes_nothing(folder, output, client, app, change, reason):
     request = {'profile': 'whatsapp-hd', 'output': str(output), 'topn': 2, **change}
     if request['output']:
@@ -447,6 +448,16 @@ def test_a_wrong_request_writes_nothing(folder, output, client, app, change, rea
     assert response.json.get('missing', False) == (reason == 'does not exist')
     assert app.state['export']['status'] == 'Idle'
     assert snapshot(folder.parent) == before
+
+
+def test_the_number_of_exported_photos(folder, export, output, client, app):
+    """An export without one uses what the app holds, and one that names it doesn't change that."""
+    client.post('/api/weights', json={'topn': 2})
+    request = {'profile': 'originals', 'output': str(output)}
+    assert client.post('/api/export', json=request).json == {'ok': True}
+    assert wait_for_export(client)['exported'] == 2
+    assert export(output, topn=500)['exported'] == 3
+    assert app.state['settings'].top == 2
 
 
 def test_export_before_ranking(output, client, app, tmp_path):

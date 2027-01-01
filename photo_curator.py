@@ -64,8 +64,8 @@ from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_pre
 from curator.measure import CHANGED
 from curator.models import IncludedError, ModelError
 from curator.people import everyone, without_ignored
-from curator.pipeline import (SETTINGS, Analysis, changed, defaults, described, limits_of,
-                              to_apply, with_everyone)
+from curator.pipeline import (SETTINGS, Analysis, changed, defaults, described, to_apply,
+                              with_everyone)
 from curator.store import (TIERS, Photo, StoreError, damaged_files, delete_measured, notice,
                            open_store)
 from curator.workers import Stopped
@@ -2306,18 +2306,17 @@ def api_export():
     profile = PROFILES.get(data.get('profile'))
     if not profile:
         return jsonify({'error': 'Unknown export profile'}), 400
-    try:
-        topn = int(data.get('topn', state['settings'].top))
-    except (TypeError, ValueError):
-        topn = 0
-    if topn < limits_of('top')[0]:
-        return jsonify({'error': 'The number of photos must be at least 1'}), 400
+    # Only TOP N is asked for here: the selection is made with the held settings. An export doesn't
+    # change what the app holds.
+    settings, problem = _take_options({k: v for k, v in data.items() if k == 'topn'})
+    if problem:
+        return jsonify({'error': problem}), 400
     # Together, or a Rank of another folder that starts now could write that one's photos into
     # the folder that they are in: the output is checked against the folder that is read here.
     with _ranking_lock:
         ranked = state['rank']
         folder = ranked['src_folder']      # state['folder'] follows Browse
-        paths = [item['path'] for item in build_topn(topn=topn)]
+        paths = [item['path'] for item in build_topn(topn=settings.top)]
         crops = to_apply(ranked['photos'], ranked['crops'])
         light = to_apply(ranked['photos'], ranked['brighter'])
     if not folder or not Path(folder).is_dir():

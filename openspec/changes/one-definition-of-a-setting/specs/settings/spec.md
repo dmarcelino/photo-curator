@@ -30,11 +30,15 @@ Every setting SHALL have one default and one set of limits or allowed values, wh
 - **THEN** it accepts the first and refuses the second, as the page's server does with the same values
 
 ### Requirement: A value outside the limits is refused
-The page's server SHALL refuse a request that starts a step or changes the selection if one of its settings has a value outside its limits, or of another kind than a number, a switch or a name as the setting needs. The answer SHALL be HTTP 400 and JSON, with a reason (`error`) that names the setting and what it can be.
+The page's server SHALL refuse a request that starts a step, changes the selection or starts an export if one of its settings has a value outside its limits, or of another kind than a number, a switch or a name as the setting needs. The answer SHALL be HTTP 400 and JSON, with a reason (`error`) that names the setting and what it can be.
 
 #### Scenario: TOP N
 - **WHEN** a request has a TOP N of −1, of 100000 or of `"x"`
 - **THEN** the answer is 400, and the reason says that TOP N must be a whole number from 1 to 500
+
+#### Scenario: TOP N of an export
+- **WHEN** a request asks to start an export with a TOP N of 501, of 2.9, of `"3"` or of `true`
+- **THEN** the answer is 400 with the same reason, and nothing is exported
 
 #### Scenario: A weight
 - **WHEN** a request has a weight that is not a number, is not whole, or is outside 0 to 50
