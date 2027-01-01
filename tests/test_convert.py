@@ -147,7 +147,9 @@ def test_without_a_profile_colours_stay_the_same(tmp_path):
     assert img.info['icc_profile']
 
 
-@pytest.mark.parametrize('icc', [b'not a profile', srgb_profile()[:300]])
+# With names: a profile says when it was made, and a test's name has to stay the same.
+@pytest.mark.parametrize('icc', [b'not a profile', srgb_profile()[:300]],
+                         ids=['not a profile', 'cut off'])
 def test_a_damaged_profile_is_mentioned(tmp_path, icc):
     photo = tmp_path / 'a.jpg'
     Image.new('RGB', (64, 64), (200, 60, 50)).save(photo, quality=95, icc_profile=icc)
