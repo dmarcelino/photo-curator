@@ -1,7 +1,7 @@
 # local-access Specification
 
 ## Purpose
-Says which requests the local app accepts, so that no other website can use it, and no page that another program serves on the same computer, except one on port 80.
+Says which requests the local app accepts, so that no other website can use it, and no page that another program serves on another port of the same computer.
 
 ## Requirements
 
