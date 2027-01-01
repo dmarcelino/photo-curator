@@ -31,7 +31,7 @@ function keepAsking(once,each,lost,failed=0){
     else lost();});
 }
 let folder=null, photos=[], lbList=[], lbIndex=0, currentStep='cull';
-let lastRankSig='', lastStep=null, weightTimer=null, removedCount=0;
+let lastRankSig='', lastStep=null, weightTimer=null;
 const CATS=[['aesthetic','Aesthetic'],['composition','Composition'],['technical','Technical'],['sharpness','Sharpness'],['color','Color']];
 const catColor=(i,n)=>`hsl(${Math.round(i*360/(n||CATS.length))},80%,62%)`;
 const CATCOLORS=CATS.map((_,i)=>catColor(i,CATS.length));
@@ -968,7 +968,7 @@ function drawRank(items){
   if(!rankView.length){
     g.innerHTML=EMPTY;lastRankSig='';
     if(filtered||allRemoved)g.querySelector('.empty div:last-child').textContent=filtered?NOT_SHOWN()
-      :'You removed all of these photos. “Restore all” brings them back.';
+      :'You removed all of these photos. “restore all” in the sidebar brings them back.';
     return;}
   const sig=rankView.map(p=>p.rank+':'+p.path+':'+p.score+':'+COVER_LABEL(p)+':'+CROP_LABEL(p)+':'+LIGHT_LABEL(p)+':'+RANK_THUMB(p)).join('|');if(sig===lastRankSig)return;lastRankSig=sig;
   const emp=g.querySelector('.empty');if(emp)emp.remove();
@@ -1234,10 +1234,9 @@ function cullSetTier(path,tier){
 }
 
 /* ---- remove / restore (rank and finish) ---- */
-function setRemoved(n,inFinish=0){removedCount=n;document.getElementById('removedN').textContent=n;
+function setRemoved(n,inFinish=0){document.getElementById('removedN').textContent=n;
   document.getElementById('takenOut').textContent=inFinish?` (${inFinish} in Finish, not replaced)`:'';
-  document.getElementById('removedBox').style.display=n>0?'block':'none';
-  document.getElementById('lbRestore').style.display=(n>0&&showsRanking(currentStep))?'inline-block':'none';}
+  document.getElementById('removedBox').style.display=n>0?'block':'none';}
 /* What the user decides about a photo is saved for its folder. The answer is the ranking, which
    follows at once. Resolves to whether the app has it. */
 function changeDecision(body){
@@ -1250,8 +1249,7 @@ function changeDecision(body){
     return true;});
 }
 function removePhoto(path){return changeDecision({path,choice:'removed',step:currentStep});}
-function restoreAll(syncLb){changeDecision({restore:true}).then(saved=>{
-  if(saved&&syncLb&&document.getElementById('lightbox').classList.contains('open'))lbRefresh();});}
+function restoreAll(){changeDecision({restore:true});}
 /* Include a photo, or no longer. Dedup then keeps another photo of its group, which it says. */
 function includePhoto(path,on){
   const step=currentStep;
@@ -1261,7 +1259,7 @@ function includePhoto(path,on){
       if(currentStep==='dedup'&&d.photos){takeDecisions('dedup',d);renderGallery(d.photos);}}
     return saved;});
 }
-document.getElementById('restoreAll').onclick=()=>restoreAll(false);
+document.getElementById('restoreAll').onclick=restoreAll;
 
 /* ---- gallery clicks ---- */
 document.getElementById('gallery').addEventListener('click',e=>{
@@ -1339,13 +1337,12 @@ function showLb(){
     ? ((p.group>1)?('   ·   Best of '+p.group+' ('+(p.group-1)+' set aside)'):'   ·   Original')
     : (p.score!=null&&currentStep!=='finish'?'   ·   '+p.score:'');
   document.getElementById('lbCount').textContent=(lbIndex+1)+' / '+lbList.length+extra;
-  const rm=document.getElementById('lbRemove'),rs=document.getElementById('lbRestore'),tg=document.getElementById('lbToggle');
+  const rm=document.getElementById('lbRemove'),tg=document.getElementById('lbToggle');
   const inc=document.getElementById('lbInclude'),mine=isIncluded(p.path);
   inc.textContent=mine?'★ Included':'☆ Include';inc.setAttribute('aria-pressed',mine);inc.classList.toggle('on',mine);
   inc.title=mine?'You included this photo: it is always selected. Press to let Photo Curator decide again (I)'
     :'Always select this photo, also if it is blurry, similar to another one or scores low (I)';
   rm.style.display=(showsRanking(currentStep)&&p.rank!=null)?'inline-block':'none';
-  rs.style.display=(showsRanking(currentStep)&&removedCount>0)?'inline-block':'none';
   tg.style.display=currentStep==='cull'?'inline-block':'none';
   if(currentStep==='cull')tg.textContent='⇄ '+(TIER_NAME[p.tier]||'Sharp')+' → '+(TIER_NAME[NEXT_TIER[p.tier||'sharp']]);
   const side=document.getElementById('lbSide');
@@ -1565,7 +1562,6 @@ function lbIncludeCurrent(){const p=lbList[lbIndex];if(!p)return;
     if(showsRanking(currentStep))lbRefresh();else showLb();});}
 document.getElementById('lbInclude').onclick=lbIncludeCurrent;
 document.getElementById('lbRemove').onclick=lbRemoveCurrent;
-document.getElementById('lbRestore').onclick=()=>restoreAll(true);
 document.getElementById('lbToggle').onclick=()=>{const p=lbList[lbIndex];if(!p)return;
   const next=NEXT_TIER[p.tier||'sharp'];
   cullSetTier(p.path,next).then(saved=>{if(saved){p.tier=next;showLb();}});};

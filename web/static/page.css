@@ -175,7 +175,6 @@
   .lb-actions{display:flex;gap:10px;align-items:center;z-index:30}
   .lb-btn{border:none;border-radius:9px;height:38px;padding:0 14px;font-size:13px;line-height:1;font-weight:700;cursor:pointer;color:#fff;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
   .lb-btn.remove{background:rgba(220,38,38,.85)} .lb-btn.remove:hover{background:#dc2626}
-  .lb-btn.restore{background:rgba(255,255,255,.22)} .lb-btn.restore:hover{background:rgba(255,255,255,.4)}
   .lb-btn.toggle{background:rgba(37,99,235,.85)} .lb-btn.toggle:hover{background:#2563eb}
   .lb-btn.include{background:rgba(255,255,255,.22)} .lb-btn.include:hover{background:rgba(255,255,255,.4)}
   .lb-btn.include.on{background:#be185d} .lb-btn.include.on:hover{background:#9d174d}
