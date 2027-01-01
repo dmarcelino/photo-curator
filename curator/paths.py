@@ -68,6 +68,26 @@ def prepare_cache_folder():
                        f'Curator ends, they are in {_instead}')
 
 
+def restore_cache_folder():
+    """Create the cache folder again if it is gone while the page runs, for example because the
+    system cleaned its temporary folder, as private as prepare_cache_folder() made it. Returns
+    whether it can be used. A folder that is only for this run doesn't come back: it is gone
+    because the app ends, and a new one would stay."""
+    folder = cache_folder()
+    if _instead:
+        return folder.is_dir()
+    try:
+        if hasattr(os, 'getuid'):
+            _make_private(folder)
+        else:                                # Windows: as in prepare_cache_folder()
+            folder.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        logger.warning(f"{folder} is gone and can't be used for thumbnails again: "
+                       f'{e.strerror or e}')
+        return False
+    return True
+
+
 def _make_private(folder):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     check_own(folder)                        # chmod() would follow a link

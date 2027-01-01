@@ -32,7 +32,9 @@ def _thumb_cache_path(image_path):
 
 def _write_whole(out, write):
     """Let `write` make a file, and only then give it its name, so that no other request gets
-    half of it."""
+    half of it. The system can have removed the cache folder since the page started."""
+    if not out.parent.is_dir() and not paths.restore_cache_folder():
+        raise FileNotFoundError(f'The folder {out.parent} is gone')
     part = out.with_name(f'{out.stem}_{uuid.uuid4().hex}.part')
     try:
         write(part)
@@ -95,8 +97,10 @@ def _face_file(photo, those, number, size):
         bgr = images.imread_bgr(path, reduced=False)
         if bgr is None:
             return None
-        # Not with its parents: a cache folder that is gone was removed when the app ended, or by
-        # the system, and a new one would not be private.
+        # Not with its parents: only restore_cache_folder() makes a cache folder that is gone,
+        # so that it is private, and not one that was removed because the app ends.
+        if not paths.cache_folder().is_dir():
+            paths.restore_cache_folder()
         paths.face_folder().mkdir(mode=0o700, exist_ok=True)
         for n, face in enumerate(those):
             left, top, side = _around(face.box, bgr.shape[1], bgr.shape[0])
