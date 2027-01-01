@@ -110,8 +110,6 @@
   .marks .badge{position:static;background:#0f766e}.marks .badge.light{background:#a8480b}
   .marks .badge[hidden]{display:none}
   .thumb{position:relative}
-  .status-toggle{position:absolute;bottom:34px;right:6px;z-index:6;border:none;border-radius:5px;padding:4px 8px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(0,0,0,.62);color:#fff}
-  .status-toggle:hover{background:rgba(0,0,0,.85)}
   .photo-img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
   .photo-info{padding:6px 8px}.pi-row{display:flex;align-items:center;gap:6px}
   .photo-name{flex:1;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -6,7 +6,7 @@ function toast(msg,type){
 }
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 let folder=null, photos=[], lbList=[], lbIndex=0, currentStep='cull';
-let lastRankSig='', renderedCount=0, photoIdx=0, lastStep=null, weightTimer=null, removedCount=0;
+let lastRankSig='', lastStep=null, weightTimer=null, removedCount=0;
 const CATS=[['aesthetic','Aesthetic'],['composition','Composition'],['technical','Technical'],['sharpness','Sharpness'],['color','Color']];
 const catColor=(i,n)=>`hsl(${Math.round(i*360/(n||CATS.length))},80%,62%)`;
 const CATCOLORS=CATS.map((_,i)=>catColor(i,CATS.length));
@@ -362,7 +362,7 @@ function activateStep(step){
   const again=showsRanking(step)&&isRanked();     // then the answer fills the gallery
   document.getElementById('gallery').innerHTML=again?'':emptyHTML(currentStep);
   photos=step==='cull'&&folder&&folder===culledFolder?culled:[];
-  lastRankSig='';lastCullSig='';renderedCount=0;photoIdx=0;lastStep=null;
+  lastRankSig='';lastCullSig='';lastStep=null;
   gPage=0;lastGallerySig='';gItems=[];document.getElementById('pager').style.display='none';
   setupFilterBar();
   peopleShown=false;
@@ -475,7 +475,7 @@ function showRunning(step,f){
   document.getElementById('progressFill').style.width='0';document.getElementById('progressText').textContent='…';
   if(step!=='finish'){                     // which keeps the TOP N as it is
     document.getElementById('gallery').innerHTML='';
-    lastRankSig='';lastCullSig='';renderedCount=0;photoIdx=0;lastStep=step;
+    lastRankSig='';lastCullSig='';lastStep=step;
     gPage=0;lastGallerySig='';document.getElementById('pager').style.display='none';
     peopleShown=false;
     clearRanking();
@@ -703,31 +703,23 @@ function emptyHTML(step){
     <div class="title">${c[1]}</div><p>${c[2]}</p>
     <div class="lines">${c[3].map(l=>`<div>${l}</div>`).join('')}</div></div>`;
 }
-function cullCard(p){
-  const i=photoIdx++;const path=String(p.path).replace(/"/g,'&quot;');
-  const isDedup=currentStep==='dedup';
-  // Dedup: the badge tells you this frame won a burst ("Best of N"); the info
-  // line says how many near-duplicates were set aside. The raw sharpness number
-  // (used only to pick the winner) is no longer shown — it wasn't meaningful.
+function dedupCard(p){
+  const path=String(p.path).replace(/"/g,'&quot;');
+  // The badge tells you this frame won a burst ("Best of N"); the info line says how many
+  // near-duplicates were set aside. The raw sharpness number (used only to pick the winner) is
+  // no longer shown — it wasn't meaningful. The caller sets data-i.
   const g=p.group||1;
-  const badge=isDedup
-    ? `<div class="badge good">${g>1?('★ Best of '+g):'KEPT'}</div>`
-    : (p.badge?`<div class="badge ${p.badgeType}">${p.badge}</div>`:'');
-  const toggle=currentStep==='cull'?`<button class="status-toggle" data-path="${path}">${p.kept?'→ Blurry':'✓ Keep'}</button>`:'';
   const cls=p.kept?'kept':(p.rejected?'rejected':'');
-  const info=isDedup
-    ? `<div class="photo-score" style="font-weight:500;opacity:.75">${g>1?((g-1)+' similar set aside'):'Original'}</div>`
-    : `<div class="photo-score">${p.score}</div>`;
-  return `<div class="photo-card ${cls}" data-i="${i}" data-path="${path}">${badge}${toggle}
+  return `<div class="photo-card ${cls}" data-i="" data-path="${path}"><div class="badge good">${g>1?('★ Best of '+g):'KEPT'}</div>
     <img class="photo-img" src="${p.thumb}" loading="lazy" decoding="async">
-    <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span></div>${info}</div></div>`;
+    <div class="photo-info"><div class="pi-row"><span class="photo-name">${esc(p.name)}</span></div><div class="photo-score" style="font-weight:500;opacity:.75">${g>1?((g-1)+' similar set aside'):'Original'}</div></div></div>`;
 }
 let lastGallerySig='', gPage=0, gItems=[];
 const PAGE_SIZE=400;
 function renderGallery(items){   /* dedup: paginated + reconciling (order-stable) */
   gItems=items;photos=items;const g=document.getElementById('gallery');
   if(lastStep!==currentStep){g.innerHTML='';lastGallerySig='';lastStep=currentStep;gPage=0;}
-  if(!items.length){g.innerHTML=EMPTY;lastGallerySig='';renderedCount=0;updatePager();document.getElementById('sShowing').textContent=0;return;}
+  if(!items.length){g.innerHTML=EMPTY;lastGallerySig='';updatePager();document.getElementById('sShowing').textContent=0;return;}
   const pages=Math.max(1,Math.ceil(items.length/PAGE_SIZE));
   if(gPage>=pages)gPage=pages-1;if(gPage<0)gPage=0;
   const start=gPage*PAGE_SIZE,end=Math.min(items.length,start+PAGE_SIZE);
@@ -752,10 +744,10 @@ function renderGallery(items){   /* dedup: paginated + reconciling (order-stable
       if(b)b.textContent=(g>1?('★ Best of '+g):'KEPT');
       if(sc)sc.textContent=(g>1?((g-1)+' similar set aside'):'Original');
       node.dataset.i=i;delete existing[key];}
-    else{const w=document.createElement('div');w.innerHTML=cullCard(p);node=w.firstElementChild;node.dataset.i=i;}
+    else{const w=document.createElement('div');w.innerHTML=dedupCard(p);node=w.firstElementChild;node.dataset.i=i;}
     frag.appendChild(node);});
   Object.values(existing).forEach(n=>n.remove());g.appendChild(frag);
-  renderedCount=slice.length;updatePager();
+  updatePager();
   document.getElementById('sShowing').textContent=items.length;
 }
 function updatePager(){
@@ -1068,18 +1060,10 @@ function restoreAll(syncLb){fetch('/api/restore',{method:'POST',headers:{'Conten
   if(syncLb&&document.getElementById('lightbox').classList.contains('open'))lbRefresh();});}
 document.getElementById('restoreAll').onclick=()=>restoreAll(false);
 
-/* ---- cull status toggle ---- */
-function toggleStatus(path,btn,cb){
-  fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}).then(r=>r.json()).then(d=>{
-    if(d.error){toast(d.error,'bad');return;}
-    document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sBlurry').textContent=d.blurry;
-    if(cb)cb(d);});
-}
-
 /* ---- gallery clicks ---- */
 document.getElementById('gallery').addEventListener('click',e=>{
   const rm=e.target.closest('.remove-btn');if(rm){e.stopPropagation();removePhoto(rm.dataset.path);return;}
-  const tg=e.target.closest('.status-toggle,.badge-tier');
+  const tg=e.target.closest('.badge-tier');
   if(tg){e.stopPropagation();cullSetTier(tg.dataset.path,NEXT_TIER[tg.dataset.tier||'sharp']);return;}
   const c=e.target.closest('.photo-card');if(!c)return;
   lbList=(currentStep==='cull'?cullView:showsRanking(currentStep)?rankView:photos).slice();
