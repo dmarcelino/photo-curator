@@ -423,7 +423,7 @@ Press Ctrl-C to stop. The same command then continues where it stopped. With `--
 
 `models install people` installs what [People](#people) and [People Coverage](#people-coverage) need, and `models remove people` deletes it and the face data. `models remove crops` deletes what was measured for [crop suggestions](#crop-suggestions) and [brighter faces](#brighter-faces). With `--people-coverage`, `run` selects photos so that everyone appears. With `--suggest-crops`, it says which photos could get a closer crop, and with `--suggest-brighter`, which ones could get a brighter version.
 
-To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used, crop suggestions work, and people recognition is installed:
+To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used, suggestions for crops and brighter faces work, and people recognition is installed:
 
 ```bash
 python3 -m curator doctor

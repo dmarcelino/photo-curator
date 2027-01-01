@@ -533,12 +533,13 @@ def _checks():
             f'not installed. It is optional. Install it with: {faces.CURRENT.install}')
     except ModelError as error:
         yield 'People recognition', 'warning', f"can't be used: {_with_advice(error)}"
-    try:
-        for entry in (faces.FINDER, bodies.CURRENT):
-            models.is_installed(entry)
-        yield 'Crop suggestions', 'ok', 'can be used'
-    except ModelError as error:
-        yield 'Crop suggestions', 'warning', f"can't be used: {_with_advice(error)}"
+    for kind in reversed(improvements.KINDS):        # crops first, as in all messages
+        try:
+            for entry in kind.entries():
+                models.is_installed(entry)
+            yield kind.feature, 'ok', 'can be used'
+        except ModelError as error:
+            yield kind.feature, 'warning', f"can't be used: {_with_advice(error)}"
 
 
 def _doctor(args):

@@ -202,16 +202,20 @@ The command `models remove crops` SHALL delete everything that was measured only
 - **WHEN** no suggestions were ever looked for
 - **THEN** the command says so and ends with 0
 
-### Requirement: Checking the model for crops
-The command `doctor` SHALL report whether crop suggestions can be used.
+### Requirement: Checking the models for suggestions
+The command `doctor` SHALL report whether crop suggestions can be used, and whether suggestions for brighter faces can be used.
 
 #### Scenario: Not installed
 - **WHEN** nothing was installed besides the app, also no people recognition
-- **THEN** the check passes
+- **THEN** both checks pass
 
 #### Scenario: Damaged
 - **WHEN** an included model file is missing, incomplete or was changed
-- **THEN** this is shown as a warning with what to do about it, and the exit code is 0
+- **THEN** each kind of suggestion that needs this file is shown as a warning with what to do about it, and the exit code is 0
+
+#### Scenario: Only the model that finds bodies is damaged
+- **WHEN** the included model file that finds bodies is damaged, and the one that finds faces is not
+- **THEN** crop suggestions are shown as a warning, and the check for brighter faces passes
 
 ### Requirement: Brighter versions in run
 The command `run` SHALL apply the brighter versions that the user accepted on the page when it exports. With the option for these suggestions, it SHALL also say which selected photos have one, without those that have an accepted one or that the user keeps as they are. It SHALL NOT accept a suggestion.
