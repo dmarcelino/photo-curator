@@ -73,6 +73,14 @@ A change of the script is verified in three ways, and each task says which apply
 - [x] 9.1 On the last commit, run all tests once, the linter, and `tests/browser_smoke.py`, with the commands of `AGENTS.md`. Verify that everything passes, that `tests/test_recorded_results.py` and `tests/test_cli.py` passed without a change to them, and that the number of tests that are expected to fail is the same as before this change
 - [x] 9.2 Check the change against its specs: each scenario in `specs/step-control/spec.md` and `specs/finish-step/spec.md` is covered by a test that is named in these tasks or by a check by hand that the pull request lists. Verify with `openspec validate page-follows-the-app --strict`
 
+## 10. What a review found (changing behaviour, each with a test or a check that failed before)
+
+- [x] 10.1 Cull or Dedup replaces the ranking for `/api/state` (design, decision 13). Verified with `tests/test_state_answer.py`
+- [x] 10.2 The page sends no options before it has those of the app, and keeps what the user changed on top of them (decisions 2 to 5). Verified in the first scenario of the browser test, which holds the first answer back and cuts it off, and by hand with every answer cut off: a change, Start and God Mode send nothing. This replaces what 5.6 (e) expected, that Start works then. Also by hand, with the answer cut off after a refusal and at the end of a followed search, and for how alike faces must be
+- [x] 10.3 A followed Rank ends with the photos that its controls say (decision 5). Verified by hand, with the answer held back while TOP N is changed in either window
+- [x] 10.4 A Stop after the answer to an accepted start was lost (decision 9). Verified in the fourth scenario of the browser test, and by hand that another folder's step goes on
+- [x] 10.5 Two windows with other options in the second scenario of the browser test, and a test that the folder of a step is not the chosen one. Verified that each fails when the code is broken on purpose
+
 ## Workflow follow-up
 
 - Archive the change, so that `step-control` and `finish-step` are updated. Let the link of this change at the end of `ARCHITECTURE.md` point to the archived design.
