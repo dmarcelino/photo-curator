@@ -33,4 +33,5 @@ jobs:
         with:
           node-version: '24'
       - run: pip install -r requirements-dev.txt -c packaging/constraints.txt
-      - run: python -m pytest -rs
+      # In as many processes as the runner has cores, and each takes the next test that is free.
+      - run: python -m pytest -rs -n auto --dist worksteal

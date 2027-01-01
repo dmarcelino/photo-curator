@@ -32,8 +32,10 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
 They need a `.venv` with `requirements.txt` installed, and those for the tests and the linter also need `uv`. `requirements-dev.txt` says how to run the tests without it. The demo has its own photos and data. `run`, and the page started with `photo_curator.py`, save to the real data folder unless `PHOTOCURATOR_DATA` names another one.
 
 ```sh
-# one test file, or without its name all tests (a few minutes)
+# one test file
 uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q tests/test_decide.py
+# all tests, in several processes. Without the last two options they run one after another (a few minutes)
+uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with pytest-xdist==3.8.0 python -m pytest -q -n auto --dist worksteal
 uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py  # in a browser: the file says how to install it
 # the linter
 uv run --no-project --with ruff==0.17.8 ruff check
