@@ -14,13 +14,16 @@ And to run it (without uv, see requirements-browser.txt):
 Each scenario starts the app of the demo in a process of its own, with an empty data folder, and
 opens new windows, so nothing is left of the scenario before. All use the same generated photos,
 which the app never changes. A scenario also fails if the script has an error that nobody caught,
-if the console shows an error, or if a request fails that `expected` doesn't name. It then keeps a
-picture of each window, what happened in it and the log of the app, and says where."""
+if the console shows an error, if a request fails that `expected` doesn't name, or if one goes to
+another computer, which is refused. It then keeps a picture of each window, what happened in it
+and the log of the app, and says where."""
 
 import multiprocessing
 import os
+import re
 import shutil
 import sys
+import threading
 from contextlib import contextmanager
 from functools import partial
 from urllib.parse import urlsplit
@@ -36,6 +39,7 @@ SECONDS = 30                                 # for each thing to happen. Nothing
 FAILURE = 'This failure was made by the test'
 NO_ANSWER = 'net::ERR_FAILED'                # what the browser says after route.abort()
 CUT_OFF = 'net::ERR_ABORTED'                 # and if the page or a reload ends a request
+ELSEWHERE = re.compile(r'\w+://(?!127\.0\.0\.1[:/])')      # an address on another computer
 
 # A message disappears after some seconds. This remembers all of them.
 REMEMBER_MESSAGES = """
@@ -49,11 +53,18 @@ new MutationObserver(changes => changes.forEach(change => change.addedNodes.forE
 # --------------------------------------------------------------------------- #
 #  The app, in a process of its own
 # --------------------------------------------------------------------------- #
+def end_with_the_test():
+    """Without this, the app would go on if the process of the test is killed."""
+    multiprocessing.parent_process().join()
+    os._exit(1)
+
+
 def serve(folder, address, go_on, dedup_fails):
     """What the process does. It sends its address once it accepts requests. The two events are
     the switches of the test. They work where a step says what it is doing, which it does before
     each photo: every step waits there until `go_on` is set, and Dedup fails there while
     `dedup_fails` is set."""
+    threading.Thread(target=end_with_the_test, daemon=True).start()
     sys.stdout = sys.stderr = open(folder / 'app.log', 'w', buffering=1, encoding='utf-8')
     # NumPy's threads wait for each other when it is loaded. On a busy computer, that can take a
     # minute.
@@ -78,14 +89,19 @@ def serve(folder, address, go_on, dedup_fails):
 
 
 class App:
-    """The running app, with its switches, and the windows that show its page."""
+    """The running app, with its switches, and the windows that show its page. `problems` is what
+    should not have happened in any of them."""
 
     def __init__(self, browser, photos, folder):
-        self.photos, self.folder, self.windows = photos, folder, []
+        self.photos, self.folder, self.windows, self.problems = photos, folder, [], []
         self.downloads = folder / 'app' / 'Downloads'
         self._context = browser.new_context()
         self._context.set_default_timeout(SECONDS * 1000)
         self._context.add_init_script(REMEMBER_MESSAGES)
+        # Of the context, so that a window that the page itself opens counts too. A redirect by
+        # the app isn't refused, only noticed.
+        self._context.on('request', self._on_request)
+        self._context.route(ELSEWHERE, lambda route: route.abort())
         (folder / 'app.log').touch()
         new = multiprocessing.get_context('spawn')           # nothing of this process gets in
         self._go_on, self.dedup_fails = new.Event(), new.Event()
@@ -103,6 +119,15 @@ class App:
         except EOFError:
             pytest.fail(f"The app did not start:\n{(self.folder / 'app.log').read_text('utf-8')}")
 
+    def _on_request(self, request):
+        if ELSEWHERE.match(request.url):
+            self.problems.append(f'The page asked another computer: {request.url}')
+
+    def check(self):
+        for window in self.windows:
+            window.page.evaluate('0')        # what happened before has been reported by then
+        assert not self.problems, '\n'.join(self.problems)
+
     def hold(self):
         """From now on, a step waits before its next photo."""
         self._go_on.clear()
@@ -111,10 +136,10 @@ class App:
         self._go_on.set()
 
     def open_window(self):
-        window = Window(self._context.new_page(), self.url)
+        window = Window(self._context.new_page(), self.problems)
         self.windows.append(window)
         window.page.goto(self.url)
-        window.check()                       # else a broken script only shows as a long wait
+        self.check()                         # else a broken script only shows as a long wait
         window.choose(self.photos)
         return window
 
@@ -138,11 +163,11 @@ class App:
 
 
 class Window:
-    """A window with the page. `log` is what happened in it, `problems` what should not have, and
-    `sent` has (the path, the content) of each POST request."""
+    """A window with the page. `log` is what happened in it, `sent` has (the path, the content) of
+    each POST request, and what should not have happened is added to `problems`."""
 
-    def __init__(self, page, url):
-        self.page, self.log, self.problems, self.sent = page, [], [], []
+    def __init__(self, page, problems):
+        self.page, self.log, self.problems, self.sent = page, [], problems, []
         self.expected = set()                # {(path of a request, its status or its error)}
         page.on('pageerror', lambda error: self._problem(f'Error in the script: {error}'))
         page.on('console', self._on_console)
@@ -173,10 +198,6 @@ class Window:
         stopped = request.resource_type == 'image' and why == CUT_OFF
         if not stopped and (path, why) not in self.expected:
             self._problem(f'{request.method} {path} failed: {why}')
-
-    def check(self):
-        self.page.evaluate('0')              # what happened before has been reported by then
-        assert not self.problems, '\n'.join(self.problems)
 
     def failures(self, path):
         return len([line for line in self.log if line.startswith('failed ') and path in line])
@@ -253,13 +274,11 @@ def _started(browser, photos, folder):
     try:
         app.wait_until_it_runs()
         yield app
-        for window in app.windows:
-            window.check()
+        app.check()
     except (Exception, pytest.fail.Exception) as error:
         print('Kept in', app.keep_evidence())
-        problems = [problem for window in app.windows for problem in window.problems]
-        if problems:
-            raise AssertionError('\n'.join([*problems, f'Then: {error}'])) from error
+        if app.problems:
+            raise AssertionError('\n'.join([*app.problems, f'Then: {error}'])) from error
         raise
     finally:
         app.end()
@@ -317,9 +336,14 @@ def test_from_the_settings_to_the_export(started):
         expect(page.locator('#exportResult')).to_contain_text('Saved in')
         exported = [file for file in app.downloads.rglob('*') if file.is_file()]
         assert len(exported) == count
-        (of_the_crop,) = [file for file in exported if file.stem.endswith(name.rsplit('.')[0])]
-        with Image.open(app.photos / name) as whole, Image.open(of_the_crop) as crop:
-            assert crop.width * crop.height < whole.width * whole.height
+        sources, smaller = {photo.stem: photo for photo in app.photos.iterdir()}, []
+        for file in exported:                # each is called <its rank>_<the name of its photo>
+            source = sources[file.stem.split('_', 1)[1]]
+            with Image.open(source) as whole, Image.open(file) as made:
+                if made.size != whole.size:  # this export only reduces far larger photos
+                    assert made.width * made.height < whole.width * whole.height
+                    smaller.append(source.name)
+        assert smaller == [name]             # so no crop that was only suggested
 
         # It asks for these again and again, so a reload can cut that off.
         window.expected = {('/api/shortcuts', CUT_OFF)}
