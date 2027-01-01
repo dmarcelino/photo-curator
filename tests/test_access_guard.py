@@ -99,6 +99,16 @@ def test_a_folder_with_a_similar_name_is_refused(client, folder):
     assert statuses(client, lookalike) == {404}
 
 
+def test_what_the_app_holds_is_only_for_its_own_page(client, app, folder):
+    own = f'127.0.0.1:{app.PORT}'
+    for headers, status in (({'Host': own}, 200), ({'Host': own, 'Origin': f'http://{own}'}, 200),
+                            ({'Host': f'evil.example:{app.PORT}'}, 403),
+                            ({'Host': own, 'Origin': 'https://evil.example'}, 403)):
+        response = client.get('/api/state', headers=headers)
+        assert (headers, response.status_code) == (headers, status)
+        assert (response.is_json and response.json['folder']) == (status == 200 and str(folder))
+
+
 def test_a_symlink_cannot_escape(client, folder, outside):
     link = folder / 'link.jpg'
     try:

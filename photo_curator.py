@@ -1654,6 +1654,16 @@ def index():
                 'smallest': entry.smallest})
 
 
+@app.route('/api/state')
+def api_state():
+    """What the app holds for the page, which asks when it is loaded and when it follows a step
+    that it didn't start. Changes nothing, and waits for no lock."""
+    running = next((step for step in STEPS if state[step]['running']), None)
+    return jsonify({'folder': state['folder'], 'running': running,
+                    'running_folder': state[running]['started_for'] if running else None,
+                    'ranked_folder': ranked_folder(), 'options': _options()})
+
+
 @app.route('/api/shortcuts')
 def api_shortcuts():
     return jsonify({'sd': detect_sd_cards(), 'recent': load_recents(),
@@ -1918,6 +1928,12 @@ def _take_options(data):
             state['weights'] = {k: float(w.get(k, DEFAULT_WEIGHTS[k])) for k in CATEGORIES}
         state['topn'] = int(data.get('topn', state['topn']))
     return problem
+
+
+def _options():
+    """What _take_options() remembers, with the names that it reads."""
+    return {name: state[name] for name in ('weights', 'topn', 'people_coverage', 'suggest_crops',
+                                           'suggest_brighter', 'alike')}
 
 
 @app.route('/api/stop/<step>', methods=['POST'])

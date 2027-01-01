@@ -267,6 +267,24 @@ folder: null or text
     '/api/browse-output': """
 folder: null or text
 """,
+    '/api/state': """
+folder: null or text
+options: object
+options.alike: number
+options.people_coverage: bool
+options.suggest_brighter: bool
+options.suggest_crops: bool
+options.topn: number
+options.weights: object
+options.weights.aesthetic: number
+options.weights.color: number
+options.weights.composition: number
+options.weights.sharpness: number
+options.weights.technical: number
+ranked_folder: null or text
+running: null or text
+running_folder: null or text
+""",
     '/api/shortcuts': """
 heif: bool
 rawpy: bool
@@ -402,6 +420,7 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
         """Ask for everything that the page shows, as it is now."""
         for step in ('dates', 'cull', 'dedup', 'rank', 'finish', 'people', 'export', 'install'):
             ask(f'/api/progress/{step}')
+        ask('/api/state')
         ask('/api/people')
         ask('/api/ranges', folder=str(folder))
         answers['/api/weights'].append(choose(client))
@@ -451,6 +470,7 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
         def then_stop(path, *options):
             seen.append(path)
             if len(seen) == 2:
+                ask('/api/state')                        # while a step runs
                 client.post('/api/stop/rank')
             return read(path, *options)
         patch.setattr(images, 'imread_bgr', then_stop)
