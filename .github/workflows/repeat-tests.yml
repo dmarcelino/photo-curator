@@ -1,0 +1,68 @@
+name: Repeat the tests
+
+# Finds tests that only fail sometimes: it runs all of them 20 times on the same code. Only started
+# by hand, on any branch: gh workflow run repeat-tests.yml --ref <branch>
+# It tries nothing again: a test that fails once in 20 runs has to be fixed.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # As in test.yml, without the model of People: the tests that need it are skipped here.
+  tests:
+    name: ${{ matrix.runner }}, run ${{ matrix.run }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 8                        # leaves runners for pull requests
+      matrix:
+        runner: [ubuntu-24.04, windows-2025]
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: pip install -r requirements-dev.txt -c packaging/constraints.txt
+      - run: python -m pytest -n auto --dist worksteal
+
+  # As in test-browser.yml.
+  browser:
+    name: Chromium, run ${{ matrix.run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - run: pip install -r requirements-dev.txt -r requirements-browser.txt -c packaging/constraints.txt
+      - run: python -m playwright install --with-deps --only-shell chromium
+      - run: python -m pytest tests/browser_smoke.py --basetemp="$RUNNER_TEMP/browser"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled()
+        with:
+          name: browser-failure-${{ matrix.run }}
+          path: |
+            ${{ runner.temp }}/browser/*0/failure/
+            ${{ runner.temp }}/browser/*0/app.log
+          retention-days: 14
