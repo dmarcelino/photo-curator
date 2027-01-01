@@ -110,6 +110,17 @@ With more included photos than N, the ranking answer says so (`only_included`), 
 
 This replaces "File names SHALL start with the rank" of `photo-export`, from [read-only-originals].
 
+### 11. Rank and People remember when their photos were taken
+
+Finish and People can be ordered by date, oldest first. Dates are not saved ([cull-date-range]), so Rank and People read them when they start, as a step with a range of dates does, and hold them with their results. The app already knows most of them from the slider in Cull, and reads only the others. A photo whose date can't be read counts as one without a date, and comes last. A Rank with People Coverage, which finds the people itself, hands its dates to People with them. Reading the dates is not part of a step's remaining time: that only counts from when the step starts on its photos, also for Cull and Dedup with a range of dates.
+
+- **Finish:** each card of the ranking has when its photo was taken, and the script orders what it shows. The order is a way of looking at the TOP N, like the filters of Finish: the app doesn't hold it, and the ranks, Rank and the export don't change. The page remembers it in the browser, as it remembers the profile of the export.
+- **People:** the page asks for an order, and the app says which one it used and whether the folder is ranked. Without a ranking it uses the dates, and the page doesn't offer the order by rank. The page remembers this order in the browser too, apart from the one of Finish. `people.oldest_first()` is next to `best_first()` (decision 9).
+
+*Instead of* reading the dates when the user asks for the order: the answer that lists the photos would have to open files, which no answer of the page does.
+
+The large view only acts on the photo that it shows, so its "Restore all" goes. The one next to the number of removed photos stays.
+
 ## Risks / Trade-offs
 
 - [Real data is upgraded by a branch with format 5, and an older version then refuses it] → Work with `PHOTOCURATOR_DATA` set. The tests redirect the data folder already.
@@ -123,6 +134,7 @@ This replaces "File names SHALL start with the rank" of `photo-export`, from [re
 Format 5 only adds a table. There is no way back to format 4 with the same file: an older version says that a newer one is needed, and changes nothing. Removals that were only in memory are gone with the restart that installs the new version, as they were with every restart before.
 
 [add-finish-step]: ../archive/2026-12-29-add-finish-step/design.md
+[cull-date-range]: ../archive/2026-12-30-cull-date-range/design.md
 [people-coverage]: ../archive/2026-12-28-people-coverage/design.md
 [read-only-originals]: ../archive/2026-12-27-read-only-originals-and-export-profiles/design.md
 [results-record-settings]: ../archive/2027-01-01-results-record-their-settings/design.md

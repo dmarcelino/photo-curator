@@ -20,6 +20,8 @@ Each item says what it means for the page and for `python -m curator run`. Items
 4. **A removed photo stays removed.** **BREAKING** for the page: Start in Rank no longer restores the removed photos. Only restoring does. *Command line:* `run` leaves out the photos that were removed on the page, which it didn't know about until now.
 5. **In the People view, a person's faces are ordered by the score of their photos**, if the folder was ranked. Which people come first doesn't change. *Command line:* no change; it has no People view.
 6. **An export can keep the original file names.** The export panel gets a switch, and `run` an option. Without it, names start with the rank as today. *Decided:* if two exported photos would get the same name, such as `IMG_1.CR2` and `IMG_1.JPG` with a JPEG profile, or `a.jpg` and `A.JPG` where the system ignores case, the photo with the better rank keeps the name and the other one gets ` 2`, and the export's report names each photo that was renamed.
+7. **Finish and People can be ordered by date.** *Decided:* two pills above the photos, "By rank" and "By date", of which one is selected. In Finish, the order only changes what is shown: ranks, Rank and the export stay. In People, it is the order of the faces in each row, and the rows stay. *Command line:* no change.
+8. **The large view only acts on its photo.** *Decided:* its "Restore all" goes. The one next to the number of removed photos stays. *Command line:* no change.
 
 **Not in this change:** including or removing several photos at once; a decision for a whole group or person; an option of `run` that includes or removes a photo; a list of all decisions of a folder; other patterns for exported names. No measurement, version, default or limit of an existing setting changes.
 
@@ -41,10 +43,10 @@ These were proposed but not confirmed. The design answers each one before the sp
 
 ### Modified Capabilities
 
-- `finish-step`: "Removing photos in both steps" no longer lets a Start in Rank restore the removed photos. "The same photos in Rank and Finish" also holds for included photos.
+- `finish-step`: "Removing photos in both steps" no longer lets a Start in Rank restore the removed photos, and the large view no longer offers to restore all. "The same photos in Rank and Finish" also holds for included photos, and allows another order in Finish. New: "The order of the photos in Finish" and "The order only changes what Finish shows".
 - `photo-analysis`: "Standard selection" has the included photos, in place of a blurry one's exclusion and of a group's best photo. "Reasons" gets reasons for photos that the user included or removed.
 - `people-coverage`: "The user's decisions win" and "Filling the other places" put included photos first. "Size, order and repeatability" says what happens with more included photos than TOP N.
-- `people-recognition`: "People view" orders a person's faces by score after a ranking.
+- `people-recognition`: "People view" orders a person's faces by score after a ranking, or by date.
 - `photo-export`: "Exported selection and order" allows original file names, and says what happens when two names are the same.
 - `command-line`: "Same settings and results as the page" covers the two decisions, and `run` gets the option for original file names.
 - `app-data`: "Permanent data folder" and "Updates of the app" name the decisions as data that is kept.

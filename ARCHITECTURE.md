@@ -16,7 +16,7 @@ Each links to the archived design with the reasons. Those designs are history: w
 - The names of all measurements made from faces begin with `faces:`, so that they can be deleted together. [find-people]
 
 **Measuring and deciding**
-- The page and the command line share `curator/`. Measuring is slow and saved, deciding is fast and opens no file, except that Dedup measures more (`orb`) when two photos are hard to tell apart. [shared-analysis-core] The dates for a range are not saved, and read again after a restart. [cull-date-range]
+- The page and the command line share `curator/`. Measuring is slow and saved, deciding is fast and opens no file, except that Dedup measures more (`orb`) when two photos are hard to tell apart. [shared-analysis-core] The dates for a range are not saved, and read again after a restart. [cull-date-range] Rank and People read them when they start and hold them with their results, for the order by date in Finish and People: no answer of the page opens a file for them. [include-and-remember-removals]
 - Several photos are measured at the same time in threads, not processes. Workers only measure, and the thread of the step uses the results in the order of the photos. [parallel-analysis] Exports use the same workers, which also write the files. [add-finish-step]
 - A range of dates limits the work: photos outside it are not measured. The app decides which range a step uses, not the page. [cull-date-range]
 

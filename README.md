@@ -116,6 +116,8 @@ Finish needs a ranked folder. If you run Cull or Dedup again, or choose another 
 
 To see only the photos with suggestions, use the filters above the photos: **Crop suggested** and **Dark faces**. Each one shows the photos with the label of the same name. With both on, you see the photos that have at least one of the two. A photo leaves the filtered gallery when it loses that label, for example because you accepted its crop. **The filters only change what you see:** the ranks stay the same, and the export always has the whole TOP N. While a filter is on, **Showing** in the sidebar says how many photos you see, such as 12 of 50. The filters stay on when you go to another step and come back, and are off after you start Cull, Dedup or Rank.
 
+Next to the filters, **By rank** and **By date** set the order of the photos in Finish. By rank, the best photo comes first. By date, the oldest one does, and photos without a date come last. One of the two is always on. Like the filters, the order only changes what you see: each photo keeps its rank, Rank stays in the order of the ranks, and the export is the same. Your browser remembers the order, also after a restart of Photo Curator.
+
 To export:
 
 1. Choose a **Profile**.
@@ -216,7 +218,7 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 
 The **People** tab shows who is in which photos of a folder. It is separate from the four steps: it can run before or after any of them, but not while Cull, Dedup, Rank or Finish runs, and none of them starts while People runs. It looks at every readable photo in the [dates](#choosing-dates) of Cull, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank, Finish or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
 
-- **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window. If you ranked this folder, the faces of a person are in the order of their photos' scores, with the best one first and photos without a score last. The weights of Rank count for that.
+- **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window. Above the people, **By rank** and **By date** set the order of the faces in each row. The rows themselves stay as they are. By rank, the face from the photo with the best score comes first, and photos without a score come last. The weights of Rank count for that. By date, the face from the oldest photo comes first, and photos without a date come last. If you ranked this folder, the order is by rank until you change it. If you didn't, it is by date, and **By rank** can't be chosen. Your browser remembers this order too, apart from the one of Finish.
 - **In one photo** — people who were not recognised in another photo.
 - **Ignored** — people you chose to [ignore](#ignoring-people), if there are any.
 - **Only partly visible** — faces at the edge of a photo that are not alike enough to one that is completely visible. A cut-off face is often not recognised, so it can be of a person above.

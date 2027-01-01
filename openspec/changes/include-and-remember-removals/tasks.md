@@ -43,6 +43,14 @@ Work with `PHOTOCURATOR_DATA` set to a scratch folder: this change has a new dat
 - [x] 7.2 Update `README.md` for users: Include, that removals stay, the order of faces, and original file names. Verify by reading it against the specs of this change.
 - [x] 7.3 Run all tests, the linter and `tests/browser_smoke.py` once, on the final state, and `openspec validate --strict`. Verify that all pass, and report what was checked by hand in the demo.
 
+## 8. The order by date, and the large view
+
+- [x] 8.1 Let Rank and People read and hold when their photos were taken, and give each card of the ranking its date. Add `oldest_first()` to `curator/people.py`, and the `order` of `/api/people`, which answers with the order that it used and whether the folder is ranked. Verify with new tests in `tests/test_people.py`, `tests/test_people_page.py` and `tests/test_decisions_page.py`, and with `tests/test_answers.py`.
+- [x] 8.2 Add the two pills "By rank" and "By date" above the photos of Finish and of People, of which one is selected. Verify with a new part of `tests/browser_smoke.py` for both, and that Rank and an export stay as they are.
+- [x] 8.3 Take "Restore all" out of the large view. Verify with `tests/test_architecture.py` (ids) and in the browser test that the large view of Rank has no such button while photos are removed.
+- [x] 8.5 Remember both orders in the browser. Verify in the same part of `tests/browser_smoke.py`, after a reload.
+- [x] 8.4 Update `README.md` and `ARCHITECTURE.md`, and run all tests, the linter, `tests/browser_smoke.py` and `openspec validate --strict` once on the final state.
+
 ## Workflow follow-up
 
 - Commit in the order of the groups, with moving (3.1, 6.1) apart from changing, when the owner asks for commits.
