@@ -738,7 +738,7 @@ function poll(step,joined){
       if(folder!==runFolder&&!godMode&&(joined||showsRanking(step))){      // another one is chosen
         if(joined)for(const kind in st){const id='s'+kind[0].toUpperCase()+kind.slice(1);document.getElementById(id).textContent=0;}
         activateStep(step);}
-      else if(step==='finish')selectAgain();      // for what was changed just now
+      else if(step==='finish'||joined&&step==='rank')selectAgain();      // for what was changed just now
       showUsedDates();
       // God mode: let the orchestrator advance to the next step, or stop.
       if(godResolve){const r=godResolve;godResolve=null;r(d);}}

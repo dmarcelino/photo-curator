@@ -254,6 +254,10 @@ When the app refuses a start because a step runs, the page SHALL open that step,
 - **WHEN** a second window follows a Rank, and the user changes TOP N from 20 to 10 in the window that started it
 - **THEN** when Rank ends, the second window shows 10 as TOP N, and the 10 photos
 
+#### Scenario: An option is changed just when the step ends
+- **WHEN** a window follows a Rank, and TOP N is changed in either window at the moment when Rank ends
+- **THEN** the window that followed shows as many photos as its TOP N says
+
 #### Scenario: Changed in the window that follows
 - **WHEN** a window follows a search for improvements, and the user switches a suggestion off in that window
 - **THEN** the app has that, and when the search ends the window still shows the switch off

@@ -110,6 +110,8 @@ When a step that the page joined ends, `poll` waits for what this page is sendin
 
 If there is no usable answer, the page keeps what it took when it joined, but doesn't send it: `optionsKnown` is false, so the next action reads the options first.
 
+The answer that said that the step has ended is older than these options. So at the end of a followed Rank, the page sends the options with `selectAgain()`, as at the end of Finish, and shows the photos of that answer.
+
 A step that the page started itself doesn't ask: the page sent the options with the start and with every change since.
 
 **What goes, with `optionsSent`:**
