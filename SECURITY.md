@@ -26,7 +26,7 @@ The realistic threats for a localhost tool are therefore:
 
 1. **A malicious web page reaching the local server.** Any site you visit, and
    any page that another program serves on your computer, can
-   make your browser send requests to `http://127.0.0.1:5014`. Via a
+   make your browser send requests to `http://127.0.0.1:5018`. Via a
    DNS-rebinding attack a remote site can even make those requests appear
    same-origin. If the server served arbitrary files, such a page could read
    your photos — or any file — off disk.

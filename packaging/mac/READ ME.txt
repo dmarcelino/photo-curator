@@ -7,7 +7,7 @@ TO START:
    (Right-click → Open is needed only the FIRST time. After that you can
    just double-click it.)
 3. A small Terminal window opens showing progress, and your browser
-   opens automatically at http://127.0.0.1:5014
+   opens automatically at http://127.0.0.1:5018
 
 TO QUIT:
 Close the Terminal window, or press Ctrl-C in it.
@@ -67,6 +67,6 @@ NOTES:
 - Photos are measured once. The results and the tiers you set by hand are in
   your home folder, under Library/Application Support/Photo Curator.
   Delete that folder to start afresh. It has no copies of photos.
-- Uses port 5014 (50mm f/1.4); macOS reserves port 5000 for AirPlay.
+- Uses port 5018 (50mm f/1.8); macOS reserves port 5000 for AirPlay.
 - If the window shows a Python version that isn't 3.9, tell me and I'll
   rebuild the libraries to match.

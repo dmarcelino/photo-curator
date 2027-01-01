@@ -6,7 +6,7 @@ cd /d "%~dp0"
 set "PY=%~dp0python\python.exe"
 set "PYTHONPATH=%~dp0libs"
 set "PYTHONDONTWRITEBYTECODE=1"
-set "PHOTOCURATOR_PORT=5014"
+set "PHOTOCURATOR_PORT=5018"
 set "URL=http://127.0.0.1:%PHOTOCURATOR_PORT%"
 
 if not exist "%PY%" (

@@ -33,8 +33,8 @@ mimetypes.add_type('text/javascript', '.js')
 mimetypes.add_type('text/css', '.css')
 
 # macOS reserves port 5000 for the AirPlay Receiver (returns HTTP 403).
-# Default to 5014 ('50mm f/1.4'). Override with PHOTOCURATOR_PORT if needed.
-PORT = int(os.environ.get('PHOTOCURATOR_PORT', '5014'))
+# Default to 5018 ('50mm f/1.8'). Override with PHOTOCURATOR_PORT if needed.
+PORT = int(os.environ.get('PHOTOCURATOR_PORT', '5018'))
 
 # Addresses we accept in the headers Host and Origin. A DNS-rebinding attacker's
 # page reaches us with the attacker's domain in the Host header, not one of these,
@@ -57,7 +57,7 @@ def _guard_request():
     if host not in _ALLOWED_HOSTS:
         abort(403)
     origin = request.headers.get('Origin')
-    # Such as http://127.0.0.1:5014. It has no path, and `null` has neither scheme nor address.
+    # Such as http://127.0.0.1:5018. It has no path, and `null` has neither scheme nor address.
     if origin:
         scheme, _, address = origin.lower().partition('://')
         if scheme != 'http' or address not in _ALLOWED_HOSTS:
