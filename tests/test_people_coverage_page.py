@@ -80,13 +80,13 @@ def test_a_removed_photo_is_replaced(folder, client, model):
     page = up_to_rank(client, folder, topn=4, people_coverage=True)
     green = [n for n in names(page) if n in ('red2.png', 'red3.png')]
     path = str(folder / green[0])
-    page = client.post('/api/exclude', json={'path': path}).json
+    page = client.post('/api/decision', json={'path': path, 'choice': 'removed'}).json
     assert green[0] not in names(page) and len(names(page)) == 4
     assert {'red2.png', 'red3.png'} - {green[0]} < set(names(page))
-    page = client.post('/api/exclude', json={'path': str(folder / 'both.png')}).json
+    page = client.post('/api/decision', json={'path': str(folder / 'both.png'), 'choice': 'removed'}).json
     assert missing(page) == [('both.png', 'Only face is blurred'),
                              ('both.png', 'You left out their photos')]
-    page = client.post('/api/restore', json={'all': True}).json
+    page = client.post('/api/decision', json={'restore': True}).json
     assert green[0] in names(page) and missing(page) == [('both.png', 'Only face is blurred')]
 
 

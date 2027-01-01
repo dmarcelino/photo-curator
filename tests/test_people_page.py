@@ -465,7 +465,9 @@ def test_deleting_face_data(folder, client, app, cull, model):
     assert saved('ignored_face') == [] and not paths.face_folder().exists()
     assert saved('measurement') == measured and saved('mark') == marks
     # Nor is anything left in the running app.
-    assert client.get('/api/people').json == {'people': [], 'ignored': [], 'partly': [], 'small': []}
+    assert client.get('/api/people').json == {
+        'people': [], 'ignored': [], 'partly': [], 'small': [],
+        'decisions': {'included': [], 'removed': []}}
     assert client.get(red[0]['thumb']).status_code == 404 and not paths.face_folder().exists()
     assert ignore(client, *red).status_code == 404 and saved('ignored_face') == []
     assert client.get('/api/progress/people').json['stats'] == {'images': 0, 'faces': 0}

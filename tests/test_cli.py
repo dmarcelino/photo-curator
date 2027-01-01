@@ -156,6 +156,35 @@ def test_every_option_is_used(folder, as_json):
     assert reasons(document)['phone.heic'] == 'other type'
 
 
+def decide_about(folder, **choices):
+    with open_store() as saved:
+        for name, choice in choices.items():
+            saved.set_decision(folder / name, choice)
+
+
+def test_what_the_user_decided(folder, command, as_json):
+    _, before = as_json('run', folder, '--top', 2)
+    best = selected(before)[0]
+    assert all(p['decided'] is None for p in before['photos'])
+    decide_about(folder, **{best: 'removed', 'blurry.jpg': 'included', 'phone.heic': 'included'})
+    code, document = as_json('run', folder, '--top', 2, '--type', 'jpg')
+    photos = {p['name']: p for p in document['photos']}
+    assert code == 0 and best not in selected(document) and 'blurry.jpg' in selected(document)
+    assert (photos[best]['reason'], photos[best]['decided']) == ('removed', 'removed')
+    assert (photos['blurry.jpg']['detail'], photos['blurry.jpg']['decided']) == (
+        'you included it', 'included')
+    assert (photos['phone.heic']['reason'], photos['phone.heic']['decided']) == (
+        'other type', 'included')
+    assert ('Included by you: 1. 1 photo that you included could not be selected. '
+            'Removed by you: 1.') in document['message']
+    assert runs()[-1][3] == document['photos']
+
+    code, out, err = command('run', folder, '--top', 2, '--type', 'jpg')
+    assert '(you included it)' in out
+    assert 'Included by you, but not selected:\n  phone.heic: other type' in out
+    assert 'Removed by you: 1.' in err
+
+
 def test_original_names(folder, output, as_json):
     code, document = as_json('run', folder, '--output', output, '--top', 3, '--original-names')
     assert code == 0 and document['settings']['original_names'] is True

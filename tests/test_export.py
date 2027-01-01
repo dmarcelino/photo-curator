@@ -34,7 +34,7 @@ def folder(tmp_path, app):
     values = {'a.jpg': dict(sharpness=90, color=10),
               'b.heic': dict(sharpness=50, color=70),
               'raw.rw2': dict(sharpness=70, color=70, composition=50)}
-    app.state['rank']['src_folder'] = str(folder)
+    app.state['rank'].update(src_folder=str(folder), place=os.path.realpath(folder), photos=paths)
     app.state['rank']['scores'] = [PhotoScoreV3(name, str(path), **values[name])
                                    for name, path in paths.items()]
     return folder
@@ -217,12 +217,12 @@ def test_weights_change_the_order(folder, output, export, client):
 
 
 def test_removed_photos_are_skipped_until_restored(folder, output, export, client):
-    result = client.post('/api/exclude', json={'path': str(folder / 'raw.rw2')}).json
+    result = client.post('/api/decision', json={'path': str(folder / 'raw.rw2'), 'choice': 'removed'}).json
     assert result['removed'] == 1
     assert [p['name'] for p in result['photos']] == ['b.heic', 'a.jpg']
     assert files(export(output, 'originals')['folder']) == ['001_b.heic', '002_a.jpg']
 
-    result = client.post('/api/restore', json={'all': True}).json
+    result = client.post('/api/decision', json={'restore': True}).json
     assert (result['removed'], len(result['photos'])) == (0, 3)
 
 
@@ -577,7 +577,7 @@ def test_changes_during_an_export_do_not_affect_it(folder, output, export, clien
     def change():
         assert paused.reached()
         client.post('/api/weights', json={'weights': {'sharpness': 1}, 'topn': 1})
-        client.post('/api/exclude', json={'path': str(folder / 'a.jpg')})
+        client.post('/api/decision', json={'path': str(folder / 'a.jpg'), 'choice': 'removed'})
         client.post('/api/browse')
         rank(other)
         paused.set()

@@ -98,7 +98,7 @@ def test_known_faces_are_not_looked_for_again(folder, client, model, body_model,
 
 def test_the_selection_stays_the_same(folder, client, held):
     before = up_to_rank(client, folder, topn=3, people_coverage=True)
-    client.post('/api/exclude', json={'path': before['photos'][0]['path']})
+    client.post('/api/decision', json={'path': before['photos'][0]['path'], 'choice': 'removed'})
     before = client.get('/api/progress/rank').json
     client.post('/api/run/finish', json={'folder': str(folder), 'suggest_crops': True})
     reached, go_on = held
@@ -154,13 +154,12 @@ def test_removed_photos_and_the_search(folder, client, model):
     top = names(up_to_rank(client, folder, topn=2))
     start(client, 'finish', folder, suggest_crops=True)
     # Nobody takes the place of a photo removed in Finish, but in Rank the next one does.
-    assert searched(client.post('/api/exclude', json={
-        'path': str(folder / top[0]), 'step': 'finish'}).json)
-    assert searched(client.post('/api/restore', json={'all': True}).json)
-    page = client.post('/api/exclude', json={'path': str(folder / top[0]), 'step': 'rank'}).json
+    assert searched(client.post('/api/decision', json={'path': str(folder / top[0]), 'step': 'finish', 'choice': 'removed'}).json)
+    assert searched(client.post('/api/decision', json={'restore': True}).json)
+    page = client.post('/api/decision', json={'path': str(folder / top[0]), 'step': 'rank', 'choice': 'removed'}).json
     assert not searched(page) and len(page['photos']) == 2 and model.calls == 2
     assert searched(start(client, 'finish', folder)) and model.calls == 3
-    assert searched(client.post('/api/restore', json={'all': True}).json)
+    assert searched(client.post('/api/decision', json={'restore': True}).json)
 
 
 def test_other_weights_and_the_search(folder, client, model):
@@ -536,7 +535,7 @@ def test_photos_that_people_coverage_does_not_need_again(folder, client, monkeyp
 # --------------------------------------------------------------- removing photos
 
 def remove(client, path, step):
-    return client.post('/api/exclude', json={'path': path, 'step': step}).json
+    return client.post('/api/decision', json={'path': path, 'step': step, 'choice': 'removed'}).json
 
 
 def paths(page):
@@ -560,14 +559,20 @@ def test_only_rank_replaces_a_removed_photo(folder, client, tmp_path, export):
 
     # It stays removed, and only leaves a gap if it would be in the TOP N.
     assert paths(client.post('/api/weights', json={'topn': 4}).json) == best[2:5]
-    page = client.post('/api/restore', json={'all': True}).json
+    page = client.post('/api/decision', json={'restore': True}).json
     assert paths(page) == best[:4] and (page['removed'], page['taken_out']) == (0, 0)
 
 
 def test_rank_again_fills_the_selection(folder, client):
-    top = paths(up_to_rank(client, folder, topn=3))
-    assert len(paths(remove(client, top[0], 'finish'))) == 2
+    """Without the removed photos, which stay removed."""
+    best = paths(up_to_rank(client, folder, topn=5))
+    top = paths(client.post('/api/weights', json={'topn': 3}).json)
+    remove(client, top[1], 'rank')
+    page = remove(client, top[0], 'finish')
+    assert paths(page) == [best[2], best[3]] and (page['removed'], page['taken_out']) == (2, 1)
     page = start(client, 'rank', folder, topn=3)
+    assert paths(page) == best[2:5] and (page['removed'], page['taken_out']) == (2, 0)
+    page = client.post('/api/decision', json={'restore': True}).json
     assert paths(page) == top and page['removed'] == 0
 
 
@@ -582,7 +587,7 @@ def test_who_appears_without_a_photo_removed_in_finish(folder, client):
         lost = after['coverage']['missing']
         assert {m['reason'] for m in lost} <= {'You removed them in Finish'}
         assert after['coverage']['covered'] == seen - len(lost)
-        client.post('/api/restore', json={'all': True})
+        client.post('/api/decision', json={'restore': True})
     for path in paths(page):
         after = remove(client, path, 'finish')
     assert after['photos'] == [] and after['coverage']['covered'] == 0

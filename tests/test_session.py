@@ -89,13 +89,14 @@ def test_rank_says_which_setting_changed_since_dedup(folder, asked):
 def test_what_cull_kept(folder, cull, expected):
     done('cull', folder, **{'sharp_paths': ['c.jpg', 'gone.jpg', 'a.jpg'], **cull})
     analysis = SimpleNamespace(folder=folder, photos=dict.fromkeys(['a.jpg', 'b.jpg', 'c.jpg']))
-    assert session._culled_names(analysis) == expected
+    hands_on = session._culled_with(analysis)
+    assert (hands_on and hands_on(())) == expected
 
 
 def test_what_cull_kept_in_another_folder(folder, tmp_path):
     done('cull', folder, sharp_paths=['a.jpg'])
     analysis = SimpleNamespace(folder=str(tmp_path), photos={'a.jpg': None})
-    assert session._culled_names(analysis) is None
+    assert session._culled_with(analysis) is None
 
 
 @pytest.mark.parametrize('elsewhere', [False, True])
@@ -120,7 +121,7 @@ def test_when_finish_can_start(folder, tmp_path):
 @pytest.fixture
 def ranked(folder):
     """Four photos: a.jpg is the best one, and d.jpg the one with the best colours."""
-    done('rank', folder, total=4, scores=[
+    done('rank', folder, total=4, photos=dict.fromkeys(f'{name}.jpg' for name in 'abcd'), scores=[
         PhotoScoreV3(name, f'{folder}/{name}', *[score] * 3, color, score)
         for name, score, color in (('c.jpg', 50, 50), ('a.jpg', 90, 40), ('d.jpg', 20, 100),
                                    ('b.jpg', 70, 60))])
@@ -129,6 +130,11 @@ def ranked(folder):
 
 def shown():
     return [photo['name'] for photo in session.ranking()['photos']]
+
+
+def decided(folder, **choices):
+    """What the user decided about the photos of a folder, each by its name without `.jpg`."""
+    state['decided'][str(folder)] = {f'{name}.jpg': choice for name, choice in choices.items()}
 
 
 def choose(**settings):
@@ -151,17 +157,37 @@ def test_the_weights_decide(ranked):
 def test_a_photo_removed_in_rank_and_one_in_finish(ranked):
     """In Rank, the next photo takes its place. In Finish, nothing does."""
     choose(top=2)
-    state['excluded'].add(f'{ranked}/a.jpg')
+    decided(ranked, a='removed')
     assert shown() == ['b.jpg', 'c.jpg']
-    state['taken_out'].add(f'{ranked}/b.jpg')
+    decided(ranked, a='removed', b='removed')
+    state['taken_out'] = frozenset({f'{ranked}/b.jpg'})
     assert shown() == ['c.jpg']
     answer = session.ranking()
     assert (answer['removed'], answer['taken_out']) == (2, 1)
+    assert answer['decisions'] == {'included': [],
+                                   'removed': [f'{ranked}/a.jpg', f'{ranked}/b.jpg']}
+    # One that is gone from the folder can't be restored, so it isn't counted.
+    decided(ranked, a='removed', b='removed', gone='removed')
+    assert session.ranking()['removed'] == 2
+    decided(ranked, a='removed', b='removed')
+    # A gap is only left by a photo that is still removed.
+    decided(ranked, a='removed')
+    assert shown() == ['b.jpg', 'c.jpg'] and session.ranking()['taken_out'] == 0
+
+
+def test_included_photos_take_their_places(ranked):
+    choose(top=2)
+    decided(ranked, d='included')
+    assert shown() == ['a.jpg', 'd.jpg'] and session.ranking()['only_included'] is None
+    decided(ranked, b='included', c='included', d='included')
+    assert shown() == ['b.jpg', 'c.jpg', 'd.jpg'] and session.ranking()['only_included'] == 3
+    decided(ranked, b='included', c='included', d='removed')
+    assert shown() == ['b.jpg', 'c.jpg'] and session.ranking()['only_included'] is None
 
 
 def test_an_export_has_the_photos_that_are_shown(ranked):
     choose(top=2)
-    state['excluded'].add(f'{ranked}/a.jpg')
+    decided(ranked, a='removed')
     folder, paths, crops, brighter = session.to_export(3)
     assert (folder, paths) == (ranked, [f'{ranked}/{name}' for name in ('b.jpg', 'c.jpg', 'd.jpg')])
     assert not crops and not brighter

@@ -17,7 +17,7 @@ from curator.folders import IMG_EXTS, folder_problem
 from curator.images import HAS_HEIF, HAS_RAWPY, needs_jpeg_preview
 from curator.people import best_first, everyone, without_ignored
 from curator.pipeline import described
-from curator.store import TIERS, StoreError, open_store
+from curator.store import CHOICES, TIERS, StoreError, open_store
 
 from . import pictures, session, steps, system
 from .session import state
@@ -343,10 +343,12 @@ def api_progress(step):
                   'outcome': None if running else s['outcome']}
         if step == 'cull':
             answer.update(photos=s['photos'], range=session._range_of(step),
+                          decisions=session.decisions_for(step),
                           stats={'images': len(s['photos']), 'sharp': s['sharp'],
                                  'soft': s['soft'], 'blurry': s['blurry']})
         elif step == 'dedup':
             answer.update(photos=s['photos'], range=session._range_of(step),
+                          decisions=session.decisions_for(step),
                           stats={'groups': s['groups']})
         elif step == 'rank':
             answer.update(stats={'images': s['total']}, **session.ranking())
@@ -423,7 +425,8 @@ def api_people():
     return jsonify({'people': [[as_json(s) for s in person] for person in people],
                     'ignored': [[as_json(s) for s in person] for person in ignored],
                     'partly': [as_json(s) for s in partly],
-                    'small': [as_json(s) for s in small]})
+                    'small': [as_json(s) for s in small],
+                    'decisions': session.decisions_for('people')})
 
 
 @app.route('/api/people/ignore', methods=['POST'])
@@ -529,25 +532,26 @@ def api_weights():
     return jsonify({'ok': True, 'options': session._options(), **session.ranking()})
 
 
-@app.route('/api/exclude', methods=['POST'])
-def api_exclude():
-    """Remove a photo from the selection. In Rank, which is about the best N photos, the next
-    one takes its place. In Finish, the others stay as they are, and there is one less."""
-    data = request.get_json() or {}
-    if data.get('path'):
-        state['taken_out' if data.get('step') == 'finish' else 'excluded'].add(data['path'])
-    return jsonify({'ok': True, **session.ranking()})
-
-
-@app.route('/api/restore', methods=['POST'])
-def api_restore():
-    data = request.get_json() or {}
-    if data.get('all'):
-        state['excluded'].clear()
-        state['taken_out'].clear()
-    elif data.get('path'):
-        state['excluded'].discard(data['path'])
-        state['taken_out'].discard(data['path'])
+@app.route('/api/decision', methods=['POST'])
+def api_decision():
+    """Include or remove the photo at `path`, or with the `choice` null neither, and answer with
+    the ranking. The decision is saved for the photo's folder. A removal that names the `step`
+    Finish leaves a gap in the selection: in Rank, which is about the best N photos, the next
+    one takes the place. With `restore` and nothing else, no photo of the ranked folder is
+    removed any more."""
+    data = _request_body()
+    if data == {'restore': True}:
+        answer, status = session.restore_removed()
+    elif (set(data) - {'step'} != {'path', 'choice'} or not isinstance(data['path'], str)
+            or not (data['choice'] is None or data['choice'] in CHOICES)
+            or data.get('step') not in (None, *session.STEPS)):
+        return jsonify({'error': 'Say which photo, and whether it is included, removed or '
+                                 'neither'}), 400
+    else:
+        answer, status = session.decide_about(data['path'], data['choice'],
+                                              in_finish=data.get('step') == 'finish')
+    if status != 200:
+        return jsonify(answer), status
     return jsonify({'ok': True, **session.ranking()})
 
 

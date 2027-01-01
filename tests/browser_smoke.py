@@ -1,4 +1,4 @@
-"""The page in a real browser: nine scenarios in Chromium, which run the page's script.
+"""The page in a real browser: ten scenarios in Chromium, which run the page's script.
 
 Not part of the normal tests. pytest only collects files named test_… by itself, so this one has
 to be named. It needs Python 3.10 or newer. Once, to install the browser:
@@ -475,6 +475,84 @@ def test_from_the_settings_to_the_export(started):
         window.open_step('cull')
         window.knows_the_dates()
         window.is_ready()
+
+
+def test_an_included_photo_and_original_names(started):
+    with started() as app:
+        window = app.open_window()
+        page = window.page
+        window.run_god_mode()
+        window.open_step('rank')
+        window.shows_photos()
+        last = window.names()[-1]
+        card = page.locator('.photo-card', has=page.get_by_text(last, exact=True))
+
+        # Included in the large view, with the key.
+        card.locator('.photo-img').click()
+        expect(page.locator('#lbInclude')).to_have_text('☆ Include')
+        expect(page.locator('#lbInclude')).to_have_attribute('aria-pressed', 'false')
+        with page.expect_response('**/api/decision'):
+            page.keyboard.press('i')
+        expect(page.locator('#lbInclude')).to_have_text('★ Included')
+        expect(page.locator('#lbInclude')).to_have_attribute('aria-pressed', 'true')
+        page.click('#lbClose')
+        expect(card.locator('.mine')).to_have_text('★ Included')
+        expect(page.locator('#gallery .mine')).to_have_count(1)
+        assert (window.sent[-1][0], window.sent[-1][1]['choice']) == ('/api/decision', 'included')
+
+        # It keeps its place in a smaller TOP N, and Cull and Finish mark it too.
+        window.set_top(3)
+        expect(page.locator('#gallery .photo-card')).to_have_count(3)
+        expect(card.locator('.mine')).to_be_visible()
+        expect(page.locator('#cullChanged')).to_be_hidden()
+        window.open_step('cull')
+        expect(card.locator('.mine')).to_be_visible()
+        expect(page.locator('#gallery .mine')).to_have_count(1)
+        window.open_step('finish')
+        expect(card.locator('.mine')).to_be_visible()
+
+        # After a reload, the first answer says which photos are included.
+        window.reload('/api/ranges')
+        window.shows_step('rank')
+        expect(card.locator('.mine')).to_have_text('★ Included')
+        card.locator('.photo-img').click()
+        expect(page.locator('#lbInclude')).to_have_text('★ Included')
+        page.click('#lbClose')
+
+        # Removing and restoring go the same way, and leave it included.
+        window.remove(next(name for name in window.names() if name != last))
+        expect(page.locator('#removedN')).to_have_text('1')
+        expect(page.locator('#gallery .photo-card')).to_have_count(3)
+        with page.expect_response('**/api/decision'):
+            page.click('#restoreAll')
+        expect(page.locator('#removedBox')).to_be_hidden()
+        assert window.sent[-1] == ('/api/decision', {'restore': True})
+        expect(card.locator('.mine')).to_be_visible()
+
+        # An export with the names of the photos. The browser remembers the choice.
+        window.open_step('finish')
+        window.shows_photos()
+        shown = window.names()
+        expect(page.locator('#exportNamesHelp')).to_contain_text('rank in front')
+        page.check('#exportOriginalNames')
+        expect(page.locator('#exportNamesHelp')).to_contain_text('names of the photos')
+        page.click('#exportBtn')
+        expect(page.locator('#exportResult')).to_contain_text('Saved in')
+        exported = sorted(file.name for file in app.downloads.rglob('*') if file.is_file())
+        assert exported == sorted(f"{name.rsplit('.', 1)[0]}.jpg" for name in shown)
+        window.reload('/api/ranges')
+        window.open_step('finish')
+        expect(page.locator('#exportOriginalNames')).to_be_checked()
+
+        # And no longer included, with the button.
+        card.locator('.photo-img').click()
+        with page.expect_response('**/api/decision'):
+            page.click('#lbInclude')
+        expect(page.locator('#lbInclude')).to_have_text('☆ Include')
+        page.keyboard.press('Escape')
+        expect(page.locator('#lightbox')).not_to_have_class(re.compile('open'))
+        expect(page.locator('#gallery .mine')).to_have_count(0)
+        assert window.sent[-1][1]['choice'] is None
 
 
 def test_a_second_start_leads_to_the_step_that_runs(started):

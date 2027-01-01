@@ -34,6 +34,7 @@ INVALID = {
     **{f'an export with original names {value!r}': (
         '/api/export', {'profile': 'whatsapp-hd', 'original_names': value})
        for value in ('yes', 1, None)},
+    'a decision that is none': ('/api/decision', {'path': 'photos/a.jpg', 'choice': 'kept'}),
 }
 OPTIONS = {'strictness': '--strictness', 'similarity': '--similarity', 'topn': '--top',
            'type': '--type', 'pairs': '--pairs'}
