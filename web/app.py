@@ -15,7 +15,7 @@ from curator import export, faces, improvements, models
 from curator.export import PROFILES, dated_name, output_problem
 from curator.folders import IMG_EXTS, folder_problem
 from curator.images import HAS_HEIF, HAS_RAWPY, needs_jpeg_preview
-from curator.people import everyone, without_ignored
+from curator.people import best_first, everyone, without_ignored
 from curator.pipeline import described
 from curator.store import TIERS, StoreError, open_store
 
@@ -401,8 +401,9 @@ def api_install_people():
 @app.route('/api/people')
 def api_people():
     """The people in the photos of the last run, with how `alike` their faces must
-    be, and separately those whom the user ignores. Only compares what is in memory, so
-    the page can ask whenever that changes."""
+    be, and separately those whom the user ignores. If the folder is ranked, each person's
+    faces from the best photos come first. Only compares what is in memory, so the page can
+    ask whenever that changes."""
     entry = faces.CURRENT
     alike = request.args.get('alike', entry.alike, type=float)
     _, problem = session._take_options({'alike': alike})
@@ -411,7 +412,8 @@ def api_people():
     found, marks = state['people']['found'], state['people']['ignored']
     people, partly, small = everyone({name: those for name, (_, those) in found.items()},
                                      alike, entry.smallest)
-    people, ignored = without_ignored(people, marks)
+    scores = session.face_order()
+    people, ignored = (best_first(those, scores) for those in without_ignored(people, marks))
 
     def as_json(sample):
         photo, _ = found[sample.photo]

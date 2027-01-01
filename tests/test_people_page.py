@@ -565,3 +565,25 @@ def test_a_thumbnail_that_is_being_made_does_not_come_back(folder, client, model
     for thread in threads:
         thread.join(30)
     assert not paths.face_folder().exists() and client.get(thumb).status_code == 404
+
+
+def test_faces_of_a_ranked_folder_are_in_the_order_of_the_ranking(folder, client, model):
+    """For the people and for those who are ignored. A folder that isn't ranked has them by
+    name, and so has one of which another folder is ranked."""
+    def faces(those='people'):
+        return client.get('/api/people').json[those][0]
+
+    def photos(those='people'):
+        return [face['name'] for face in faces(those)]
+    run(client, folder)
+    assert photos() == ['1.png', '2.png', '3.png']
+    page = start(client, 'rank', folder)
+    ranked = [p['name'] for p in page['photos'] if p['name'] in ('1.png', '2.png', '3.png')]
+    assert photos() == ranked != ['1.png', '2.png', '3.png']
+    assert ignore(client, *faces()).json == {'ok': True}
+    assert photos('ignored') == ranked
+
+    other = folder.parent / 'other'
+    shutil.copytree(folder, other)
+    run(client, other)                       # nobody is ignored there
+    assert photos() == ['1.png', '2.png', '3.png']

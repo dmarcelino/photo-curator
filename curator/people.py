@@ -64,6 +64,15 @@ def without_ignored(people, ignored):
             [person for person in people if is_ignored(person)])
 
 
+def best_first(people, scores):
+    """The same people, each with the faces of the best photos first, for {photo: its score}:
+    a higher one is better. Faces of photos with equal scores, and behind them those of photos
+    without one, keep their order."""
+    def place(sample):
+        return (sample.photo not in scores, -scores.get(sample.photo, 0))
+    return [sorted(person, key=place) for person in people]
+
+
 def _merge(samples, alike):
     """Lists of positions in `samples`, in the order of their first one."""
     if not samples:

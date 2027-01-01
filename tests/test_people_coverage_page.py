@@ -264,10 +264,11 @@ def test_photos_that_only_cull_left_out(tmp_path, client, model):
 # --------------------------------------------------------------------- ignored people
 
 def ignore(client, *photos, ignored=True):
-    """Ignore everyone in the People view who is exactly in these photos, or no longer."""
+    """Ignore everyone in the People view who is exactly in these photos, or no longer. Their
+    faces are in the order of the ranking."""
     answer = client.get('/api/people').json
     ((*those,),) = [person for person in answer['people'] + answer['ignored']
-                    if tuple(f['name'] for f in person) == photos]
+                    if sorted(f['name'] for f in person) == sorted(photos)]
     response = client.post('/api/people/ignore', json={
         'faces': [{'path': f['path'], 'number': f['number']} for f in those], 'ignored': ignored})
     assert response.json == {'ok': True}

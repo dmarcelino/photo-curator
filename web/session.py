@@ -488,6 +488,16 @@ def ranking():
                 **suggestions([p['name'] for p in photos], settings)}
 
 
+def face_order():
+    """{name: its weighted score} for the photos of the folder that People shows, if that is the
+    ranked one: People shows the faces of the best photos first."""
+    s = state['rank']
+    if not _is_ranked(state['people']['place']):
+        return {}
+    weights = state['settings'].weights
+    return {x.filename: weighted_overall(x, weights) for x in s['scores'] + s['left_out']}
+
+
 def to_export(topn):
     """(the folder that was ranked, the paths of its TOP N, the crops to apply, and the brighter
     versions to apply)."""
