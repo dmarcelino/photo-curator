@@ -209,9 +209,11 @@ NOT_RUNNING = {'running': False, 'cancel': False, 'started_for': None, 'outcome'
 
 def _blank():
     """The fields that every step has. `settings` is the Settings that its results were made with,
-    and `src_folder` the folder that they are from. Both are None before the step has run."""
+    `src_folder` the name of the folder that they are from, as the request had it, and `place`
+    the folder itself: its realpath() when the step started, because a link can point to another
+    one later. All three are None before the step has run."""
     return {**NOT_RUNNING, 'progress': 0, 'status': 'Idle', 'photos': [], 'settings': None,
-            'src_folder': None}
+            'src_folder': None, 'place': None}
 
 
 def _range_of(step):
@@ -612,9 +614,11 @@ def empty(step, folder, settings, selected=None):
     new = {field: value for field, value in NEW_ENTRY[step]().items() if field not in NOT_RUNNING}
     if step != 'finish':                     # which has its photos from the ranking
         settings = replace(settings, **_range_for(step, folder, settings, selected))
-    new.update(src_folder=str(folder), settings=settings,
+    new.update(src_folder=str(folder), place=os.path.realpath(folder), settings=settings,
                status='Scanning…' if step == 'cull' else 'Preparing…')
-    if step in ('cull', 'dedup') and same_folder(state['rank']['src_folder'], folder):
+    # The name counts too: the page would show that ranking as the one of this folder.
+    if step in ('cull', 'dedup') and (state['rank']['src_folder'] == str(folder)
+                                      or same_folder(state['rank']['place'], folder)):
         state['rank']['replaced'] = True
     if step != 'rank':
         state[step].update(new)
@@ -791,7 +795,7 @@ def _unread(analysis):
 
 def _is_complete(step, folder):
     s = state[step]
-    return s['complete'] and same_folder(s['src_folder'], folder)
+    return s['complete'] and same_folder(s['place'], folder)
 
 
 def _changed_since_dedup(folder, settings):
@@ -847,7 +851,7 @@ def run_cull(folder, settings):
     emptied its entry before, and `settings` has the range of dates."""
     s, clock, last_shown = state['cull'], _Clock(), [0.0]
     with _ending('cull'):
-        _outdate_dedup(folder)
+        _outdate_dedup(s['place'])
         with open_store() as store:
             analysis = Analysis(store, folder, settings)
             if not _narrow(analysis, s):
@@ -914,7 +918,7 @@ def run_cull(folder, settings):
 def _outdate_dedup(folder):
     """Cull's keepers in this folder changed, so Rank must not use a Dedup that was based on the
     old ones. After a mark by hand, that can be a Dedup that is still running."""
-    if same_folder(state['dedup']['src_folder'], folder):
+    if same_folder(state['dedup']['place'], folder):
         state['dedup']['outdated'] = True
 
 
@@ -1174,6 +1178,11 @@ def ranked_folder():
     return s['src_folder'] if s['scores'] or s['left_out'] else None
 
 
+def _is_ranked(folder):
+    """Whether the TOP N is from this folder."""
+    return ranked_folder() is not None and same_folder(state['rank']['place'], folder)
+
+
 def only_scored():
     """For the page: how many of the photos that can be selected have a score, if Rank ended
     before it got to all of them."""
@@ -1302,7 +1311,8 @@ def run_rank(folder, settings, model=None):
                             analysis.photos, can_be_selected, marks, analysis.settings, names)}
                     # So that People shows the same.
                     state['people'].update(found=with_photos, ignored=ignored,
-                                           src_folder=str(folder), settings=settings)
+                                           src_folder=str(folder), place=s['place'],
+                                           settings=settings)
 
             gaps = ''
             if model:
@@ -1328,7 +1338,7 @@ def _not_searched(count, what):
 # --------------------------------------------------------------------------- #
 def finish_problem(folder, settings):
     """Why improvements can't be looked for in the photos of this folder now, or None."""
-    if not same_folder(ranked_folder(), folder):
+    if not _is_ranked(folder):
         return 'Rank this folder first'
     if not (settings.suggest_crops or settings.suggest_brighter):
         return 'Switch on what Photo Curator should look for'
@@ -1907,9 +1917,9 @@ def api_ranges():
     one is from. None is the selected one, which only the page knows."""
     folder, settings = request.args.get('folder', ''), state['settings']
     has_results = {'dedup': _is_complete('dedup', folder),
-                   'rank': same_folder(ranked_folder(), folder),
+                   'rank': _is_ranked(folder),
                    'people': bool(state['people']['found'])
-                   and same_folder(state['people']['src_folder'], folder)}
+                   and same_folder(state['people']['place'], folder)}
 
     def about(step):
         source = range_from(step, folder, settings)
@@ -2280,12 +2290,12 @@ def api_toggle_status():
             return jsonify({'error': str(e)}), 500
         now_kept = tier != 'blurry'
         known = state['rank']['people']
-        was_ranked = same_folder(state['rank']['src_folder'], s['src_folder'])
+        was_ranked = same_folder(state['rank']['place'], s['place'])
         if known and was_ranked:
             # People Coverage follows the marks at once, also before Rank runs again.
             known['left_out'] = known['left_out_with'](marks)
         if now_kept != photo['kept']:
-            _outdate_dedup(s['src_folder'])
+            _outdate_dedup(s['place'])
             if was_ranked:
                 state['rank']['cull_changed'] = True
         badge, bt = _badge_for(tier, False)

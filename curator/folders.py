@@ -100,7 +100,8 @@ def folder_problem(folder):
 
 def same_folder(a, b):
     """Whether two names are of the same folder: also with a separator at the end, through a link,
-    or in another case where the system ignores it. Names that are equal are not looked up. A
+    or in another case where the system ignores it. It looks where they point to now, so for a
+    folder of earlier, give its realpath() of then. Names that are equal are not looked up. A
     folder that is gone only has the one name, and no name is no folder."""
     if not a or not b:
         return False

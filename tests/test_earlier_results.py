@@ -187,6 +187,68 @@ def test_a_link_to_the_folder(three, tmp_path, client):
     assert ranked['folder'] == str(link)
 
 
+@pytest.fixture
+def moved_link(three, tmp_path, client):
+    """A link, and a function that lets it point to another folder. That has photos of the same
+    names as `three`, all of them sharp."""
+    other = tmp_path / 'other'
+    for seed, name in enumerate(('sharp.jpg', 'sharp too.jpg', 'blurry.jpg'), 4):
+        save(other / name, scene(seed))
+    link = link_to(tmp_path / 'link', three)
+
+    def move():
+        link.unlink()
+        return link_to(link, other)
+    return link, move, other
+
+
+ALL_THREE = ['blurry.jpg', 'sharp too.jpg', 'sharp.jpg']
+
+
+@pytest.mark.parametrize('by_link', [False, True], ids=['its own name', 'the link'])
+@pytest.mark.parametrize('steps', [['cull'], ['dedup'], ['cull', 'dedup']], ids=' '.join)
+def test_a_link_that_points_to_another_folder_since(three, client, moved_link, steps, by_link):
+    """A result is of the folder that the link pointed to when its step started."""
+    link, move, other = moved_link
+    for step in steps:
+        start(client, step, link)
+    move()
+    ranked = start(client, 'rank', link if by_link else other)
+    assert sorted(names(ranked)) == ALL_THREE
+    assert 'ranked 3 all photos' in ranked['status'] and 'Dedup again' not in ranked['status']
+
+
+def test_the_folder_that_a_link_pointed_to(three, client, moved_link):
+    """The results are still those of that folder, under its own name."""
+    link, move, other = moved_link
+    start(client, 'cull', link)
+    move()
+    assert sorted(names(start(client, 'rank', three))) == ['sharp too.jpg', 'sharp.jpg']
+
+
+def test_a_ranking_of_a_link_that_points_to_another_folder_since(three, client, moved_link, model):
+    link, move, other = moved_link
+    start(client, 'rank', link, suggest_brighter=True)
+    move()
+    refused = client.post('/api/run/finish', json={'folder': str(link)})
+    assert refused.status_code == 400 and refused.json['error'] == 'Rank this folder first'
+    # The page compares names, so it would show that ranking as the one of this Cull.
+    start(client, 'cull', link)
+    assert ranked_folder(client) is None
+
+
+def test_a_mark_after_a_link_points_to_another_folder(three, client, moved_link):
+    """A Cull of the other folder has nothing to do with the ranking."""
+    link, move, other = moved_link
+    for step in ('dedup', 'rank'):
+        start(client, step, link)
+    move()
+    start(client, 'cull', other)
+    mark(client, other / 'sharp.jpg', 'blurry')
+    assert not client.get('/api/progress/rank').json['cull_changed']
+    assert 'dedup survivors' in start(client, 'rank', three)['status']
+
+
 def test_another_case_of_the_folder(three, tmp_path, client):
     other = tmp_path / 'PHOTOS'
     if not other.is_dir():
