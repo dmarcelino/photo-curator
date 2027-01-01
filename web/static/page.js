@@ -91,14 +91,14 @@ function loadDates(){
   const outdated=()=>n!==dateRequest;
   const follow=()=>fetch('/api/progress/dates').then(r=>r.json()).then(d=>{
     if(outdated())return;
-    if(d.folder!==asked){dateTimer=setTimeout(ask,1000);return;}       // another tab has asked for its folder since
+    if(d.folder!==asked){dateTimer=setTimeout(read,1000);return;}       // another tab has asked for its folder since
     if(d.running){datesProgress=d;if(!hasDates())renderDates();dateTimer=setTimeout(()=>follow().catch(()=>{}),300);return;}
     const {start,end}=selectedRange();       // the same folder again keeps what was selected
     datesProgress=null;dates=d;dateStart=start||'';dateEnd=end||'';
     renderDates();showUsedDates();});
-  const ask=()=>fetch('/api/dates',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:asked})})
+  const read=()=>fetch('/api/dates',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:asked})})
     .then(r=>r.json()).then(d=>{if(!outdated()&&!d.error)return follow();}).catch(()=>{});
-  dateTimer=setTimeout(ask,400);
+  dateTimer=setTimeout(read,400);
 }
 function renderDates(){
   const box=document.getElementById('dateBox');if(!box)return;
