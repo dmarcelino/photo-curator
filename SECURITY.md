@@ -87,9 +87,10 @@ open. The data is not encrypted.
 
 The folder for thumbnails and previews is private in the same way: on macOS and
 Linux, the page lets only your user account open it, each time it starts, also if
-the folder exists already. If it can't, for example because another user of the
-computer has made a folder with that name, it leaves that one alone and says so in
-its log. It then uses a new private folder until it ends, `photocurator_thumbs_`
+the folder exists already. If the system removes the folder while the page runs,
+the page creates it again in the same way. If it can't make the folder private
+when it starts, for example because another user of the computer has made a folder
+with that name, it leaves that one alone and says so in its log. It then uses a new private folder until it ends, `photocurator_thumbs_`
 with random characters after it, and deletes that one when you quit. If it is
 killed or crashes, the folder stays until you or the system delete it. On Windows,
 the app doesn't change who can open the folder. There, the temporary folder is

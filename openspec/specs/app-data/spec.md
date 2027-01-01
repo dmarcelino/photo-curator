@@ -57,7 +57,7 @@ If the app can't write to its data folder, it SHALL say so and name the folder b
 - **THEN** the run doesn't start, and the message names the folder and the problem
 
 ### Requirement: Private cache folder
-When the page starts, the app SHALL make the folder for thumbnails and previews private to the current user, on systems that support this, also if the folder exists already.
+When the page starts, the app SHALL make the folder for thumbnails and previews private to the current user, on systems that support this, also if the folder exists already. When that folder is gone while the page runs, the app SHALL create it again in the same way as soon as it needs it.
 
 #### Scenario: New cache folder on macOS or Linux
 - **WHEN** the page starts and the cache folder doesn't exist
@@ -66,6 +66,14 @@ When the page starts, the app SHALL make the folder for thumbnails and previews 
 #### Scenario: Existing folder that others can open
 - **WHEN** the page starts and the cache folder exists from an earlier version, open to other users
 - **THEN** only the current user can open it afterwards, and the thumbnails in it are still used
+
+#### Scenario: The system removes the folder while the page runs
+- **WHEN** the page runs, the system cleans its temporary folder and removes the cache folder, and the page asks for a thumbnail, a preview or the thumbnail of a face
+- **THEN** the app creates the folder again, only the current user can open it, and the page gets the picture without a restart
+
+#### Scenario: The removed folder can't be private again
+- **WHEN** the cache folder is gone while the page runs, and it can't be created again as a folder of the current user
+- **THEN** the app says so in its log, and makes no thumbnail or preview for that request
 
 #### Scenario: Windows
 - **WHEN** the page starts on Windows

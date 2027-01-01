@@ -76,12 +76,23 @@ def test_the_same_answer_while_a_step_runs(client, app, request_body, threads, r
 
 
 @pytest.mark.parametrize('body', [['topn'], [], 'topn', 5, None], ids=repr)
-@pytest.mark.parametrize('route', ['/api/weights', '/api/run/cull', '/api/dates', '/api/export'])
+@pytest.mark.parametrize('route', ['/api/weights', '/api/run/cull', '/api/dates', '/api/export',
+                                   '/api/decision', '/api/toggle-status', '/api/people/ignore'])
 def test_a_body_that_is_no_object(client, app, route, body):
     before = session(app)
     response = client.post(route, data=json.dumps(body), content_type='application/json')
     assert response.status_code == 400
     assert response.json == {'error': 'The request must be a JSON object'}
+    assert session(app) == before
+
+
+@pytest.mark.parametrize('wrong', [['a.jpg'], {'a': 'b'}, 5, True], ids=repr)
+@pytest.mark.parametrize('route, name', [
+    ('/api/decision', 'path'), ('/api/toggle-status', 'path'), ('/api/export', 'profile')])
+def test_a_photo_or_a_profile_that_is_no_text(client, app, route, name, wrong):
+    before = session(app)
+    response = client.post(route, json={name: wrong})
+    assert response.status_code == 400 and response.json['error']
     assert session(app) == before
 
 

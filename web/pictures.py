@@ -5,6 +5,8 @@ runs."""
 import hashlib
 import logging
 import os
+import threading
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -32,7 +34,9 @@ def _thumb_cache_path(image_path):
 
 def _write_whole(out, write):
     """Let `write` make a file, and only then give it its name, so that no other request gets
-    half of it."""
+    half of it. The system can have removed the cache folder since the page started."""
+    if not out.parent.is_dir() and not paths.restore_cache_folder():
+        raise FileNotFoundError(f'The folder {out.parent} is gone')
     part = out.with_name(f'{out.stem}_{uuid.uuid4().hex}.part')
     try:
         write(part)
@@ -41,10 +45,34 @@ def _write_whole(out, write):
         part.unlink(missing_ok=True)
 
 
+# The thumbnails that couldn't be made because the photo couldn't be read, with the time. The page
+# asks again for a small picture that didn't arrive, and can't tell why it didn't. Reading a damaged
+# photo again at once gives nothing new, and a RAW file takes long. A changed photo has another file
+# here, so it is read at once.
+AGAIN_AFTER = 60                             # seconds
+_unreadable, _unreadable_lock = {}, threading.Lock()
+
+
+def _was_unreadable(out):
+    with _unreadable_lock:
+        when = _unreadable.get(out)
+        return when is not None and time.monotonic() - when < AGAIN_AFTER
+
+
+def _remember_unreadable(out):
+    now = time.monotonic()
+    with _unreadable_lock:
+        for old in [o for o, when in _unreadable.items() if now - when >= AGAIN_AFTER]:
+            del _unreadable[old]
+        _unreadable[out] = now
+
+
 def make_thumb_file(image_path, size=300):
     out = _thumb_cache_path(image_path)
     if out.exists():
         return out
+    if _was_unreadable(out):
+        return None
     try:
         img = open_image_pil(image_path)   # RAW-aware (uses embedded preview)
         img.draft('RGB', (size * 2, size * 2))
@@ -53,6 +81,11 @@ def make_thumb_file(image_path, size=300):
         img = ImageOps.exif_transpose(img)
         img = img.convert('RGB')
         img.thumbnail((size, size), Image.Resampling.BILINEAR)
+    except Exception as e:
+        logger.warning(f"thumb fail {image_path}: {e}")
+        _remember_unreadable(out)
+        return None
+    try:                                     # not remembered: the next time, there can be room
         _write_whole(out, lambda part: img.save(part, format='JPEG', quality=80))
         return out
     except Exception as e:
@@ -95,8 +128,10 @@ def _face_file(photo, those, number, size):
         bgr = images.imread_bgr(path, reduced=False)
         if bgr is None:
             return None
-        # Not with its parents: a cache folder that is gone was removed when the app ended, or by
-        # the system, and a new one would not be private.
+        # Not with its parents: only restore_cache_folder() makes a cache folder that is gone,
+        # so that it is private, and not one that was removed because the app ends.
+        if not paths.cache_folder().is_dir():
+            paths.restore_cache_folder()
         paths.face_folder().mkdir(mode=0o700, exist_ok=True)
         for n, face in enumerate(those):
             left, top, side = _around(face.box, bgr.shape[1], bgr.shape[0])

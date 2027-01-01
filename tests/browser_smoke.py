@@ -1,4 +1,4 @@
-"""The page in a real browser: ten scenarios in Chromium, which run the page's script.
+"""The page in a real browser: scenarios in Chromium, which run the page's script.
 
 Not part of the normal tests. pytest only collects files named test_… by itself, so this one has
 to be named. It needs Python 3.10 or newer. Once, to install the browser:
@@ -25,6 +25,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from functools import partial
 from urllib.parse import urlsplit
@@ -37,9 +38,11 @@ from playwright.sync_api import TimeoutError as TookTooLong
 from playwright.sync_api import expect, sync_playwright
 
 SECONDS = 30                                 # for each thing to happen. Nothing takes that long
+ANSWER_LIMIT = 10                            # seconds, as in the page's script
 FAILURE = 'This failure was made by the test'
 NO_ANSWER = 'net::ERR_FAILED'                # what the browser says after route.abort()
 CUT_OFF = 'net::ERR_ABORTED'                 # and if the page or a reload ends a request
+SMALL_PICTURE = re.compile(r'/api/thumb\?')
 ELSEWHERE = re.compile(r'\w+://(?!127\.0\.0\.1[:/])')      # an address on another computer
 
 # A message disappears after some seconds. This remembers all of them.
@@ -60,11 +63,13 @@ def end_with_the_test():
     os._exit(1)
 
 
-def serve(folder, address, go_on, dedup_fails):
-    """What the process does. It sends its address once it accepts requests. The two events are
-    the switches of the test. They work where a step says what it is doing, which it does before
-    each photo: every step waits there until `go_on` is set, and Dedup fails there while
-    `dedup_fails` is set."""
+def serve(folder, address, go_on, dedup_fails, slow, stalls):
+    """What the process does. It sends its address once it accepts requests. The events are the
+    switches of the test. Two work where a step says what it is doing, which it does before each
+    photo: every step waits there until `go_on` is set, and Dedup fails there while `dedup_fails`
+    is set. The other two are about the answers to the progress of a step, which then come in
+    four parts: while `slow` is set, with a wait between them that is shorter than the page's
+    limit, but together longer. And while `stalls` is set, nothing comes after the first part."""
     threading.Thread(target=end_with_the_test, daemon=True).start()
     sys.stdout = sys.stderr = open(folder / 'app.log', 'w', buffering=1, encoding='utf-8')
     # NumPy's threads wait for each other when it is loaded. On a busy computer, that can take a
@@ -84,6 +89,25 @@ def serve(folder, address, go_on, dedup_fails):
             raise RuntimeError(FAILURE)
         go_on.wait()
     steps._say = say_and_obey
+    answer = app.app.wsgi_app
+
+    def in_parts(environ, start_response):
+        whole = answer(environ, start_response)
+        if '/api/progress/' not in environ['PATH_INFO'] or not (slow.is_set() or stalls.is_set()):
+            return whole
+
+        def parts():
+            content = b''.join(whole)
+            whole.close()
+            size = -(-len(content) // 4)
+            for begin in range(0, len(content), size):
+                if begin:
+                    time.sleep(ANSWER_LIMIT * 0.4)
+                    while stalls.is_set():
+                        time.sleep(0.1)
+                yield content[begin:begin + size]
+        return parts()
+    app.app.wsgi_app = in_parts
 
     server = make_server('127.0.0.1', app.PORT, app.app, threaded=True)
     address.send(f'http://127.0.0.1:{app.PORT}')
@@ -107,10 +131,11 @@ class App:
         (folder / 'app.log').touch()
         new = multiprocessing.get_context('spawn')           # nothing of this process gets in
         self._go_on, self.dedup_fails = new.Event(), new.Event()
+        self.slow, self.stalls = new.Event(), new.Event()
         self._go_on.set()
         self._address, its_end = new.Pipe(duplex=False)
         self._process = new.Process(target=serve, daemon=True, args=(
-            folder, its_end, self._go_on, self.dedup_fails))
+            folder, its_end, self._go_on, self.dedup_fails, self.slow, self.stalls))
         self._process.start()
         its_end.close()                      # so that recv() notices if the process ends
 
@@ -463,10 +488,13 @@ def test_from_the_settings_to_the_export(started):
         sent = [options for path, options in window.sent[already_sent:] if path == '/api/weights']
         assert {'suggest_brighter': True} in sent
         assert all(options in ({}, {'suggest_brighter': True}) for options in sent)
-        window.shows_step('rank')
+        # The page stays in the step that the user opened meanwhile, and shows the ranking there.
+        window.shows_step('finish')
         expect(page.locator('#folderInput')).to_have_value(str(app.photos))
         expect(page.locator('#gallery .photo-name')).to_have_text(left)
         expect(page.locator('#removedN')).to_have_text('1')
+        window.open_step('rank')
+        expect(page.locator('#gallery .photo-name')).to_have_text(left)
         expect(page.locator('#topn')).to_have_value('12')
         window.open_step('finish')
         expect(page.locator('#suggestCrops')).to_be_checked()
@@ -898,6 +926,73 @@ def test_changes_that_wait_or_fail(started):
         assert changes == [{'topn': 9, 'weights': {'color': 30}}]
 
 
+def test_a_small_picture_that_was_cut_off(started):
+    """The first download of every small picture fails. The page asks again, and shows them."""
+    with started() as app:
+        window, cut = app.open_window(), set()
+        page = window.page
+        window.expected.add(('/api/thumb', NO_ANSWER))
+
+        def once(route):
+            if 'again=' in route.request.url or route.request.url in cut:
+                return route.continue_()
+            cut.add(route.request.url)
+            route.abort()
+        page.route(SMALL_PICTURE, once)
+        window.start()
+        window.shows_progress('Done in')
+        window.shows_photos()
+        page.wait_for_function("""cut => {
+            const all = [...document.querySelectorAll('#gallery img.photo-img')];
+            const again = all.filter(im => im.src.includes('again=') && im.naturalWidth);
+            return cut && again.length === cut && all.every(im => !im.complete || im.naturalWidth);
+        }""", arg=len(cut))
+        assert cut
+        page.unroute(SMALL_PICTURE)
+
+        # The ranking keeps a picture that it got in this way, and doesn't ask for it once more.
+        window.open_step('rank')
+        window.start()
+        window.shows_progress('ranked')
+        window.shows_photos()
+        before = window.failures('/api/thumb')
+        page.fill('#topn', '5')
+        expect(page.locator('#gallery .photo-card')).to_have_count(5)
+        assert window.failures('/api/thumb') == before
+
+
+def test_a_tier_that_is_saved_after_another_step_was_opened(started):
+    """The answer comes when the page shows the ranking. That stays, and Cull has the tier."""
+    with started() as app:
+        window = app.open_window()
+        page, badge = window.page, window.page.locator('#gallery .badge-tier').first
+        window.start()
+        window.shows_progress('Done in')
+        window.open_step('rank')
+        window.start()
+        window.shows_progress('ranked')
+        window.shows_photos()
+        ranked = window.names()
+        window.open_step('cull')
+        window.shows_photos()
+        tier, held = badge.get_attribute('data-tier'), []
+        page.route('**/api/toggle-status', held.append)
+        with page.expect_request('**/api/toggle-status'):
+            badge.click()
+        window.open_step('rank')
+        expect(page.locator('#gallery .photo-name')).to_have_text(ranked)
+        with page.expect_event('requestfinished', lambda r: '/toggle-status' in r.url):
+            held[0].continue_()
+        page.wait_for_timeout(500)           # the page has used the answer by then
+        expect(badge).to_have_count(0)
+        expect(page.locator('#gallery .rank-num')).to_have_count(len(ranked))
+        assert window.names() == ranked
+        page.unroute('**/api/toggle-status')
+        window.open_step('cull')
+        expect(badge).to_have_attribute(
+            'data-tier', {'sharp': 'soft', 'soft': 'blurry', 'blurry': 'sharp'}[tier])
+
+
 def test_god_mode_stops_after_a_failure(started):
     with started() as app:
         window = app.open_window()
@@ -1000,6 +1095,64 @@ def test_a_start_that_gets_no_answer(started):
         window.shows_progress('Stopped')
         window.is_ready()
 
+        # The answer is lost without a Stop: the page sees that the step runs, and follows it.
+        app.hold()
+        with window.page.expect_request('**/api/run/cull'):
+            window.start()
+        assert held[2].fetch().status == 200
+        with window.page.expect_request('**/api/progress/cull'):
+            held[2].abort()
+        window.shows_stop()
+        app.release()
+        window.shows_progress('Done in')
+        window.shows_photos()
+        window.is_ready()
+        assert window.page.evaluate('allMessages').count(
+            "Cull couldn't be started. Is Photo Curator still running?") == 1      # the first start
+
+
+def test_a_stop_that_does_not_reach_the_app(started):
+    """The step goes on, so the page says so and the button can stop it again."""
+    with started() as app:
+        window = app.open_window()
+        page = window.page
+        app.hold()
+        window.start()
+        window.shows_progress('Culling')
+        window.expected = {('/api/stop/cull', NO_ANSWER)}
+        page.route('**/api/stop/cull', lambda route: route.abort(), times=1)
+        page.click('#startBtn')
+        window.says("Cull couldn't be stopped. Is Photo Curator still running?")
+        window.shows_stop()
+        expect(page.locator('#startBtn')).to_be_enabled()
+        window.shows_progress('Culling')
+
+        with page.expect_response('**/api/stop/cull'):
+            page.click('#startBtn')
+        app.release()
+        window.shows_progress('Stopped')
+        window.is_ready()
+        assert [path for path, _ in window.sent].count('/api/stop/cull') == 2
+
+        # The same for an export. The page follows it for as long as it has no answer about it.
+        window.run_god_mode()
+        button, held, released = page.locator('#exportBtn'), [], []
+        window.expected = {('/api/stop/export', NO_ANSWER), ('/api/progress/export', CUT_OFF)}
+        page.route('**/api/progress/export',
+                   lambda route: route.continue_() if released else held.append(route))
+        button.click()
+        expect(button).to_have_text('■ Stop export')
+        page.route('**/api/stop/export', lambda route: route.abort(), times=1)
+        button.click()
+        window.says("The export couldn't be stopped. Is Photo Curator still running?")
+        expect(button).to_have_text('■ Stop export')
+        expect(button).to_be_enabled()
+        released.append(True)
+        held.pop().continue_()
+        window.says('exported')
+        expect(button).to_contain_text('⬇ Export')
+        expect(button).to_be_enabled()
+
 
 def test_a_lost_connection_while_a_step_runs(started):
     with started() as app:
@@ -1033,3 +1186,47 @@ def test_a_lost_connection_while_a_step_runs(started):
         window.shows_progress('Done in')
         window.shows_photos()
         window.is_ready()
+
+
+def test_an_answer_that_arrives_slowly(started):
+    """A long answer over a slow connection takes longer than the limit, which is for each part of
+    it. So that is no lost connection. An answer that stops in the middle is a request that
+    failed."""
+    with started() as app:
+        window = app.open_window()
+        page = window.page
+        app.hold()
+        window.start()
+        window.shows_progress('Culling')
+
+        def next_answer():
+            """How many seconds the next answer about the progress took that arrived completely."""
+            with page.expect_event('requestfinished', lambda r: '/progress/cull' in r.url) as asked:
+                pass
+            return asked.value.timing['responseEnd'] / 1000
+
+        app.slow.set()
+        took = next_answer()
+        if took < ANSWER_LIMIT:              # that one was on its way already
+            took = next_answer()
+        assert took > ANSWER_LIMIT
+        app.slow.clear()
+        for _ in range(2):                   # so the page has used the slow answer
+            next_answer()
+        window.shows_progress('Culling')
+        window.shows_stop()
+
+        window.expected = {('/api/progress/cull', CUT_OFF)}
+        with page.expect_event('requestfailed', lambda r: '/progress/cull' in r.url):
+            app.stalls.set()
+        app.stalls.clear()
+        for _ in range(2):
+            next_answer()
+        window.shows_progress('Culling')
+        window.shows_stop()
+        assert page.evaluate('allMessages') == []
+        app.release()
+        window.shows_progress('Done in')
+        window.shows_photos()
+        window.is_ready()
+

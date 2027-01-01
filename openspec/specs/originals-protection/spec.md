@@ -51,6 +51,10 @@ The app SHALL remember the tiers that the user set by hand and apply them in eve
 - **WHEN** the user marks photos, restarts the app and runs Cull on the same folder
 - **THEN** the marks are applied
 
+#### Scenario: Another step is opened before the mark is saved
+- **WHEN** the user changes a tier in Cull and opens Rank before the app has answered
+- **THEN** Rank shows the ranking and no photos of Cull, and Cull shows the new tier when the user opens it again
+
 #### Scenario: Photo replaced by another
 - **WHEN** a marked photo is replaced by a different file with the same name
 - **THEN** the new photo gets its measured tier

@@ -237,7 +237,7 @@ A step that the page starts SHALL run with the settings that the user set on the
 - **THEN** the command uses its default, because it takes its settings only from its options
 
 ### Requirement: A start or a connection that fails
-When the page gets no usable answer to a start, because the app answered with an error that is not a refusal or the connection failed, it SHALL say that the step couldn't be started, and SHALL go back to what it shows after a refusal, with the Start button. When it can't get the progress of the step it follows three times in a row, it SHALL say that the connection was lost, stop asking, and show the Start button. The page SHALL NOT claim results that it didn't get.
+When the page gets no usable answer to a start, because the app answered with an error that is not a refusal or the connection failed, it SHALL say that the step couldn't be started, and SHALL go back to what it shows after a refusal, with the Start button. Before that, if the connection failed, it SHALL ask the app what runs, and SHALL follow the step if the app runs it for that folder: the app can have taken a start whose answer was lost. When it can't get the progress of the step it follows three times in a row, it SHALL say that the connection was lost, stop asking, and show the Start button. A small picture in a list whose download fails SHALL be asked for again, up to three times. The app SHALL NOT read a photo again for a small picture within a minute after it couldn't read it, unless the file has changed since. The page SHALL NOT claim results that it didn't get.
 
 #### Scenario: The app answers a start with an error
 - **WHEN** the user presses Start, and the app answers with HTTP 500 and no reason that the page can read
@@ -249,13 +249,30 @@ When the page gets no usable answer to a start, because the app answered with an
 - **THEN** the page says that the step couldn't be started and asks whether Photo Curator is still running, and the button says Start
 - **AND** Rank and Finish, which get their photos from the app, stay empty until it answers again
 
+#### Scenario: The answer to a start is lost
+- **WHEN** the user presses Start, the app takes the start, and its answer doesn't reach the page
+- **THEN** the page asks the app what runs, follows the step to its end, and doesn't say that it couldn't be started
+
+#### Scenario: The step has ended before the page asks
+- **WHEN** the answer to a start is lost, and the step has ended when the page asks the app what runs
+- **THEN** the page says that the step couldn't be started, and the button says Start
+
+#### Scenario: A small picture is cut off
+- **WHEN** the download of a small picture in a list of photos or faces fails
+- **THEN** the page asks for it again, up to three times with a longer wait each time, and shows it once it arrives
+
+#### Scenario: A small picture of a photo that can't be read
+- **WHEN** the page asks four times within a minute for the small picture of a damaged photo
+- **THEN** the app reads the photo once, and answers the other three requests without reading it again
+- **AND** it reads the photo again after a minute, or at once if the file was changed
+
 #### Scenario: Connection lost during a step
 - **WHEN** the page follows a running step, and the app is closed
 - **THEN** after three attempts, the second one a second after the first and the third two seconds later, the page says that the connection was lost, and the button says Start
 - **AND** the page doesn't show the step as finished
 
 #### Scenario: The app doesn't answer in time
-- **WHEN** the page follows a running step, and three answers in a row take longer than about 10 seconds each
+- **WHEN** the page follows a running step, and for three requests in a row nothing of the answer arrives for about 10 seconds
 - **THEN** the page says that the connection was lost, and the button says Start
 
 #### Scenario: One request fails
@@ -338,7 +355,11 @@ Once Cull or Dedup was started again for the folder of the last ranking, the app
 - **THEN** the ranked folder is still that folder
 
 ### Requirement: A loaded page shows what the app holds
-When the page is loaded, it SHALL choose the folder that the app holds, and SHALL show the app's settings in its controls and use them. If a step runs, it SHALL open that step with its progress and its Stop button. If none runs and the chosen folder is ranked, it SHALL open Rank with the last ranking, without the photos that the user removed. Otherwise it SHALL open Cull. Loading the page SHALL NOT change the settings, the ranking or the removed photos.
+When the page is loaded, it SHALL choose the folder that the app holds, and SHALL show the app's settings in its controls and use them. If a step runs, it SHALL open that step with its progress and its Stop button. If none runs and the chosen folder is ranked, it SHALL open Rank with the last ranking, without the photos that the user removed. Otherwise it SHALL open Cull. If the user has opened a step before the page knows what the app holds, and no step runs, the page SHALL stay in that step, and SHALL show the last ranking there if it is Rank or Finish. Loading the page SHALL NOT change the settings, the ranking or the removed photos.
+
+#### Scenario: A step is opened while the page loads
+- **WHEN** a folder is ranked, the user reloads the page and opens Finish before the app has answered
+- **THEN** the page stays in Finish and shows the last ranking there, and doesn't open Rank
 
 #### Scenario: Reload when nothing runs
 - **WHEN** the user chose a folder with Browse, set TOP N to 20 and switched People Coverage on, and reloads the page
@@ -444,10 +465,18 @@ Before the page has taken the app's options, it SHALL send none. An action that 
 - **THEN** none of this applies, because the command takes its settings only from its options
 
 ### Requirement: A time limit for the page's requests
-The page SHALL count an answer that takes longer than about 10 seconds as a request that failed: for the progress of a step, an export and a download, for a change that it saves, and for what God Mode asks before its first step. It SHALL NOT limit the start of a step, which can wait for a model, nor the dialogs that choose a folder, nor the deletion of face data.
+The page SHALL count a request as one that failed when nothing of its answer arrives for about 10 seconds, neither its start nor, after that, a further part of it: for the progress of a step, an export and a download, for a change that it saves, and for what God Mode asks before its first step. An answer that keeps arriving SHALL NOT count as failed, however long it takes as a whole. The page SHALL NOT limit the start of a step, which can wait for a model, nor the dialogs that choose a folder, nor the deletion of face data.
 
 #### Scenario: The app takes too long
 - **WHEN** the page follows a step, and an answer about its progress doesn't arrive within about 10 seconds
+- **THEN** the page counts it as a request that failed, and asks again
+
+#### Scenario: A long answer over a slow connection
+- **WHEN** the page follows Cull for a folder with thousands of photos, and the answer with their list takes 14 seconds to arrive, without a pause of 10 seconds
+- **THEN** the page takes the answer, shows the progress and the photos, and doesn't say that the connection was lost
+
+#### Scenario: An answer that stops
+- **WHEN** the page follows a step, and an answer about its progress begins and then nothing more of it arrives for about 10 seconds
 - **THEN** the page counts it as a request that failed, and asks again
 
 #### Scenario: A start that waits for a model
@@ -526,6 +555,22 @@ When the user presses Stop before the app has answered the start of a step, the 
 #### Scenario: God Mode
 - **WHEN** the user stops God Mode before the app has answered the start of its first step
 - **THEN** that step ends as `stopped`, and God Mode starts no further step
+
+### Requirement: A Stop that doesn't reach the app
+When the page gets no answer to a request to stop a step or an export, because the connection failed or nothing arrived for about 10 seconds, it SHALL say that it couldn't be stopped, and SHALL show the Stop button again, so that the user can press it once more. It SHALL NOT go on showing that it is stopping.
+
+#### Scenario: Stop of a step fails
+- **WHEN** Cull runs, the user presses Stop, and the request doesn't reach the app
+- **THEN** the page says that Cull couldn't be stopped, the button says Stop again and can be pressed, and the progress of Cull goes on
+- **AND** a second press stops Cull
+
+#### Scenario: Stop of an export fails
+- **WHEN** an export runs, the user presses "Stop export", and the request doesn't reach the app
+- **THEN** the page says that the export couldn't be stopped, and the button says "Stop export" again and can be pressed
+
+#### Scenario: Command line
+- **WHEN** `python -m curator run` processes a folder
+- **THEN** none of this applies, because the command sends no requests
 
 ### Requirement: A photo folder that can't be used is refused
 The app SHALL refuse to start a step, and to read the dates, if the request names no folder or a folder that doesn't exist. The answer SHALL be HTTP 400 with a reason as JSON. Nothing that the app holds SHALL change, and the folder SHALL NOT be added to the recent folders.

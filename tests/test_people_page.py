@@ -231,10 +231,23 @@ def test_thumbnails(folder, client, app, model, monkeypatch):
         assert paths.face_folder().stat().st_mode & 0o777 == 0o700
 
 
-def test_a_cache_folder_that_is_gone_does_not_come_back(folder, client, model):
-    """It was removed because the app ends. A new one would stay, and others could open it."""
+def test_a_cache_folder_that_the_system_removed_comes_back(folder, client, model):
+    """As private as before: the page goes on for days, and the system cleans its temporary
+    folder meanwhile."""
     run(client, folder)
     thumb = client.get('/api/people').json['people'][0][0]['thumb']
+    paths.cache_folder().rmdir()
+    thumbnail(client, thumb)
+    if os.name != 'nt':
+        for place in paths.cache_folder(), paths.face_folder():
+            assert place.stat().st_mode & 0o777 == 0o700
+
+
+def test_the_cache_folder_of_this_run_does_not_come_back(folder, client, model, monkeypatch):
+    """It was removed because the app ends. A new one would stay."""
+    run(client, folder)
+    thumb = client.get('/api/people').json['people'][0][0]['thumb']
+    monkeypatch.setattr(paths, '_instead', paths.cache_folder())
     paths.cache_folder().rmdir()
     assert client.get(thumb).status_code == 404 and not paths.cache_folder().exists()
 

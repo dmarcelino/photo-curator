@@ -6,19 +6,27 @@ function toast(msg,type){
 }
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 /* ---- asking the app ---- */
-const ANSWER_LIMIT=10000;                  // milliseconds, for an answer that is complete
+const ANSWER_LIMIT=10000;                  // milliseconds, for the start of an answer and for each further part
 const NOT_SAVED="This couldn't be saved. Is Photo Curator still running?";
 const LOST='The connection to Photo Curator was lost. Is it still running?';
 /* Sends a request: a POST if there is a `body`, which is null for one without content. Resolves to
    the HTTP `status` and the answer `d`, also if the app refuses something, and never fails: no
-   connection, an answer that is not JSON, or none within the `limit` is the status 0 and the error
-   `failure`. Without a limit, where the user or a model decides how long it takes. After going back to
-   the page, a browser would take old answers from its cache. */
+   connection, an answer that is not JSON, or nothing of it within the `limit` is the status 0 and
+   the error `failure`. The limit begins again with each part that arrives: a long list over a slow
+   connection takes longer than the limit, and is no lost connection. Without a limit, where the
+   user or a model decides how long it takes. After going back to the page, a browser would take old
+   answers from its cache. */
 function ask(address,{body,limit=ANSWER_LIMIT,failure}={}){
-  const end=new AbortController(),timer=limit&&setTimeout(()=>end.abort(),limit);
+  const end=new AbortController();
+  let timer;
+  const wait=()=>{clearTimeout(timer);if(limit)timer=setTimeout(()=>end.abort(),limit);};
+  wait();
   return fetch(address,{cache:'no-store',signal:end.signal,...(body===undefined?{}:{method:'POST'}),
     ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
-    .then(r=>r.json().then(d=>({status:r.status,d})))
+    .then(async r=>{
+      const parts=[],from=r.body.getReader();
+      for(;;){const {done,value}=await from.read();if(done)break;parts.push(value);wait();}
+      return {status:r.status,d:JSON.parse(await new Blob(parts).text())};})
     .catch(()=>({status:0,d:{error:failure}})).finally(()=>clearTimeout(timer));
 }
 /* Asks again and again. `once` asks, as ask() does, and `each` gets the answer and returns whether to
@@ -510,9 +518,10 @@ function chooseFolder(f){
   else showUsedDates();
 }
 /* step tabs (blocked while a step is running) */
+let stepChosen=false;                      // whether the user has opened a step since the page was loaded
 document.querySelectorAll('.step').forEach(t=>t.onclick=()=>{
   if(isRunning){toast('Stop the current step first.','bad');return;}
-  activateStep(t.dataset.step);
+  stepChosen=true;activateStep(t.dataset.step);
 });
 renderSettings();
 
@@ -662,7 +671,7 @@ function startStep(step){
     failure:`${godMode?'God Mode stopped, because ':''}${stepName(step)} couldn't be started. Is Photo Curator still running?`,
     body:{folder,...selectedRange(),...chosenOptions()}})
     .then(async({status,d})=>{
-      if(!status&&stopWanted){               // the app can have taken the start all the same
+      if(!status){                           // the app can have taken the start all the same
         const held=await readState();
         if(held&&held.running===step&&held.running_folder===runFolder)d={};}
       if(status===409){                      // another step runs: follow it, with the app's options
@@ -722,12 +731,16 @@ async function canStart(){
   startBtn.disabled=godBtn.disabled=false;
   return has;
 }
-/* Before the app has taken a start, it would forget a Stop, or stop that step of another window. */
+/* Before the app has taken a start, it would forget a Stop, or stop that step of another window.
+   If the app doesn't get the Stop, the step goes on, and the button can stop it again. */
 function doStop(){
   if(!runningStep)return;
+  const step=runningStep;
   startBtn.textContent='Stopping…';startBtn.disabled=true;
   if(starting){stopWanted=true;return;}
-  fetch('/api/stop/'+runningStep,{method:'POST'}).finally(()=>{startBtn.disabled=false;});
+  ask('/api/stop/'+step,{body:null,failure:`${stepName(step)} couldn't be stopped. Is Photo Curator still running?`}).then(({d})=>{
+    startBtn.disabled=false;
+    if(d.error){toast(d.error,'bad');if(runningStep===step)setStartBtn(true);}});
 }
 startBtn.onclick=()=>{ isRunning?doStop():doStart(); };
 
@@ -1009,7 +1022,7 @@ function drawRank(items){
       const im=node.querySelector('.photo-img');
       [['crop',CROP_LABEL(p)],['light',LIGHT_LABEL(p)]].forEach(([kind,text])=>{
         const b=node.querySelector('.badge.'+kind);b.textContent=text;b.hidden=!text;});
-      if(im.getAttribute('src')!==RANK_THUMB(p))im.src=RANK_THUMB(p);
+      if(askedFor(im)!==RANK_THUMB(p))im.src=RANK_THUMB(p);
       node.dataset.i=idx;delete existing[p.path];}
     else{const w=document.createElement('div');w.innerHTML=rankCard(p,idx);node=w.firstElementChild;}
     frag.appendChild(node);});
@@ -1257,9 +1270,11 @@ function drawCullStep(items){
 function cullSetTier(path,tier){
   return ask('/api/toggle-status',{body:{path,tier},failure:NOT_SAVED}).then(({d})=>{
     if(d.error){toast(d.error,'bad');return false;}
-    document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
-    const pp=photos.find(x=>x.path===path);
+    // The user can have opened another step since: then `photos` are those of that step.
+    const inCull=currentStep==='cull',pp=(inCull?photos:culled).find(x=>x.path===path);
     if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;}
+    if(!inCull)return true;
+    document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
     lastCullSig='';renderCullStep(photos);return true;});
 }
 
@@ -1404,6 +1419,16 @@ function loadPicture(im,url,done,tries=0){
       s.className=im.className;s.dataset.kind=im.dataset.kind||'';im.replaceWith(s);done(null);}};
   im.src=url+(tries?'&again='+Date.now():'');
 }
+/* The small pictures of a list are loaded by the markup. One that was cut off is asked for
+   again in the same way, up to three times. */
+const askedFor=im=>(im.getAttribute('src')||'').replace(/[?&]again=\d+$/,'');
+document.addEventListener('error',e=>{
+  const im=e.target;if(!(im instanceof HTMLImageElement)||im.onerror)return;
+  const url=askedFor(im);if(!url)return;
+  const tries=im.dataset.asked===url?+im.dataset.tries:0;if(tries>=3)return;
+  im.dataset.asked=url;im.dataset.tries=tries+1;
+  setTimeout(()=>{if(im.isConnected&&askedFor(im)===url)im.src=url+(url.includes('?')?'&':'?')+'again='+Date.now();},300*(tries+1));
+},true);
 /* Without its address, the browser stops loading a picture that nobody will see. */
 function stopPicture(im){im.onload=im.onerror=null;im.removeAttribute('src');}
 /* The whole photo, on its own. */
@@ -1659,7 +1684,9 @@ document.getElementById('exportBrowse').onclick=()=>ask('/api/browse-output',{bo
   .then(({d})=>{if(d.error)toast(d.error,'bad');if(d.folder){exportOutput.value=d.folder;showExportFolder();}});
 exportBtn.onclick=()=>{
   if(exporting){exportBtn.disabled=true;exportBtn.textContent='Stopping…';
-    fetch('/api/stop/export',{method:'POST'});return;}
+    ask('/api/stop/export',{body:null,failure:"The export couldn't be stopped. Is Photo Curator still running?"}).then(({d})=>{
+      if(d.error){toast(d.error,'bad');exportBtn.disabled=false;showExportControls();}});   // it goes on
+    return;}
   const profile=exportProfile.value, output=exportOutput.value.trim(), original_names=exportNames.checked;
   exportBtn.disabled=true;
   // First what was changed just now, so that the export has the photos on the page.
@@ -1714,4 +1741,5 @@ readOptions().then(held=>{
   if(held.running){
     if(held.running_folder!==folder)toast(`${stepName(held.running)} is running for another folder: ${held.running_folder}`);
     joinStep(held.running,held.running_folder,held);}
-  else if(isRanked())activateStep('rank');});
+  // The steps can be opened before the answer is here: then the page stays where the user went.
+  else if(isRanked()&&(!stepChosen||showsRanking(currentStep)))activateStep(stepChosen?currentStep:'rank');});

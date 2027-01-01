@@ -112,6 +112,50 @@ def test_a_folder_of_another_user(temp, tmp_path, monkeypatch, caplog, client, a
     assert snapshot(temp / NAME) == before
 
 
+# ------------------------------------------------- a folder that is gone while the page runs
+
+def ask_for_pictures(tmp_path, client, app, *routes):
+    """The status of each picture, which is made now."""
+    photo = save(tmp_path / 'photos' / 'a.png', scene(1))
+    app.state['folder'] = str(photo.parent)
+    return [client.get(route, query_string={'path': str(photo)}).status_code for route in routes]
+
+
+def test_the_system_removed_the_folder(temp, tmp_path, client, app, caplog, at_the_end):
+    """It comes back, as private as before, and the pictures work without a restart."""
+    paths.prepare_cache_folder()
+    (temp / NAME).rmdir()
+    assert ask_for_pictures(tmp_path, client, app, '/api/thumb', '/api/image') == [200, 200]
+    assert paths.cache_folder() == temp / NAME and len(list((temp / NAME).iterdir())) == 2
+    assert os.name == 'nt' or mode(temp / NAME) == 0o700
+    assert caplog.records == at_the_end == []
+
+
+@with_permissions
+def test_someone_else_took_the_place_of_the_removed_folder(temp, tmp_path, client, app,
+                                                           monkeypatch, caplog):
+    paths.prepare_cache_folder()
+    (temp / NAME).rmdir()
+    me, make = os.getuid(), Path.mkdir
+
+    def theirs_first(folder, *args, **options):        # between the look and the making
+        make(folder, *args, **options)
+        if folder == temp / NAME:
+            monkeypatch.setattr(os, 'getuid', lambda: me + 1)
+    monkeypatch.setattr(Path, 'mkdir', theirs_first)
+    assert ask_for_pictures(tmp_path, client, app, '/api/thumb') == [404]
+    assert list((temp / NAME).iterdir()) == []
+    assert 'belongs to another user' in caplog.text
+
+
+@with_permissions
+def test_the_new_folder_does_not_come_back(tmp_path, instead, client, app):
+    """It is gone because the app ends."""
+    instead.rmdir()
+    assert ask_for_pictures(tmp_path, client, app, '/api/thumb') == [404]
+    assert not instead.exists() and paths.cache_folder() == instead
+
+
 @pytest.mark.parametrize('folder', ['', None, 5, ['photos']])
 def test_no_folder_is_a_problem(folder):
     assert folder_problem(folder) == 'Say which folder'

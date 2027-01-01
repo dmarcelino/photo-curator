@@ -171,6 +171,27 @@ def test_rotation_is_applied_everywhere(tmp_path, client, app):
     assert bgr.shape[:2] == (400, 200) and is_orange(bgr[20, 100][::-1])
 
 
+def test_a_damaged_photo_is_not_read_again_at_once(tmp_path, client, app, monkeypatch, caplog):
+    """The page asks up to four times for a small picture that doesn't arrive."""
+    path, read, tried = tmp_path / 'broken.jpg', pictures.open_image_pil, []
+    path.write_bytes(b'not a photo')
+    app.state['folder'] = str(tmp_path)
+    monkeypatch.setattr(pictures, 'open_image_pil', lambda p: tried.append(p) or read(p))
+
+    def ask(times=4):
+        return [client.get('/api/thumb', query_string={'path': str(path), 'again': n}).status_code
+                for n in range(times)]
+    assert ask() == [404] * 4 and len(tried) == 1
+    assert len([r for r in caplog.records if 'thumb fail' in r.getMessage()]) == 1
+    # Later, it is read again, and a photo that was changed is read at once.
+    now = pictures.time.monotonic()
+    monkeypatch.setattr(pictures.time, 'monotonic', lambda: now + pictures.AGAIN_AFTER)
+    assert ask() == [404] * 4 and len(tried) == 2
+    save(path, scene(1))
+    os.utime(path, (1, 1))
+    assert ask() == [200] * 4 and len(tried) == 3
+
+
 def test_a_changed_photo_gets_a_new_thumbnail(tmp_path):
     path = save(tmp_path / 'a.jpg', scene(1))
     first = pictures.make_thumb_file(str(path))
