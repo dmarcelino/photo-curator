@@ -39,9 +39,9 @@ The code runs on Python 3.9.
 
 ## 4. Dedup's count (changing)
 
-- [ ] 4.1 Write the test first, in `tests/test_safety_and_errors.py`, next to `test_a_damaged_photo_is_named`: a folder with three photos that differ and a damaged `broken.jpg`, Dedup without a Cull: the status has "3 unique of 3 (100%) · 0 dupes" and "couldn't read 1 file: broken.jpg"; with two of the photos alike, "2 unique of 3 (67%) · 1 dupes"; a folder with only damaged photos gives "0 unique of 0 (0%) · 0 dupes" and names them, and doesn't fail. A second test: without a damaged photo the status is the same text as before, apart from the time. Verify that the first fails with "4 unique of 4"
-- [ ] 4.2 In `run_dedup`, make the two numbers of the final status as the design says (decision 4). Change nothing else: not `kept_paths`, not the cards, not `groups`, not the status of a stopped Dedup. Verify that 4.1 passes, with `tests/test_step_inputs.py` and `tests/test_safety_and_errors.py`, and that the Rank after such a Dedup still names `broken.jpg` (`test_a_damaged_photo_is_named` and the tests next to it pass unchanged)
-- [ ] 4.3 Commit
+- [x] 4.1 Write the test first, in `tests/test_safety_and_errors.py`, next to `test_a_damaged_photo_is_named`: a folder with three photos that differ and a damaged `broken.jpg`, Dedup without a Cull: the status has "3 unique of 3 (100%) · 0 dupes" and "couldn't read 1 file: broken.jpg"; with two of the photos alike, "2 unique of 3 (67%) · 1 dupes"; a folder with only damaged photos gives "0 unique of 0 (0%) · 0 dupes" and names them, and doesn't fail. A second test: without a damaged photo the status is the same text as before, apart from the time. Verify that the first fails with "4 unique of 4"
+- [x] 4.2 In `run_dedup`, make the two numbers of the final status as the design says (decision 4). Change nothing else: not `kept_paths`, not the cards, not `groups`, not the status of a stopped Dedup. Verify that 4.1 passes, with `tests/test_step_inputs.py` and `tests/test_safety_and_errors.py`, and that the Rank after such a Dedup still names `broken.jpg` (`test_a_damaged_photo_is_named` and the tests next to it pass unchanged)
+- [x] 4.3 Commit
 
 ## 5. The status of a step that something else ended (changing)
 

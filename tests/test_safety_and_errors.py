@@ -1,6 +1,7 @@
 """Requests that come at the worst moment or from another program, and photos that can't be
 read."""
 
+import re
 import threading
 
 import pytest
@@ -114,6 +115,30 @@ def test_a_damaged_photo_is_named(folder, client, step):
     status = start(client, step, folder)['status']
     assert status.startswith('Done')
     assert "couldn't read 1 file: broken.jpg" in status
+
+
+@pytest.mark.parametrize('seeds, damaged, counted', [
+    ((1, 2, 3), ['broken.jpg'], "3 unique of 3 (100%) · 0 dupes · couldn't read 1 file: broken.jpg"),
+    ((1, 1, 3), ['broken.jpg'], "2 unique of 3 (67%) · 1 dupes · couldn't read 1 file: broken.jpg"),
+    ((), ['x.jpg', 'y.jpg'], "0 unique of 0 (0%) · 0 dupes · couldn't read 2 files: x.jpg, y.jpg"),
+    ((1, 2, 3), [], '3 unique of 3 (100%) · 0 dupes'),
+    ((1, 1, 3), [], '2 unique of 3 (67%) · 1 dupes'),
+], ids=['one damaged', 'and two alike', 'only damaged', 'none damaged', 'none, and two alike'])
+def test_dedup_counts_only_what_it_could_read(tmp_path, client, seeds, damaged, counted):
+    folder = tmp_path / 'photos'
+    folder.mkdir()
+    for number, seed in enumerate(seeds):
+        photo = scene(seed)
+        photo.putpixel((0, 0), (number, 0, 0))         # no two files are the same
+        save(folder / f'{number}.jpg', photo)
+    damage(folder, *damaged)
+    progress = start(client, 'dedup', folder)
+    assert re.fullmatch(rf'Done in \d+s · {re.escape(counted)}', progress['status'])
+    # Only the sentence leaves them out: each still has a card and a group, and goes on to Rank.
+    assert set(damaged) <= set(names(progress))
+    assert progress['stats']['groups'] == len(set(seeds)) + len(damaged)
+    if damaged:
+        assert f': {", ".join(damaged)}' in start(client, 'rank', folder)['status']
 
 
 @pytest.mark.parametrize('step', ['dedup', 'rank'])

@@ -996,8 +996,11 @@ def run_dedup(folder, settings):
             s['grouping'] = analysis.groups     # Rank adds the photos that are left out
             s['complete'] = True   # full pass finished — survivors safe to chain
             s['progress'] = 100
-            _say(s, f"Done in {clock.elapsed()} · {len(kept)} unique of {len(names)} "
-                    f"({len(kept)/len(names)*100:.0f}%) · {len(names) - len(kept)} dupes"
+            # Like Cull, count only what could be measured. Rank gets the others too, and tries again.
+            of = len(set(names).difference(analysis.problems))
+            unique = len(set(analysis.best()).difference(analysis.problems))
+            _say(s, f"Done in {clock.elapsed()} · {unique} unique of {of} "
+                    f"({unique/max(of, 1)*100:.0f}%) · {of - unique} dupes"
                     f"{_unread(analysis)}{_changed(analysis)}")
 
 

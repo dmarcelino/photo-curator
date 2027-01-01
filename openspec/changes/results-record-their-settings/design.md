@@ -91,7 +91,7 @@ What `python -m curator run` does in the two cases: it selects the RAW file. Aft
 
 ### 4. Dedup's final status counts what it could measure
 
-In `run_dedup`, the last status is made from two numbers that leave out the photos of its list that are in `analysis.problems`: the total is the photos of the list without those, and the unique ones are `kept` without those. The dupes are the difference, and the percentage is of the new total, or 0 if the total is 0. A photo without values is always alone in its group, so leaving it out of both numbers leaves the dupes as they were. `_unread()` and `_changed()` name the photos after the numbers, as today.
+In `run_dedup`, the last status is made from two numbers that leave out the photos of its list that are in `analysis.problems`: the total is the photos of the list without those, and the unique ones are `kept` without those. The dupes are the difference, and the percentage is of the new total, or 0 if the total is 0. A photo without values is always alone in its group, so leaving it out of both numbers leaves the dupes as they were. The one exception is a photo that could be measured for its group, but not when Dedup looked at it more closely to tell it from a similar one: it is in `analysis.problems` and can be in a group with others. It is left out as well, because the status names it. `_unread()` and `_changed()` name the photos after the numbers, as today.
 
 All of `analysis.problems` is left out, also a photo that changed while it was measured: Cull's count has neither, and the status names both kinds. With no problem, the sentence is the same as today, character for character.
 
