@@ -1,4 +1,5 @@
-"""The cache folder: private to the user, and a new one if the usual one can't be."""
+"""The cache folder: private to the user, and a new one if the usual one can't be. And what a
+folder that the user names can be: a problem, or the same one as another."""
 
 import atexit
 import os
@@ -9,10 +10,10 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from helpers import save, scene, snapshot
+from helpers import link_to, save, scene, snapshot
 
 from curator import paths
-from curator.folders import delete_face_thumbnails, folder_problem
+from curator.folders import delete_face_thumbnails, folder_problem, same_folder
 
 ROOT = Path(__file__).resolve().parent.parent
 THE_REAL_ONE = paths.cache_folder            # before conftest.py puts another one in its place
@@ -120,6 +121,50 @@ def test_a_folder_that_does_not_exist_is_a_problem(tmp_path):
     (tmp_path / 'file').write_text('no folder')
     for folder in (str(tmp_path / 'missing'), str(tmp_path / 'file'), 'a\0b'):
         assert folder_problem(folder) == f'The photo folder does not exist: {folder}'
+
+
+def both_ways(a, b):
+    """same_folder(), which must not depend on which folder comes first."""
+    result = same_folder(a, b)
+    assert type(result) is bool and same_folder(b, a) is result
+    return result
+
+
+def test_the_same_folder_under_another_name(tmp_path):
+    folder = tmp_path / 'photos'
+    (folder / 'inner').mkdir(parents=True)
+    for other in (folder, str(folder), f'{folder}{os.sep}', folder / 'inner' / '..',
+                  os.path.join(tmp_path, '.', 'photos')):
+        assert both_ways(str(folder), other), other
+
+
+def test_a_link_to_a_folder_is_that_folder(tmp_path):
+    folder = tmp_path / 'photos'
+    folder.mkdir()
+    link = link_to(tmp_path / 'link', folder)
+    assert both_ways(str(folder), str(link)) and both_ways(f'{folder}{os.sep}', f'{link}{os.sep}')
+    assert not both_ways(str(tmp_path), str(link))
+
+
+def test_another_case_of_the_name(tmp_path):
+    """The same folder if the system finds it under that name, and otherwise another one, or none."""
+    folder, other = tmp_path / 'photos', tmp_path / 'PHOTOS'
+    folder.mkdir()
+    ignores_case = other.is_dir()
+    assert both_ways(str(folder), str(other)) is ignores_case
+    if not ignores_case:
+        other.mkdir()
+        assert not both_ways(str(folder), str(other))
+
+
+def test_other_folders(tmp_path):
+    for name in ('photos', 'photos 2'):
+        (tmp_path / name).mkdir()
+    folder, gone = str(tmp_path / 'photos'), str(tmp_path / 'gone')
+    for other in (str(tmp_path / 'photos 2'), str(tmp_path), gone, '', None, 'a\0b', '\ud800'):
+        assert not both_ways(folder, other), other
+    assert both_ways(gone, gone) and not both_ways(gone, str(tmp_path / 'gone too'))
+    assert not both_ways(None, None) and not both_ways('', '')
 
 
 @with_permissions

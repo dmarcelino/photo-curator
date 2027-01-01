@@ -98,6 +98,22 @@ def folder_problem(folder):
     return None
 
 
+def same_folder(a, b):
+    """Whether two names are of the same folder: also with a separator at the end, through a link,
+    or in another case where the system ignores it. Names that are equal are not looked up. A
+    folder that is gone only has the one name, and no name is no folder."""
+    if not a or not b:
+        return False
+    a, b = str(a), str(b)
+    if a == b:
+        return True
+    try:
+        # realpath() keeps the case of the name as it was typed, so the system has to compare too.
+        return os.path.realpath(a) == os.path.realpath(b) or os.path.samefile(a, b)
+    except (OSError, ValueError):            # one is gone, or no folder can have such a name
+        return False
+
+
 def delete_face_thumbnails():
     """Returns whether there were any. Raises an OSError, and deletes nothing, if the cache folder
     or the one in it for faces is a link or belongs to someone else: what is in there can be

@@ -133,6 +133,16 @@ def raw_photo(path):
     return Path(shutil.copyfile(RAW_SAMPLE, path))
 
 
+def link_to(link, folder):
+    """Make a link to a folder, or skip the test: Windows doesn't let everyone do it."""
+    import pytest                    # the demo and the smoke test of a bundle use this file without it
+    try:
+        link.symlink_to(folder, target_is_directory=True)
+    except OSError:
+        pytest.skip('this system does not allow creating symlinks')
+    return link
+
+
 def snapshot(folder):
     """{relative path: (modified, permissions, content)} of everything in the
     folder, hidden files and subfolders included, and of the folder itself."""

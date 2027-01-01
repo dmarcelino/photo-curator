@@ -105,7 +105,7 @@ One more branch in `_ending()`, after the one for `Exception`: it logs in the sa
 
 ### 6. One function says whether two names are the same folder
 
-`curator/folders.py` gets `same_folder(a, b)`. It is true if the two names are equal as text; or if `os.path.realpath()` of both is equal, which is the store's key and covers a separator at the end, `..` and links; or if `os.path.samefile()` says so, which covers another case where the system ignores it. It is false if one of them is empty or `None`, and if `samefile` can't look (`OSError`), for example because one of the folders is gone.
+`curator/folders.py` gets `same_folder(a, b)`. It is true if the two names are equal as text; or if `os.path.realpath()` of both is equal, which is the store's key and covers a separator at the end, `..` and links; or if `os.path.samefile()` says so, which covers another case where the system ignores it. It is false if one of them is empty or `None`, and if `samefile` can't look (`OSError`), for example because one of the folders is gone, or if no folder can have such a name (`ValueError`): `api_ranges` gets its folder unchecked.
 
 Every comparison of two folders in `photo_curator.py` uses it: `_is_complete()`, the line for `replaced` in `empty()`, `_outdate_dedup()`, `finish_problem()`, the two in `api_ranges`, and the one in `api_toggle_status` (whose local variable gets another name). Nothing is rewritten: `state['folder']`, `started_for` and `src_folder` keep the text of the request, and so do `running_folder`, `ranked_folder`, the `folder` of a ranking and of a 409, and the path of every photo. The script's comparisons of text go on working.
 

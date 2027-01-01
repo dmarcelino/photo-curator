@@ -51,9 +51,9 @@ The code runs on Python 3.9.
 
 ## 6. Whether two names are the same folder (adding; nothing calls it yet)
 
-- [ ] 6.1 Write the tests first, in `tests/test_paths.py`, next to those of `folder_problem`, for `folders.same_folder()` (design, decision 6): true for the same text, also of a folder that doesn't exist; true with a separator at the end, with `..` in the name, and for a link to the folder (skip the case if the system doesn't let the test make a link); true for another case of the name if the system finds the folder under it, and false there if it doesn't (decide in the test with `os.path.isdir()` of the other case); false for two folders, for a folder and a missing one, and for `None` or an empty name on either side. Verify that they fail because the name doesn't exist
-- [ ] 6.2 Add `same_folder()` to `curator/folders.py`. Verify that 6.1 passes, and that the levels in `tests/test_architecture.py` pass with no change: `folders` imports nothing new
-- [ ] 6.3 Commit. Verify that it touches only `curator/folders.py` and `tests/test_paths.py`
+- [x] 6.1 Write the tests first, in `tests/test_paths.py`, next to those of `folder_problem`, for `folders.same_folder()` (design, decision 6): true for the same text, also of a folder that doesn't exist; true with a separator at the end, with `..` in the name, and for a link to the folder (skip the case if the system doesn't let the test make a link); true for another case of the name if the system finds the folder under it, and false there if it doesn't (decide in the test with `os.path.isdir()` of the other case); false for two folders, for a folder and a missing one, and for `None` or an empty name on either side. Verify that they fail because the name doesn't exist
+- [x] 6.2 Add `same_folder()` to `curator/folders.py`. Verify that 6.1 passes, and that the levels in `tests/test_architecture.py` pass with no change: `folders` imports nothing new
+- [x] 6.3 Commit. Verify that it touches only `curator/folders.py`, `tests/test_paths.py` and `tests/helpers.py` (a function that makes a link or skips the test, for the tests of group 7 too)
 
 ## 7. The app compares folders, not names (changing)
 
