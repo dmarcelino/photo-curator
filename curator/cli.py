@@ -20,8 +20,8 @@ from .decide import WITHOUT_DATE, weighted_overall
 from .export import PROFILES, export_photos, output_problem
 from .folders import folder_problem
 from .models import IncludedError, ModelError
-from .pipeline import (DEFAULT_WEIGHTS, SETTINGS, Settings, defaults, file_type, limits_of,
-                       run)
+from .pipeline import (DEFAULT_WEIGHTS, FILE_TYPES, SETTINGS, Settings, defaults, file_type,
+                       limits_of, run)
 from .store import StoreError, damaged_files, delete_measured, notice, open_store
 from .workers import Stopped
 
@@ -76,8 +76,7 @@ def _file_type(text):
     value = file_type(text)
     if value:
         return value
-    raise argparse.ArgumentTypeError(
-        f'{printable(text)} is not all, raw, jpg, heic or a format such as ext:nef')
+    raise argparse.ArgumentTypeError(f'{printable(text)} is not {FILE_TYPES}')
 
 
 def _weight(text):
@@ -139,7 +138,7 @@ def _parser():
                    help='from which photos count as duplicates, from {} to {} '
                         '(default: %(default)s)'.format(*limits_of('similarity')))
     p.add_argument('--type', type=_file_type, default=default.type, metavar='TYPE',
-                   help='all, raw, jpg, heic or a format such as ext:nef (default: %(default)s)')
+                   help=f'{FILE_TYPES} (default: %(default)s)')
     p.add_argument('--pairs', choices=list(SETTINGS['pairs'].choices), default=default.pairs,
                    help='what to keep of a RAW+JPG pair (default: %(default)s)')
     p.add_argument('--weight', type=_weight, action='append', default=[], metavar='NAME=N',

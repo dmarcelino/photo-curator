@@ -102,6 +102,10 @@ def described():
     return result
 
 
+# For messages and the help of the command line.
+FILE_TYPES = 'all, raw, jpg, heic or a format such as ext:nef'
+
+
 def file_type(text):
     """A file type in the form that Settings has, such as `raw` or `ext:nef`, or None if there is
     no such one."""
@@ -137,7 +141,7 @@ def _checked(setting, value, held):
     if kind == 'file type':
         known = file_type(value) if isinstance(value, str) else None
         return (known, None) if known else (
-            None, f'{label} must be all, raw, jpg, heic or a format such as ext:nef')
+            None, f'{label} must be {FILE_TYPES}')
     low, high = limits_of(setting.name)
     if kind == 'number':
         return (float(value), None) if _is_number(value, low, high) else (
