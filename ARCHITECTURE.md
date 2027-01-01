@@ -100,9 +100,10 @@ A module imports only from lower levels, never from its own. The levels follow f
 
 | Level | Modules |
 |---|---|
-| 7 | `__main__` |
-| 6 | `cli` |
-| 5 | `pipeline` |
+| 8 | `__main__` |
+| 7 | `cli` |
+| 6 | `pipeline` |
+| 5 | `improvements` |
 | 4 | `coverage`, `faces`, `measure` |
 | 3 | `bodies`, `decide`, `dedup`, `export`, `store` |
 | 2 | `brighter`, `dates`, `folders`, `models`, `ranking` |

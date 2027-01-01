@@ -46,15 +46,14 @@ from itertools import islice
 from pathlib import Path
 from dataclasses import asdict, replace
 from functools import partial
-from typing import Callable, NamedTuple
 from urllib.parse import quote
 
 from flask import (Flask, render_template, request, jsonify, make_response, send_file,
                    abort)
 from PIL import Image, ImageOps
 
-from curator import (bodies, coverage, dates, decide, export, faces, folders, images, models,
-                     paths)
+from curator import (bodies, coverage, dates, decide, export, faces, folders, images,
+                     improvements, models, paths)
 from curator.brighter import a_little
 from curator.decide import weighted_overall
 from curator.export import PROFILES, dated_name, export_photos, output_problem, write_preview
@@ -234,6 +233,10 @@ def _no_search():
     {name: its Crops}, and the names of the photos that were searched for them, and the same for
     brighter versions, {name: its Brighter}. Each ranking gets a new one."""
     return {'suggested': {}, 'searched': set(), 'brighter': {}, 'brighter_searched': set()}
+
+
+# What _no_search() has for each kind of improvement, by its name.
+_SEARCH_OF = {'crops': ('suggested', 'searched'), 'brighter': ('brighter', 'brighter_searched')}
 
 
 # The complete entry of each step in `state`, as it is before the step has run. A new one each
@@ -1362,39 +1365,19 @@ def finish_problem(folder, settings):
     return None
 
 
-class _Kind(NamedTuple):
-    """A kind of improvement that Finish looks for."""
-    what: str
-    needs: Callable          # whether a photo with these faces has to be measured for it
-    step: tuple              # the name and version of that measurement
-    look_for: Callable       # with the faces, `suggested` and `watch`
-    suggested: dict
-    searched: set            # the names of the photos that were searched for it
-
-
-def run_finish(ranking, names, settings, finder, body_model=None):
-    """Look for improvements to suggest in the photos of the TOP N, with these `names`, of a
-    `ranking`, state['rank'] as it was when this was started. With the loaded model of
-    faces.FINDER: for crops if there is also that of bodies.CURRENT, and for brighter versions if
-    the settings say so.
+def run_finish(ranking, names, settings, *loaded):
+    """Look for the improvements that the settings ask for in the photos of the TOP N, with these
+    `names`, of a `ranking`, state['rank'] as it was when this was started. `loaded` are the
+    loaded models of improvements.entries_of() these kinds.
     Doesn't change which photos are selected."""
     s, search = state['finish'], ranking['search']
-    clock, found, light = _Clock(), {}, faces.FINDER
+    clock, found, kinds = _Clock(), {}, improvements.asked_for(settings)
+    loaded = dict(zip(improvements.entries_of(kinds), loaded))
     with _ending('finish'):
         with open_store() as store:
             analysis = Analysis(store, ranking['src_folder'], settings,
                                 photos={name: ranking['photos'][name] for name in names})
-            pace, kinds = _Pace(analysis.at_once), []
-            if settings.suggest_brighter:
-                kinds.append(_Kind(
-                    'brighter versions', analysis.can_be_brighter,
-                    (light.lightness_step, light.lightness_version), analysis.brighter,
-                    search['brighter'], search['brighter_searched']))
-            if body_model:
-                kinds.append(_Kind(
-                    'crops', analysis.can_be_cropped, (bodies.CURRENT.step, bodies.CURRENT.version),
-                    lambda *how: analysis.crops(bodies.CURRENT, body_model, *how),
-                    search['suggested'], search['searched']))
+            pace = _Pace(analysis.at_once)
 
             def watching(text, new, look, later):
                 """`new` are the names of the photos that this part has to measure, with one
@@ -1425,30 +1408,32 @@ def run_finish(ranking, names, settings, finder, body_model=None):
                 nonlocal counted, needed, known
                 for name in islice(found, counted, None):
                     for kind in kinds:
-                        if kind.needs(found[name]):
+                        if kind.needs(analysis, found[name]):
                             needed += 1
-                            known += len(analysis.not_measured([name], kind.step))
+                            known += len(analysis.not_measured([name], kind.measurement()))
                 counted = len(found)
                 each = needed / done if done else len(kinds)
                 return (known + each * (len(names) - done)) * _LATER_LOOK
 
-            analysis.where_faces_are(faces.FINDER, finder, found, watching(
+            analysis.where_faces_are(faces.FINDER, loaded[faces.FINDER], found, watching(
                 'looking for faces in', analysis.not_measured(names, *(
                     (entry.step, entry.version) for entry in (faces.CURRENT, faces.FINDER))),
                 1, other_parts))
-            new = [analysis.not_measured([name for name in found if kind.needs(found[name])],
-                                         kind.step) for kind in kinds]
+            new = [analysis.not_measured(
+                [name for name in found if kind.needs(analysis, found[name])],
+                kind.measurement()) for kind in kinds]
             no_faces, problems, gaps = analysis.problems, {}, ''
             for i, kind in enumerate(kinds):
                 # Whatever happens with one kind, the other goes on.
                 analysis.problems = dict(no_faces)
                 later = sum(map(len, new[i + 1:])) * _LATER_LOOK
-                kind.look_for(found, kind.suggested, watching(
+                suggested, searched = (search[field] for field in _SEARCH_OF[kind.name])
+                kind.look_for(analysis, loaded, found, suggested, watching(
                     f'looking for {kind.what} in', new[i], _LATER_LOOK,
                     lambda done, later=later: later))
                 for name in analysis.problems:   # an earlier search can have had more luck
-                    kind.suggested.pop(name, None)
-                kind.searched.update(names)
+                    suggested.pop(name, None)
+                searched.update(names)
                 problems.update(analysis.problems)
                 gaps += _not_searched(sum(reason != CHANGED for reason in
                                           analysis.problems.values()), kind.what)

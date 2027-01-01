@@ -26,9 +26,10 @@ CORE = {file.stem: file for file in (ROOT / 'curator').glob('*.py')}
 # The levels of `curator/`: a module imports only from lower ones. ARCHITECTURE.md has the same
 # table, for people.
 LEVELS = {
-    '__main__': 7,
-    'cli': 6,
-    'pipeline': 5,
+    '__main__': 8,
+    'cli': 7,
+    'pipeline': 6,
+    'improvements': 5,
     'coverage': 4, 'faces': 4, 'measure': 4,
     'bodies': 3, 'decide': 3, 'dedup': 3, 'export': 3, 'store': 3,
     'brighter': 2, 'dates': 2, 'folders': 2, 'models': 2, 'ranking': 2,
