@@ -45,9 +45,9 @@ The code runs on Python 3.9.
 
 ## 5. The status of a step that something else ended (changing)
 
-- [ ] 5.1 Write the test first: in `tests/test_start_and_end.py::test_a_step_that_ends_with_more_than_an_error`, which exists for every step, also expect that the status begins with "Error" and is "Error: SystemExit", and add a case in which what is raised has a text, which the status then has. The expectations it has stay. Verify that it fails for every step with the last progress text
-- [ ] 5.2 In `_ending()`, add the branch of the design, decision 5: log, set the status, raise again. Verify that 5.1 passes, and that `tests/test_start_and_end.py` and the rule in `tests/test_architecture.py` about who writes `running` pass
-- [ ] 5.3 Commit
+- [x] 5.1 Write the test first: in `tests/test_start_and_end.py::test_a_step_that_ends_with_more_than_an_error`, which exists for every step, also expect that the status begins with "Error" and is "Error: SystemExit", and add a case in which what is raised has a text, which the status then has. The expectations it has stay. Verify that it fails for every step with the last progress text
+- [x] 5.2 In `_ending()`, add the branch of the design, decision 5: log, set the status, raise again. Verify that 5.1 passes, and that `tests/test_start_and_end.py` and the rule in `tests/test_architecture.py` about who writes `running` pass
+- [x] 5.3 Commit
 
 ## 6. Whether two names are the same folder (adding; nothing calls it yet)
 

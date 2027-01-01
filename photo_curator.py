@@ -678,8 +678,9 @@ def _asked(step, folder, data):
 @contextmanager
 def _ending(step):
     """Around the work of a step: whatever ends it, it no longer runs afterwards, and `outcome`
-    says how it ended. An error gets into its status. After a Stop, the step has said itself how
-    far it got. A step that had nothing to do has finished, but that doesn't make it `complete`."""
+    says how it ended. Unless that is a Stop, what ended it gets into its status. After a Stop, the
+    step has said itself how far it got. A step that had nothing to do has finished, but that
+    doesn't make it `complete`."""
     s, outcome = state[step], 'failed'
     try:
         yield
@@ -689,6 +690,10 @@ def _ending(step):
     except Exception as e:
         logger.error(f"{step} failed: {e}", exc_info=True)
         s['status'] = f"Error: {e}"
+    except BaseException as e:               # such as SystemExit, which the thread still gets
+        logger.error(f"{step} ended: {e!r}", exc_info=True)
+        s['status'] = f"Error: {e}" if str(e) else f"Error: {type(e).__name__}"
+        raise
     finally:
         s['outcome'] = outcome               # first: who sees that it ended also sees how
         s['running'] = False

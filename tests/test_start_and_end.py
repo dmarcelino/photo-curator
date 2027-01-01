@@ -56,14 +56,19 @@ def test_a_field_says_that_a_step_failed(folder, client, fail, step):
     assert progress['outcome'] == 'failed'
 
 
+@pytest.mark.parametrize('ending, status', [
+    (SystemExit(), 'Error: SystemExit'),
+    (SystemExit('the computer shuts down'), 'Error: the computer shuts down'),
+], ids=['without a text', 'with a text'])
 @pytest.mark.parametrize('step', STEPS)
-def test_a_step_that_ends_with_more_than_an_error(folder, client, app, monkeypatch, step):
+def test_a_step_that_ends_with_more_than_an_error(folder, client, app, monkeypatch, step, ending,
+                                                  status):
     """What isn't an Exception goes on to the thread, but the step has ended too, and failed."""
     prepare(client, step, folder)
     run, seen = threading.Thread.run, []
 
     def broken(*args):
-        raise SystemExit
+        raise ending
 
     def note(thread):
         try:
@@ -76,6 +81,7 @@ def test_a_step_that_ends_with_more_than_an_error(folder, client, app, monkeypat
         assert post(client, step, folder).json == {'ok': True}
         wait_until(lambda: seen)
     assert (app.state[step]['running'], app.state[step]['outcome']) == (False, 'failed')
+    assert client.get(f'/api/progress/{step}').json['status'] == status
     assert start(client, step, folder)['outcome'] == 'finished'      # nothing blocks the next one
 
 
