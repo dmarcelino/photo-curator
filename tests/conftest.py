@@ -9,10 +9,9 @@ from fake_faces import BodyModel, ColourModel, body_entry, entry, finder_entry
 from page_helpers import wait_for_export
 from step_helpers import run_here
 
-import photo_curator
 from curator import (bodies, cli, crops, export as export_module, faces, models, paths,
                      workers)
-from web import session
+from web import app as web_app, session
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -45,7 +44,7 @@ def app(tmp_path_factory, monkeypatch):
     (private / 'Downloads').mkdir()
     monkeypatch.setattr(export_module, 'downloads_folder', lambda: private / 'Downloads')
     session.reset_state()
-    return photo_curator
+    return web_app
 
 
 @pytest.fixture

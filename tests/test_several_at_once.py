@@ -406,23 +406,23 @@ sys.exit(cli.main(['run', sys.argv[1]]))
 
 _CLOSED = _BUSY + '''
 import signal, socket
-import photo_curator
+from web.app import PORT, app
 signal.signal(signal.SIGINT, signal.default_int_handler)      # as in a terminal
 def happens():
     signal.raise_signal(signal.SIGINT)
 def cull():
-    client = photo_curator.app.test_client()
-    client.environ_base['HTTP_HOST'] = f'127.0.0.1:{photo_curator.PORT}'
+    client = app.test_client()
+    client.environ_base['HTTP_HOST'] = f'127.0.0.1:{PORT}'
     while True:                       # until the server answers
         try:
-            socket.create_connection(('127.0.0.1', photo_curator.PORT), 1).close()
+            socket.create_connection(('127.0.0.1', PORT), 1).close()
             break
         except OSError:
             time.sleep(0.05)
     assert client.post('/api/run/cull', json={'folder': sys.argv[1]}).json == {'ok': True}
 threading.Thread(target=cull, daemon=True).start()
 try:
-    photo_curator.app.run(host='127.0.0.1', port=photo_curator.PORT, threaded=True)
+    app.run(host='127.0.0.1', port=PORT, threaded=True)
 finally:
     print('closed', len(calls), flush=True)
 '''

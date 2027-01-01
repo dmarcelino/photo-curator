@@ -101,10 +101,10 @@ def main():
 
     os.environ['PHOTOCURATOR_DATA'] = args.data or tempfile.mkdtemp()
     sys.path.insert(0, str(args.app.resolve()))
-    import photo_curator as app
     try:
-        from web import session, steps
+        from web import app, session, steps
     except ImportError:              # an earlier version of the app
+        import photo_curator as app
         session = steps = app
     logging.disable(logging.INFO)
     cache = Path(tempfile.mkdtemp())

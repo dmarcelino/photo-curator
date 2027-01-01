@@ -10,10 +10,9 @@ from fake_faces import face_photo
 from helpers import blurred, raw_photo, save, scene, snapshot, the_entry, wait_until
 from page_helpers import names, start, wait_until_done
 
-import photo_curator
 from curator import cli, dates, images
 from curator.paths import data_folder
-from web import steps
+from web import session, steps
 
 ALL = {'start': None, 'end': None}
 LUNCH = {'start': None, 'end': '2024-06-01T15:10'}
@@ -59,7 +58,7 @@ def ranges(client, folder):
 def shown(client, step):
     """The photos that a step worked on."""
     if step == 'people':
-        return set(photo_curator.state['people']['found'])
+        return set(session.state['people']['found'])
     return {p['name'] for p in client.get(f'/api/progress/{step}').json['photos']}
 
 

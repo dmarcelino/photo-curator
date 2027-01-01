@@ -13,12 +13,11 @@ from page_helpers import (accept_crop as accept, choose, crop_marks as marks, go
                           names, photo, restart, start, wait_for_export)
 from PIL import Image
 
-import photo_curator as app
 from curator import bodies, cli, crops, faces, models, paths, store
 from curator.export import PROFILES, convert
 from curator.folders import list_images
 from curator.store import StoreError, open_store
-from web import pictures
+from web import app, pictures
 
 
 @pytest.fixture

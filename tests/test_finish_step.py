@@ -10,12 +10,11 @@ from helpers import save, scene
 from page_helpers import (choose, crop_marks as marks, names, photo, start, up_to_rank,
                           wait_until_done)
 
-import photo_curator as app
 from curator import bodies, faces, images, models
 from curator.measure import CHANGED
 from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings
 from curator.store import open_store
-from web import session, steps as web_steps, system
+from web import app, session, steps as web_steps, system
 
 
 @pytest.fixture

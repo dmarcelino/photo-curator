@@ -41,6 +41,7 @@ LEVELS = {
 # What each module of `web/` may import from the others.
 WEB_IMPORTS = {
     '__init__': (),
+    'app': ('pictures', 'session', 'steps', 'system'),
     'pictures': (),
     'session': ('pictures',),
     'steps': ('pictures', 'session', 'system'),
@@ -151,7 +152,7 @@ def listed(names):
 def test_only_models_uses_the_network():
     packages = [file.parent for file in ROOT.glob('*/__init__.py')]
     files = [*ROOT.glob('*.py'), *(file for package in packages for file in package.rglob('*.py'))]
-    expected = {ROOT / 'photo_curator.py', ROOT / 'web' / '__init__.py',
+    expected = {ROOT / 'photo_curator.py', ROOT / 'web' / 'app.py',
                 ROOT / 'curator' / 'models.py'}
     assert expected <= set(files), (
         f'Not found: {listed(str(file.relative_to(ROOT)) for file in expected - set(files))}. '
@@ -197,9 +198,9 @@ def test_only_one_function_starts_steps():
         f'{listed(wrong)} starts a thread. In the page, only {listed(STARTS_THREADS)} may do that. '
         f'A step is started by {STARTS_STEPS}(), for all steps in the same way: it refuses a second '
         'one, keeps a Stop that comes early, and the step ends in _ending(). Add the step to '
-        'NEW_ENTRY and to _asked(), and let the route call it. Only for something that runs next '
-        'to any step, as an export does, add its function to STARTS_THREADS in '
-        'tests/test_architecture.py.')
+        'NEW_ENTRY in web/session.py and to _asked() in web/steps.py, and let the route call it. '
+        'Only for something that runs next to any step, as an export does, add its function to '
+        'STARTS_THREADS in tests/test_architecture.py.')
     assert starting == STARTS_THREADS, (
         f'{listed(STARTS_THREADS - starting)} no longer starts a thread. If it was renamed or '
         'removed, correct STARTS_THREADS in tests/test_architecture.py.')
@@ -302,9 +303,13 @@ def test_function_names_are_unique_in_the_page():
 
 
 def test_nothing_imports_the_start_file():
-    files = [*WEB.values(), *CORE.values()]
+    # Also a program in a text, which some tests start.
+    in_text = re.compile(r'^\s*(?:import|from) photo_curator\b', re.M)
+    files = [*WEB.values(), *CORE.values(), *(ROOT / 'tests').glob('*.py')]
     wrong = {file.relative_to(ROOT).as_posix() for file in files
-             if any(is_part_of(name, ['photo_curator']) for name in imports(file))}
+             if any(is_part_of(name, ['photo_curator']) for name in imports(file))
+             or in_text.search(file.read_text(encoding='utf-8'))}
+    wrong -= {'tests/benchmark.py'}          # which also measures versions that had it all there
     assert not wrong, (
         f'{listed(wrong)} imports photo_curator.py, which only starts the app. Import the module '
         'that has what is needed.')
@@ -320,7 +325,7 @@ def test_the_core_imports_neither_flask_nor_the_page(module):
     assert not wrong, (
         f'curator/{module}.py imports {listed(wrong)}. The command line shares curator/, so it '
         'must work without Flask and the page. Pass what is needed as an argument, or move the '
-        'code that needs a request to photo_curator.py, which may import curator.')
+        'code that needs a request to web/app.py, which may import curator.')
 
 
 def test_every_module_has_a_level():
@@ -442,7 +447,7 @@ class Page(HTMLParser):
         assert response.status_code == 200, f'The page refers to {address}, which is missing.'
         assert response.content_type == f'{kind}; charset=utf-8', (
             f'The app serves {address} as {response.content_type}, not as {kind}, so the browser '
-            'can refuse it. photo_curator.py sets the types with mimetypes.add_type().')
+            'can refuse it. web/app.py sets the types with mimetypes.add_type().')
         # A checkout on Windows can have other line endings.
         return response.get_data(as_text=True).replace('\r\n', '\n')
 

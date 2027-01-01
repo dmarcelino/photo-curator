@@ -13,9 +13,9 @@ from page_helpers import (accept_crop, brighter_marks as marks, choose, crop_mar
                           photo, restart, start, up_to_rank, wait_for_export)
 from PIL import Image
 
-import photo_curator as app
 from curator import bodies, brighter, cli, faces, models, store
 from curator.store import StoreError, open_store
+from web import app
 
 
 @pytest.fixture

@@ -66,9 +66,8 @@ def prepare(private):
 
     import fake_faces
 
-    import photo_curator
     from curator import bodies, crops, export, faces, models, paths
-    from web import system
+    from web import app, system
     paths.cache_folder = lambda: cache
     export.downloads_folder = lambda: downloads
     system.detect_sd_cards = lambda: []      # the user's own photos
@@ -83,7 +82,7 @@ def prepare(private):
     models.is_installed = lambda entry: True
     models.load = lambda entry: entry.load({})
     crops._SMALLEST = 100                    # the photos have far fewer pixels than real ones
-    return photo_curator
+    return app
 
 
 def main():
