@@ -1041,13 +1041,15 @@ function renderCullStep(items){
   Object.values(existing).forEach(n=>n.remove());g.appendChild(frag);
   document.getElementById('sShowing').textContent=cullView.length;
 }
+/* From the gallery and from the large view. Resolves to whether the app has it. */
 function cullSetTier(path,tier){
-  fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,tier})}).then(r=>r.json()).then(d=>{
-    if(d.error){toast(d.error,'bad');return;}
+  return fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,tier})}).then(r=>r.json())
+    .catch(()=>({error:"This couldn't be saved. Is Photo Curator still running?"})).then(d=>{
+    if(d.error){toast(d.error,'bad');return false;}
     document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
     const pp=photos.find(x=>x.path===path);
     if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;}
-    lastCullSig='';renderCullStep(photos);});
+    lastCullSig='';renderCullStep(photos);return true;});
 }
 
 /* ---- remove / restore (rank and finish) ---- */
@@ -1357,13 +1359,7 @@ document.getElementById('lbRemove').onclick=lbRemoveCurrent;
 document.getElementById('lbRestore').onclick=()=>restoreAll(true);
 document.getElementById('lbToggle').onclick=()=>{const p=lbList[lbIndex];if(!p)return;
   const next=NEXT_TIER[p.tier||'sharp'];
-  fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p.path,tier:next})}).then(r=>r.json()).then(d=>{
-    if(d.error){toast(d.error,'bad');return;}
-    document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
-    const pp=photos.find(x=>x.path===p.path);
-    if(pp){pp.tier=d.tier;pp.badge=d.badge;pp.badgeType=d.badgeType;pp.kept=d.kept;pp.rejected=!d.kept;}
-    p.tier=d.tier;
-    lastCullSig='';renderCullStep(photos);showLb();});};
+  cullSetTier(p.path,next).then(saved=>{if(saved){p.tier=next;showLb();}});};
 document.addEventListener('keydown',e=>{
   if(!document.getElementById('lightbox').classList.contains('open'))return;
   if(e.key==='Escape')closeLb();
