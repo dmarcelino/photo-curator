@@ -64,3 +64,17 @@ uv run --no-project --with ruff==0.17.8 ruff check
 ## Documents
 - `ARCHITECTURE.md`: decisions that still hold, terms, the files of the page, how a step starts and ends, and the levels of `curator/`.
 - `openspec/specs/`: what the app does. `README.md`: the manual for users. `SECURITY.md`: threats, what is stored, and how to delete it. `openspec/changes/archive/`: history. A later change may have replaced what an earlier one says.
+
+<!-- groma:start -->
+<!-- groma-instructions-version: 2.0.0 -->
+## Architecture map (Groma)
+
+This map covers the project's parts, files, connections, and flows. It can be incomplete or out of date; then the code is right.
+
+- Before searching code for structure, flows, or where changes go, use a separate shell call to run alone (no pipe or chain): `groma view --plain`.
+- That starts at the top level; open any listed system, container, group, part, or flow with `groma view <id> --plain`.
+- See a file's part and connections with `groma view <path> --plain`.
+- Skip it for local edits in known files or unrelated work.
+- Change `.groma/` only with the `groma` CLI (see `groma agent-instructions`).
+<!-- groma:end -->
+
