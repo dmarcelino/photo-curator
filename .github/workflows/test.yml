@@ -39,14 +39,14 @@ jobs:
       # what it says are not skipped everywhere. The cache keeps the file: it is downloaded again
       # only when the cache is gone, and the app checks its size and checksum each time.
       - name: Keep the model of People
-        if: ${{ matrix.runner == 'ubuntu-24.04' && matrix.python == '3.11' }}
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/people/models
           key: people-model-${{ hashFiles('curator/faces.py') }}
           restore-keys: people-model-
       - name: Install the model of People
-        if: ${{ matrix.runner == 'ubuntu-24.04' && matrix.python == '3.11' }}
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
         env:
           PHOTOCURATOR_DATA: ${{ runner.temp }}/people
         run: |
