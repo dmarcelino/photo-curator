@@ -10,7 +10,7 @@ from step_helpers import STEPS, prepare, session
 
 from curator import faces, models
 from curator.pipeline import DEFAULT_WEIGHTS, SETTINGS
-from web import session as web_session, system
+from web import session as web_session, steps, system
 
 DEFAULTS = {'weights': DEFAULT_WEIGHTS, 'topn': 50, 'people_coverage': False,
             'suggest_crops': False, 'suggest_brighter': False, 'strictness': 1.0, 'adaptive': True,
@@ -95,10 +95,10 @@ def test_a_setting_that_was_changed_without_a_start(folder, client):
     assert len(start(client, 'dedup', folder, type='all')['photos']) == 4
 
 
-def test_cull_uses_the_held_strictness(folder, client, app, monkeypatch):
+def test_cull_uses_the_held_strictness(folder, client, monkeypatch):
     """Also if a request has the name that it had before."""
-    used, analysis = [], app.Analysis
-    monkeypatch.setattr(app, 'Analysis', lambda store, folder, settings, **how: (
+    used, analysis = [], steps.Analysis
+    monkeypatch.setattr(steps, 'Analysis', lambda store, folder, settings, **how: (
         used.append(settings) or analysis(store, folder, settings, **how)))
     choose(client, strictness=1.3)
     start(client, 'cull', folder, opt=0.6, topn=20)
@@ -152,11 +152,11 @@ def test_a_start_that_is_refused_for_its_dates(step, folder, other, client, app,
 
 
 @pytest.mark.parametrize('step', STEPS)
-def test_a_running_step_keeps_the_settings_it_started_with(step, folder, client, app, body_model,
+def test_a_running_step_keeps_the_settings_it_started_with(step, folder, client, body_model,
                                                            threads, monkeypatch):
-    used, analysis = [], app.Analysis
+    used, analysis = [], steps.Analysis
     prepare(client, step, folder)
-    monkeypatch.setattr(app, 'Analysis', lambda store, folder, settings, **how: (
+    monkeypatch.setattr(steps, 'Analysis', lambda store, folder, settings, **how: (
         used.append(settings) or analysis(store, folder, settings, **how)))
     threads.hold()
     asked = {'folder': str(folder), 'strictness': 1.3, 'similarity': 0.9, 'suggest_brighter': True}
@@ -172,7 +172,7 @@ def test_a_running_step_keeps_the_settings_it_started_with(step, folder, client,
 def test_two_changes_at_once_are_both_kept(client, app, monkeypatch):
     """The second request begins while the first one has read the settings but not put them back."""
     check, inside, second = web_session.changed, [], threading.Thread(
-        target=lambda: app._put_options({'topn': 7}))
+        target=lambda: steps._put_options({'topn': 7}))
 
     def then_the_second(held, asked):
         result = check(held, asked)
@@ -182,7 +182,7 @@ def test_two_changes_at_once_are_both_kept(client, app, monkeypatch):
             second.join(0.3)                 # in vain if it has to wait for the first one
         return result
     monkeypatch.setattr(web_session, 'changed', then_the_second)
-    app._put_options({'strictness': 1.3})
+    steps._put_options({'strictness': 1.3})
     second.join(30)
     assert (app.state['settings'].top, app.state['settings'].strictness) == (7, 1.3)
 

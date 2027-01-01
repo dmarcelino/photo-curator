@@ -10,7 +10,7 @@ from PIL import Image
 from step_helpers import run_here
 
 from curator import models
-from web import session
+from web import session, steps
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def rank_starts_after(app, monkeypatch):
                 emptied.wait(0.5)            # in vain if Rank has to wait for the request
             return result
         monkeypatch.setattr(session, name, then_start)
-    monkeypatch.setattr(app, '_narrow', wait)
+    monkeypatch.setattr(steps, '_narrow', wait)
     yield arrange
     assert emptied.wait(30)                  # after the request, nothing holds Rank up
     go_on.set()

@@ -15,7 +15,7 @@ from PIL.TiffImagePlugin import IFDRational
 
 from curator import dates, faces, images, models, paths
 from curator.models import ModelError
-from web import system
+from web import steps, system
 
 REAL_ENTRY = faces.CURRENT                   # which the fixtures replace by a prepared one
 
@@ -407,7 +407,7 @@ def with_camera(path):
 
 # ------------------------------------------------------------------------------- the answers
 
-def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, one_at_a_time):
+def test_the_fields_of_every_answer(folder, tmp_path, client, monkeypatch, one_at_a_time):
     answers = defaultdict(list)
 
     def ask(route, **query):
@@ -539,7 +539,7 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, app, monkeypatch, 
     ask('/api/progress/install')
 
     for damaged in ([], [tmp_path / 'damaged.sqlite']):
-        monkeypatch.setattr(app, 'damaged_files', lambda: damaged)
+        monkeypatch.setattr(steps, 'damaged_files', lambda: damaged)
         tell('/api/people/delete')
 
     seen = {route: fields_of(those) for route, those in answers.items()}

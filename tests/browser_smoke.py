@@ -75,14 +75,15 @@ def serve(folder, address, go_on, dedup_fails):
     app = demo.prepare(private)
     from werkzeug.serving import make_server
 
-    say = app._say
+    from web import steps
+    say = steps._say
 
     def say_and_obey(s, text):
         say(s, text)
         if dedup_fails.is_set() and s is app.state['dedup']:
             raise RuntimeError(FAILURE)
         go_on.wait()
-    app._say = say_and_obey
+    steps._say = say_and_obey
 
     server = make_server('127.0.0.1', app.PORT, app.app, threaded=True)
     address.send(f'http://127.0.0.1:{app.PORT}')

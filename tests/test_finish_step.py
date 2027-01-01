@@ -15,7 +15,7 @@ from curator import bodies, faces, images, models
 from curator.measure import CHANGED
 from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings
 from curator.store import open_store
-from web import session, system
+from web import session, steps as web_steps, system
 
 
 @pytest.fixture
@@ -219,16 +219,16 @@ def test_a_stopped_search_does_not_count_for_the_others(folder, client, monkeypa
     up_to_rank(client, folder, topn=1)
     assert searched(start(client, 'finish', folder, suggest_crops=True))
     choose(client, topn=4)
-    say = app._say
+    say = web_steps._say
 
     def stop(s, text):
         say(s, text)
         s['cancel'] = '(3/4)' in text
-    monkeypatch.setattr(app, '_say', stop)
+    monkeypatch.setattr(web_steps, '_say', stop)
     stopped = start(client, 'finish', folder)
     assert stopped['status'].startswith('Stopped') and not searched(stopped)
     assert searched(choose(client, topn=1)) and model.calls == 3
-    monkeypatch.setattr(app, '_say', say)
+    monkeypatch.setattr(web_steps, '_say', say)
     choose(client, topn=4)
     assert searched(start(client, 'finish', folder)) and model.calls == 4
 
@@ -258,7 +258,7 @@ class Clock:
 def times(monkeypatch, model, body_model, one_at_a_time):
     """Finding faces takes 2 seconds, measuring how light they are 10, and finding bodies 30.
     Returns what the page says about the remaining time: (the step, its photo, the time)."""
-    clock, said, say = Clock(), [], app._say
+    clock, said, say = Clock(), [], web_steps._say
 
     def note(s, text):
         if s is app.state['finish'] and '/' in text.split(' · ')[0]:
@@ -266,8 +266,8 @@ def times(monkeypatch, model, body_model, one_at_a_time):
             said.append((what.split()[2], place[:-1],
                          text.split(' · ETA ')[1] if ' · ETA ' in text else None))
         say(s, text)
-    monkeypatch.setattr(app, 'time', clock)
-    monkeypatch.setattr(app, '_say', note)
+    monkeypatch.setattr(web_steps, 'time', clock)
+    monkeypatch.setattr(web_steps, '_say', note)
     monkeypatch.setattr(models, 'load', lambda entry: (
         clock.slow(30, body_model) if entry is bodies.CURRENT else clock.slow(2, model)))
     monkeypatch.setattr(faces, 'upright_in_srgb', clock.slow(10, faces.upright_in_srgb))
@@ -341,7 +341,7 @@ def test_the_remaining_time_of_the_first_kind_includes_the_second(tmp_path, clie
 
 
 def test_no_remaining_time_until_there_is_a_pace():
-    pace = app._Pace(at_once=3)
+    pace = web_steps._Pace(at_once=3)
     for look in (1, 0, 1, 1):
         pace.next(look)
         assert pace.eta(100) == ''
@@ -403,13 +403,13 @@ def test_while_the_search_is_running(folder, client, held, body_model):
 
 def test_while_rank_is_running(folder, client, monkeypatch, body_model, in_worker):
     up_to_rank(client, folder)
-    go_on, run = threading.Event(), app.run_rank
+    go_on, run = threading.Event(), web_steps.run_rank
 
     @in_worker
     def late(*options):
         assert go_on.wait(30)
         run(*options)
-    monkeypatch.setattr(app, 'run_rank', late)
+    monkeypatch.setattr(web_steps, 'run_rank', late)
     client.post('/api/run/rank', json={'folder': str(folder)})
     assert 'still running' in refusal(client, folder, status=409)
     go_on.set()
@@ -479,8 +479,8 @@ def test_a_search_for_an_earlier_ranking(folder, client, held, tmp_path):
 @pytest.mark.parametrize('covering', [False, True])
 def test_the_progress_of_rank(folder, client, monkeypatch, covering):
     """Four photos to score, and with People Coverage twice as many steps for faces."""
-    said, say = [], app._say
-    monkeypatch.setattr(app, '_say', lambda s, text: (
+    said, say = [], web_steps._say
+    monkeypatch.setattr(web_steps, '_say', lambda s, text: (
         said.append((s['progress'], text)) if s is app.state['rank'] else None) or say(s, text))
     answer = up_to_rank(client, folder, suggest_crops=True, people_coverage=covering)
     steps = [progress for progress, _ in said[:-1]]
@@ -592,37 +592,37 @@ def test_who_appears_without_a_photo_removed_in_finish(folder, client):
 
 # ------------------------------------------------------------- a Rank that ended early
 
-def test_a_rank_that_was_stopped_says_so(folder, client, app, monkeypatch, one_at_a_time):
+def test_a_rank_that_was_stopped_says_so(folder, client, monkeypatch, one_at_a_time):
     """After two of four photos. Finish could export those as if they were the best."""
-    say, asked = app._say, []
+    say, asked = web_steps._say, []
 
     def stop_at_the_third(s, text):
         say(s, text)
         if text.startswith('Ranking'):
             asked.append(client.get('/api/progress/rank').json['only_scored'])
             s['cancel'] = len(asked) == 2
-    monkeypatch.setattr(app, '_say', stop_at_the_third)
+    monkeypatch.setattr(web_steps, '_say', stop_at_the_third)
     stopped = start(client, 'rank', folder)
     assert len(stopped['photos']) == 2 and stopped['status'].startswith('Stopped')
     assert stopped['only_scored'] == {'scored': 2, 'total': 4}
     assert client.get('/api/progress/finish').json['only_scored'] == stopped['only_scored']
     assert asked == [None, None]             # while it runs, the progress says it
 
-    monkeypatch.setattr(app, '_say', say)
+    monkeypatch.setattr(web_steps, '_say', say)
     complete = start(client, 'rank', folder)
     assert len(complete['photos']) == 4 and complete['only_scored'] is None
 
 
-def test_the_selection_is_final_before_the_photos_that_are_left_out(folder, client, app,
+def test_the_selection_is_final_before_the_photos_that_are_left_out(folder, client,
                                                                     monkeypatch):
     """Stopping while Rank scores those leaves nothing out of the TOP N."""
     start(client, 'cull', folder)
     client.post('/api/toggle-status', json={'path': str(folder / 'near.png'), 'tier': 'blurry'})
-    say = app._say
+    say = web_steps._say
 
     def stop(s, text):
         say(s, text)
         s['cancel'] = s['cancel'] or 'also scoring' in text
-    monkeypatch.setattr(app, '_say', stop)
+    monkeypatch.setattr(web_steps, '_say', stop)
     page = start(client, 'rank', folder)
     assert len(page['photos']) > 0 and page['only_scored'] is None

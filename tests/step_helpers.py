@@ -2,8 +2,7 @@
 
 from page_helpers import start
 
-import photo_curator
-from web import session as web_session, system
+from web import session as web_session, steps, system
 
 STEPS = web_session.STEPS                    # so that the tests cover a new step too
 
@@ -21,11 +20,11 @@ def run_here(step, folder, *how, selected=None, **options):
     puts the dates, and then the loaded models, if it needs any. run_finish() gets no folder, but
     the ranking and the names, and then its Settings."""
     at, how = 2 if step == 'finish' else 0, list(how)
-    photo_curator.claim(step, folder)
-    how[at] = photo_curator.empty(step, folder, how[at], selected)
+    steps.claim(step, folder)
+    how[at] = steps.empty(step, folder, how[at], selected)
     if step != 'finish':
         how.insert(0, str(folder))
-    getattr(photo_curator, f'run_{step}')(*how, **options)
+    getattr(steps, f'run_{step}')(*how, **options)
 
 
 def session(app):

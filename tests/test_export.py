@@ -20,7 +20,7 @@ from curator.folders import list_images
 from curator.pipeline import to_apply
 from curator.ranking import PhotoScoreV3
 from curator.store import open_store
-from web import system
+from web import steps, system
 
 
 @pytest.fixture
@@ -474,7 +474,7 @@ def test_an_export_folder_that_cannot_be_made(folder, output, client, app, monke
         raise PermissionError(errno.EACCES, 'Permission denied')
     monkeypatch.setattr(export_module, '_new_folder', refuse)
     app.state['export']['cancel'] = False
-    app.run_export([str(folder / 'a.jpg')], str(folder), str(output), PROFILES['whatsapp-hd'], {})
+    steps.run_export([str(folder / 'a.jpg')], str(folder), str(output), PROFILES['whatsapp-hd'], {})
     progress = client.get('/api/progress/export').json
     assert (progress['status'], progress['running']) == ('Error: Permission denied', False)
 

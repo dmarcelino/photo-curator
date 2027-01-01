@@ -12,6 +12,7 @@ from step_helpers import STEPS, prepare, session
 from curator import models, workers
 from curator.models import ModelError
 from curator.store import StoreError
+from web import steps
 
 
 @pytest.fixture
@@ -137,12 +138,12 @@ def test_a_stopped_rank_can_be_complete(folder, client, app, monkeypatch):
     for name in ('2.png', '3.png'):
         client.post('/api/toggle-status', json={'path': str(folder / name), 'tier': 'blurry'})
     whole = start(client, 'rank', folder)
-    say = app._say
+    say = steps._say
 
     def stop(s, text):
         say(s, text)
         s['cancel'] = s['cancel'] or 'also scoring' in text
-    monkeypatch.setattr(app, '_say', stop)
+    monkeypatch.setattr(steps, '_say', stop)
     progress = start(client, 'rank', folder)
     assert progress['outcome'] == 'stopped' and app.state['rank']['complete']
     assert progress['photos'] == whole['photos'] and len(whole['photos']) == 1

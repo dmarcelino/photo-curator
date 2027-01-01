@@ -103,9 +103,9 @@ def main():
     sys.path.insert(0, str(args.app.resolve()))
     import photo_curator as app
     try:
-        from web import session
+        from web import session, steps
     except ImportError:              # an earlier version of the app
-        session = app
+        session = steps = app
     logging.disable(logging.INFO)
     cache = Path(tempfile.mkdtemp())
     app.THUMB_DIR = cache            # earlier versions keep signatures there
@@ -119,14 +119,14 @@ def main():
 
     def timed(step, *how, **options):
         start = time.perf_counter()
-        if hasattr(app, 'claim'):        # earlier versions do this in the function of the step
-            app.claim(step, folder)
+        if hasattr(steps, 'claim'):      # earlier versions do this in the function of the step
+            steps.claim(step, folder)
             # Its entry remembers its settings, in earlier versions only their dates.
-            app.empty(step, folder, *([app.state['settings']] if 'settings' in app.state[step]
-                                      else []))
+            steps.empty(step, folder, *([app.state['settings']] if 'settings' in app.state[step]
+                                        else []))
         if step != 'finish':
             how = (folder, *how)
-        getattr(app, f'run_{step}')(*how, **options)
+        getattr(steps, f'run_{step}')(*how, **options)
         times[step] = time.perf_counter() - start
         print(f'{step:<6}{times[step]:6.1f} s   {app.state[step]["status"]}', flush=True)
 

@@ -13,6 +13,7 @@ from page_helpers import names, start, wait_until_done
 import photo_curator
 from curator import cli, dates, images
 from curator.paths import data_folder
+from web import steps
 
 ALL = {'start': None, 'end': None}
 LUNCH = {'start': None, 'end': '2024-06-01T15:10'}
@@ -106,10 +107,10 @@ def test_a_folder_without_dates_and_one_without_photos(tmp_path, client):
         assert answer['error'] is None
 
 
-def test_a_folder_that_cannot_be_listed(folder, client, app, monkeypatch):
+def test_a_folder_that_cannot_be_listed(folder, client, monkeypatch):
     def refuse(folder):
         raise PermissionError(13, 'Permission denied', folder)
-    monkeypatch.setattr(app, 'list_images', refuse)
+    monkeypatch.setattr(steps, 'list_images', refuse)
     assert 'Permission denied' in read_dates(client, folder)['error']
 
 
@@ -118,7 +119,7 @@ def test_the_log_says_where_reading_the_dates_failed(folder, client, monkeypatch
         return {}['no such key']
     monkeypatch.setattr(dates, 'read', defect)
     assert read_dates(client, folder)['error'] == "The dates of the photos can't be read: 'no such key'"
-    entry = the_entry(caplog, 'photo_curator')
+    entry = the_entry(caplog, 'web.steps')
     assert entry.getMessage() == "reading the dates failed: 'no such key'"
     assert entry.levelname == 'WARNING' and entry.exc_info[0] is KeyError
 

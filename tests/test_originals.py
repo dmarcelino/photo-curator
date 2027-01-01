@@ -12,8 +12,9 @@ from helpers import OLD_SIG_CACHE, blurred, raw_photo, save, scene, snapshot
 from step_helpers import run_here
 
 from curator import cli, export as exporting, faces, images, paths
+from curator.folders import folder_problem
 from curator.ranking import AdvancedPhotoAnalyzer
-from web import system
+from web import steps, system
 
 
 @pytest.fixture
@@ -90,7 +91,7 @@ def test_people_coverage_changes_nothing_and_exports_no_faces(folder, output, cu
         app.state['rank']['cancel'] = len(seen) == 2
         return [face]
     cull(folder), dedup(folder)
-    app._put_options({'people_coverage': True})
+    steps._put_options({'people_coverage': True})
     for expected, applied in (('Stopped', False), ('Done', True)):
         rank(folder, model=find)
         page = client.get('/api/progress/rank').json
@@ -113,7 +114,7 @@ def test_ignoring_people_changes_nothing_and_exports_no_faces(folder, output, cu
     before = snapshot(folder)
     those = [a_face('someone', (0.1, 0.1, 0.3, 0.8)), a_face('stranger', (0.6, 0.1, 0.3, 0.8))]
     cull(folder), dedup(folder)
-    app._put_options({'people_coverage': True})
+    steps._put_options({'people_coverage': True})
     run_here('people', folder, app.state['settings'], faces.CURRENT, lambda bgr: those)
     ignored = client.get('/api/people').json['people'][1]
     assert client.post('/api/people/ignore', json={
@@ -137,13 +138,13 @@ def test_ignoring_people_changes_nothing_and_exports_no_faces(folder, output, cu
 
 
 def test_crops_change_nothing_and_do_not_say_where_people_are(folder, output, cull, dedup, rank,
-                                                              finish, export, client, app,
+                                                              finish, export, client,
                                                               body_model):
     """There is someone far away in every photo, and one of the suggestions is accepted."""
     before = snapshot(folder)
     face, body = a_face('someone', (0.4567, 0.2, 0.04, 0.06), 180), (0.4321, 0.18, 0.08, 0.5)
     cull(folder), dedup(folder)
-    app._put_options({'suggest_crops': True})
+    steps._put_options({'suggest_crops': True})
     rank(folder), finish(lambda bgr: [face], BodyModel(boxes=[body]))
     photos = client.get('/api/progress/finish').json['photos']
     assert len(photos) == 4 and all(p['crops'] for p in photos)
@@ -176,7 +177,7 @@ def test_brighter_versions_change_nothing_and_do_not_say_how_light_faces_are(
     monkeypatch.setattr(faces, 'lightness', lambda values, those: {
         'faces': [17.2931], 'rest': 46.8375})
     cull(folder), dedup(folder)
-    app._put_options({'suggest_brighter': True})
+    steps._put_options({'suggest_brighter': True})
     rank(folder), finish(lambda bgr: [face])
     photos = client.get('/api/progress/finish').json['photos']
     assert len(photos) == 4 and all(p['brighter'] for p in photos)
@@ -370,17 +371,17 @@ def test_a_folder_with_the_apps_settings_is_refused(home, client, app, step):
     assert snapshot(home) == before
 
 
-def test_a_folder_with_the_cache_is_refused(app, folder, tmp_path):
-    assert app.folder_problem(str(paths.cache_folder()))
-    assert app.folder_problem(str(paths.cache_folder().parent))
+def test_a_folder_with_the_cache_is_refused(folder, tmp_path):
+    assert folder_problem(str(paths.cache_folder()))
+    assert folder_problem(str(paths.cache_folder().parent))
     link = tmp_path / 'link'
     try:
         link.symlink_to(paths.cache_folder().parent)
     except OSError:
         pass          # this system does not allow creating symlinks
     else:
-        assert app.folder_problem(str(link))
-    assert app.folder_problem(str(folder)) is None
+        assert folder_problem(str(link))
+    assert folder_problem(str(folder)) is None
 
 
 def test_browsing_to_a_refused_folder_says_why(home, folder, client, app, monkeypatch):
