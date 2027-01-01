@@ -795,7 +795,8 @@ def run_install():
         s['running'] = False
 
 
-def run_export(paths, photo_folder, output, profile, crops, name=None, brighter=None):
+def run_export(paths, photo_folder, output, profile, crops, name=None, brighter=None,
+               original_names=False):
     """Export photos in the background. Works on its own copy of the ranked list, of the
     accepted crops and of the brighter versions, so new weights or another folder don't
     affect it."""
@@ -807,7 +808,8 @@ def run_export(paths, photo_folder, output, profile, crops, name=None, brighter=
 
     try:
         result = export_photos(paths, photo_folder, output, profile,
-                               on_progress, lambda: s['cancel'], crops, name, brighter=brighter)
+                               on_progress, lambda: s['cancel'], crops, name, brighter=brighter,
+                               original_names=original_names)
         s['result'] = asdict(result)
         s['progress'] = 100
         s['status'] = (f"{'Stopped' if result.stopped else 'Done'} · exported "

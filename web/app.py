@@ -573,7 +573,8 @@ _export_lock = threading.Lock()     # two requests at once must not both start
 @app.route('/api/export', methods=['POST'])
 def api_export():
     """Start exporting the TOP N as ranked now, with a profile, to a new folder
-    in the output folder. Without one, that is a folder with today's date in the downloads."""
+    in the output folder. Without one, that is a folder with today's date in the downloads.
+    With `original_names`, the files have the names of the photos, without the rank."""
     data = _request_body()
     profile = PROFILES.get(data.get('profile'))
     if not profile:
@@ -583,6 +584,9 @@ def api_export():
     settings, problem = session._take_options({k: v for k, v in data.items() if k == 'topn'})
     if problem:
         return jsonify({'error': problem}), 400
+    original_names = data.get('original_names', False)
+    if not isinstance(original_names, bool):
+        return jsonify({'error': 'original_names must be true or false'}), 400
     folder, paths, crops, light = session.to_export(settings.top)
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'Rank a folder first'}), 400
@@ -601,6 +605,6 @@ def api_export():
         s.update({'running': True, 'cancel': False, 'progress': 0,
                   'status': 'Preparing…', 'result': None})
     threading.Thread(target=steps.run_export,
-                     args=(paths, folder, output, profile, crops, name, light),
+                     args=(paths, folder, output, profile, crops, name, light, original_names),
                      daemon=True).start()
     return jsonify({'ok': True})

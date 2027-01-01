@@ -36,6 +36,7 @@ class Settings:
     weights: dict = field(default_factory=lambda: dict(DEFAULT_WEIGHTS))
     top: int = 50
     profile: str = 'whatsapp-hd'
+    original_names: bool = False     # an export keeps the photos' names, without the rank
     people_coverage: bool = False
     alike: float = faces.CURRENT.alike      # two faces, to be the same person
     suggest_crops: bool = False
@@ -63,7 +64,8 @@ class Setting:
 
 
 # Every setting that the page and the command line can set, by the name of its field. Both take the
-# limits from here. Not `profile`, which the export checks, and not the dates, which each step has.
+# limits from here. Not `profile` and `original_names`, which the export checks, and not the dates,
+# which each step has.
 SETTINGS = {setting.name: setting for setting in (
     Setting('strictness', 'Strictness', 'number', (0.6, 1.6)),
     Setting('adaptive', 'Adaptive thresholds', 'switch'),
@@ -90,9 +92,10 @@ MAKES_OUTDATED = {
     # those that another value asks for.
     'type': ('dedup',),
     'pairs': ('dedup',),
-    'weights': (),               # These seven are only used once the photos have scores.
+    'weights': (),               # These eight are only used once the photos have scores.
     'top': (),
     'profile': (),
+    'original_names': (),
     'people_coverage': (),
     'alike': (),
     'suggest_crops': (),

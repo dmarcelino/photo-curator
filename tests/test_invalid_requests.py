@@ -31,6 +31,9 @@ INVALID = {
     'a switch that is a text': ('/api/run/cull', {'rescue': 'yes', 'adaptive': False}),
     # Whatever the step is. It doesn't use this setting, but would remember it.
     'finish: topn 0': ('/api/run/finish', {'topn': 0, 'suggest_crops': True}),
+    **{f'an export with original names {value!r}': (
+        '/api/export', {'profile': 'whatsapp-hd', 'original_names': value})
+       for value in ('yes', 1, None)},
 }
 OPTIONS = {'strictness': '--strictness', 'similarity': '--similarity', 'topn': '--top',
            'type': '--type', 'pairs': '--pairs'}

@@ -117,6 +117,9 @@ def _parser():
                         'they are only listed')
     p.add_argument('--profile', choices=list(PROFILES), default=default.profile,
                    help='what to export (default: %(default)s)')
+    p.add_argument('--original-names', action='store_true',
+                   help="with --output: keep the photos' file names, without the rank in front "
+                        'of them; of two photos with the same name, the second one gets a number')
     p.add_argument('--top', type=_number(int, limits_of('top')), default=default.top,
                    metavar='N',
                    help='how many photos to select (default: %(default)s)')
@@ -290,6 +293,7 @@ def _run(args):
         strictness=args.strictness, adaptive=args.adaptive, rescue=args.rescue,
         similarity=args.similarity, type=args.type, pairs=args.pairs,
         weights={**DEFAULT_WEIGHTS, **dict(args.weight)}, top=args.top, profile=args.profile,
+        original_names=args.original_names,
         people_coverage=args.people_coverage, suggest_crops=args.suggest_crops,
         suggest_brighter=args.suggest_brighter,
         alike=defaults().alike if args.alike is None else args.alike,
@@ -462,7 +466,8 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
     export = export_photos([paths[rank] for rank in sorted(paths)], document['folder'],
                            document['output'], PROFILES[settings.profile],
                            lambda done, total, name: progress.show('export', done, total, name),
-                           lambda: interrupt.asked, result.crops, brighter=result.brighter)
+                           lambda: interrupt.asked, result.crops, brighter=result.brighter,
+                           original_names=settings.original_names)
     document['export'] = asdict(export)
     message += f' Exported {export.exported} of them'
     message += f' to {export.folder}.' if export.folder else '.'

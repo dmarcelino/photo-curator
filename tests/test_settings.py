@@ -22,8 +22,9 @@ def other_model(model, monkeypatch):
 
 
 def test_every_field_is_in_the_table():
-    """The export's request names the profile, and each step has its own range of dates."""
-    elsewhere = {'profile', 'start', 'end'}
+    """The export's request names the profile and whether the files keep their names, and each
+    step has its own range of dates."""
+    elsewhere = {'profile', 'original_names', 'start', 'end'}
     assert {field.name for field in fields(Settings)} == {*SETTINGS, *elsewhere}
     assert not elsewhere & {*SETTINGS}
     assert all(name == setting.name for name, setting in SETTINGS.items())

@@ -44,7 +44,8 @@ def test_rank_with_another_setting_than_dedup(raw_and_jpg, client, command, aske
 
 # Another valid value for each setting than its default, as a request has it.
 OTHERS = {'strictness': 0.7, 'adaptive': False, 'rescue': False, 'similarity': 0.9, 'type': 'raw',
-          'pairs': 'raw', 'weights': {'color': 50}, 'top': 3, 'profile': None,
+          'pairs': 'raw', 'weights': {'color': 50}, 'top': 3, 'profile': 'x',
+          'original_names': True,
           'people_coverage': True, 'alike': 0.31, 'suggest_crops': True, 'suggest_brighter': True,
           'start': '2024-06-01T12:00', 'end': '2024-06-01T14:00'}
 AGAIN = ' changed since Dedup, run Dedup again to leave out duplicates'
@@ -64,9 +65,10 @@ def deduped(raw_and_jpg, client):
 def test_which_setting_makes_a_dedup_outdated(deduped, client, model, name):
     """Each on its own. A new setting needs a value here, and a line in the table."""
     outdated = 'dedup' in pipeline.MAKES_OUTDATED[name]
-    if name == 'profile':                    # only the request for an export names it
+    if name in ('profile', 'original_names'):      # only the request for an export names them
         held = pipeline.defaults()
-        assert outdated == bool(pipeline.outdated_by('dedup', held, replace(held, profile='x')))
+        assert outdated == bool(pipeline.outdated_by(
+            'dedup', held, replace(held, **{name: OTHERS[name]})))
         return
     if name == 'alike':
         low, high = pipeline.limits_of(name)

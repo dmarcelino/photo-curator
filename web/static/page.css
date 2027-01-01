@@ -106,6 +106,7 @@
   .badge{position:absolute;top:6px;right:6px;color:#fff;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700;z-index:5}
   .badge.good{background:var(--good)} .badge.bad{background:var(--bad)}
   .badge.cover{background:#7c3aed}
+  .export-names{margin:8px 0 6px} .export-names .check{background:var(--panel)} .export-names .slider-value{margin-top:4px}
   .marks{position:absolute;left:6px;right:6px;bottom:6px;display:flex;flex-wrap:wrap;gap:4px;z-index:5}
   .marks .badge{position:static;background:#0f766e}.marks .badge.light{background:#a8480b}
   .marks .badge[hidden]{display:none}

@@ -1522,7 +1522,7 @@ document.addEventListener('keydown',e=>{
 
 /* export: runs in the background on the server, next to any other step */
 const exportBtn=document.getElementById('exportBtn'), exportProfile=document.getElementById('exportProfile'),
-  exportOutput=document.getElementById('exportOutput');
+  exportOutput=document.getElementById('exportOutput'), exportNames=document.getElementById('exportOriginalNames');
 let exporting=false;
 exportOutput.placeholder=DOWNLOADS;
 /* Without a chosen folder, the app makes one in the downloads. It has the date by then. */
@@ -1552,6 +1552,14 @@ exportProfile.innerHTML=PROFILES.map(p=>`<option value="${esc(p.id)}">${esc(p.na
 if(PROFILES.some(p=>p.id===remembered('exportProfile')))exportProfile.value=remembered('exportProfile');
 exportOutput.value=remembered('exportOutput');
 exportProfile.onchange=showProfile;showProfile();
+/* With the rank in front, the files sort from the best photo to the worst. */
+function showExportNames(){
+  document.getElementById('exportNamesHelp').textContent=exportNames.checked
+    ?'The files have the names of the photos, so they no longer sort from best to worst. If two would get the same name, the second one gets a number.'
+    :'The files get their rank in front, such as 001_name.jpg, so they sort from best to worst.';
+}
+exportNames.checked=remembered('exportOriginalNames')==='yes';
+exportNames.onchange=showExportNames;showExportNames();
 /* They belong to Finish, and the button needs photos too. While an export runs, its progress and
    the button that stops it are in every step. */
 function showExportControls(){
@@ -1569,11 +1577,11 @@ document.getElementById('exportBrowse').onclick=()=>ask('/api/browse-output',{bo
 exportBtn.onclick=()=>{
   if(exporting){exportBtn.disabled=true;exportBtn.textContent='Stopping…';
     fetch('/api/stop/export',{method:'POST'});return;}
-  const profile=exportProfile.value, output=exportOutput.value.trim();
+  const profile=exportProfile.value, output=exportOutput.value.trim(), original_names=exportNames.checked;
   exportBtn.disabled=true;
   // First what was changed just now, so that the export has the photos on the page.
   (weightTimer?selectAgain(true):selecting.then(ok=>ok||selectAgain(true))).then(ok=>ok?ask('/api/export',{
-    body:{profile,output,topn},
+    body:{profile,output,topn,original_names},
     failure:"The export couldn't be started. Is Photo Curator still running?"}):null).then(answer=>{
       exportBtn.disabled=false;
       if(!answer)return;                   // the reason was already shown
@@ -1586,6 +1594,7 @@ exportBtn.onclick=()=>{
           :`. Choose another one, or leave it empty for ${DOWNLOADS}.`),'bad');return;}
       if(d.error){toast(d.error,'bad');return;}
       remember('exportProfile',profile);remember('exportOutput',output);
+      remember('exportOriginalNames',original_names?'yes':'');
       followExport();});
 };
 function followExport(){

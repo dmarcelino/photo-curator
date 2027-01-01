@@ -148,11 +148,33 @@ def test_every_option_is_used(folder, as_json):
     assert document['settings'] == {
         'strictness': 0.6, 'adaptive': False, 'rescue': False, 'similarity': 0.95,
         'type': 'ext:jpg', 'pairs': 'raw', 'top': 2, 'profile': 'originals',
+        'original_names': False,
         'people_coverage': False, 'alike': 0.4, 'suggest_crops': False,
             'suggest_brighter': False, 'start': None, 'end': None,
         'weights': {**DEFAULT_WEIGHTS, 'sharpness': 50, 'color': 0}}
     assert len(selected(document)) == 2
     assert reasons(document)['phone.heic'] == 'other type'
+
+
+def test_original_names(folder, output, as_json):
+    code, document = as_json('run', folder, '--output', output, '--top', 3, '--original-names')
+    assert code == 0 and document['settings']['original_names'] is True
+    (created,) = output.iterdir()
+    assert sorted(p.name for p in created.iterdir()) == sorted(
+        f'{Path(name).stem}.jpg' for name in selected(document))
+    assert document['export']['notes'] == []
+
+
+def test_original_names_that_clash(tmp_path, output, as_json):
+    for name, seed in (('a.jpg', 1), ('a.png', 2), ('b.jpg', 3)):
+        save(tmp_path / 'photos' / name, scene(seed))
+    _, document = as_json('run', tmp_path / 'photos', '--output', output, '--original-names')
+    (created,) = output.iterdir()
+    assert sorted(p.name for p in created.iterdir()) == ['a 2.jpg', 'a.jpg', 'b.jpg']
+    _, second = [name for name in selected(document) if name.startswith('a.')]
+    assert document['export']['notes'] == [
+        {'name': second, 'note': 'exported as a 2.jpg, because a better ranked photo has the '
+                                 'same name'}]
 
 
 # ------------------------------------------------------------------------- refusals
