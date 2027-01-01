@@ -66,10 +66,10 @@ The code runs on Python 3.9.
 
 ## 8. Documents (changing text)
 
-- [ ] 8.1 `ARCHITECTURE.md`, "Starting and ending a step": the entry of a step records the settings that the step runs with, which have its dates, and `empty()` puts them there; Rank builds on a Dedup only if the table in `curator/pipeline.py` finds no difference; `_ending()` also sets a status that begins with "Error" for what is no `Exception`; folders are compared with `folders.same_folder()`, and the entries keep the spelling of the request. Verify that every name in the text exists (`grep` for each)
-- [ ] 8.2 `ARCHITECTURE.md`, the index of decisions: under "Steps of the page", one entry for this change, which says which parts of `cull-date-range` (decision 7), `one-way-to-start-and-end-a-step` (decisions 2 and 4) and `one-definition-of-a-setting` (decision 7) it replaced (design, "Earlier decisions that this replaces"), with its link at the end of the file. Verify that `test_architecture_md_has_the_same_levels` and the tests of `tests/test_architecture.py` about the documents pass
-- [ ] 8.3 Verify that `AGENTS.md` and `SECURITY.md` need no change: nothing more is stored, and a new setting still goes where `AGENTS.md` says. Verify with `wc -l AGENTS.md` that it is unchanged
-- [ ] 8.4 Commit
+- [x] 8.1 `ARCHITECTURE.md`, "Starting and ending a step": the entry of a step records the settings that the step runs with, which have its dates, and `empty()` puts them there; Rank builds on a Dedup only if the table in `curator/pipeline.py` finds no difference; `_ending()` also sets a status that begins with "Error" for what is no `Exception`; folders are compared with `folders.same_folder()`, and the entries keep the spelling of the request. Verify that every name in the text exists (`grep` for each)
+- [x] 8.2 `ARCHITECTURE.md`, the index of decisions: under "Steps of the page", one entry for this change, which says which parts of `cull-date-range` (decision 7), `one-way-to-start-and-end-a-step` (decisions 2 and 4) and `one-definition-of-a-setting` (decision 7) it replaced (design, "Earlier decisions that this replaces"), with its link at the end of the file. Verify that `test_architecture_md_has_the_same_levels` and the tests of `tests/test_architecture.py` about the documents pass
+- [x] 8.3 Verify that `AGENTS.md` and `SECURITY.md` need no change: nothing more is stored, and a new setting still goes where `AGENTS.md` says. Verify with `wc -l AGENTS.md` that it is unchanged
+- [x] 8.4 Commit
 
 ## 9. The whole
 
