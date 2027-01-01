@@ -325,6 +325,20 @@ def test_the_remaining_time_with_both_kinds(folder, client, times):
     assert times[-1][1] == '2/2' and times[-1][2] is not None
 
 
+def test_the_remaining_time_of_the_first_kind_includes_the_second(tmp_path, client, times):
+    """All four photos are looked at twice more, and each time counts as half of the first one."""
+    folder = tmp_path / 'far'
+    for i in range(4):
+        distant_photo(folder / f'{i}.png', 'red', seed=i)
+    up_to_rank(client, folder)
+    start(client, 'finish', folder, suggest_crops=True, suggest_brighter=True)
+    left = [(step, int(eta[:-1])) for step, _, eta in times[4:]]
+    assert left == [('brighter', int(2 * 4)), ('brighter', int(28 / 5 * 3.5)),
+                    ('brighter', int(48 / 6 * 3)), ('brighter', int(68 / 7 * 2.5)),
+                    ('crops', int(88 / 8 * 2)), ('crops', int(148 / 9 * 1.5)),
+                    ('crops', int(208 / 10 * 1)), ('crops', int(268 / 11 * 0.5))]
+
+
 def test_no_remaining_time_until_there_is_a_pace():
     pace = app._Pace(at_once=3)
     for look in (1, 0, 1, 1):

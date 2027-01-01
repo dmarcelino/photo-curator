@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import page_helpers
 import pytest
-from fake_faces import dark_photo, face_photo
+from fake_faces import body_entry, dark_photo, face_photo
 from helpers import scene, save
 from page_helpers import (accept_crop, brighter_marks as marks, choose, crop_marks, image, names,
                           photo, restart, start, up_to_rank, wait_for_export)
@@ -159,6 +159,19 @@ def test_stopping(folder, client, monkeypatch, one_at_a_time):
     assert len(answer['photos']) == 4 and not answer['brighter_suggestions']['complete']
     monkeypatch.setattr(faces, 'upright_in_srgb', read)
     assert marks(start(client, 'finish', folder)) == BOTH
+
+
+def test_stopping_while_looking_for_the_second_kind(folder, client, monkeypatch, body_model,
+                                                    one_at_a_time):
+    """What the first kind found stays, and it isn't looked for again."""
+    def stops(bgr):
+        app.state['finish']['cancel'] = True
+        return body_model(bgr)
+    monkeypatch.setattr(bodies, 'CURRENT', body_entry(stops))
+    answer = god_mode(client, folder, suggest_crops=True)
+    assert answer['status'].startswith('Stopped') and 'looking for crops' in answer['status']
+    assert answer['brighter_suggestions']['complete'] and marks(answer) == BOTH
+    assert not answer['crop_suggestions']['complete']
 
 
 def test_a_damaged_model(folder, client, monkeypatch, tmp_path):

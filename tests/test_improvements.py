@@ -11,7 +11,7 @@ from fake_faces import dark_photo
 from helpers import save, scene
 from page_helpers import start, up_to_rank
 
-from curator import cli, improvements, measure, models, pipeline
+from curator import cli, faces, improvements, measure, models, pipeline
 from curator.improvements import KINDS, entries_of
 
 each_kind = pytest.mark.parametrize('kind', KINDS, ids=lambda kind: kind.name)
@@ -121,6 +121,29 @@ def test_a_photo_that_cannot_be_searched(kind, folder, command, client, monkeypa
     assert f"couldn't look for {kind.what} in 1 photo" in answer['status']
     assert answer['status'].count("couldn't look for") == 1
     assert {k.name for k in KINDS if k.name in answer['photos'][0]} == others
+
+
+@pytest.fixture
+def without_faces(monkeypatch):
+    """No photo can be searched for faces."""
+    def fails(store, photo, step, *how):
+        if step == faces.FINDER.step:
+            raise measure.PhotoProblem('an odd photo')
+        return measure.measure(store, photo, step, *how)
+    monkeypatch.setattr(pipeline, 'measure', fails)
+
+
+@each_kind
+def test_run_says_which_photos_could_not_be_searched_for_faces(kind, folder, command,
+                                                               without_faces):
+    """Also if only the search for improvements looked for them."""
+    code, document, _ = command(folder, option(kind))
+    assert code == 0 and '1 photo could not be searched for faces.' in document['warnings']
+
+
+def test_run_says_it_once_for_all_kinds(folder, command, without_faces):
+    _, document, _ = command(folder, *map(option, KINDS))
+    assert len(document['warnings']) == 1
 
 
 def test_a_kind_that_the_page_has_no_place_for(folder, client, app, monkeypatch):
