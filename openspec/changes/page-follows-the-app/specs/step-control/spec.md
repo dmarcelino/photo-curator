@@ -109,12 +109,37 @@ When the page is loaded, it SHALL choose the folder that the app holds, and SHAL
 - **THEN** the second window shows the same folder, options and TOP N
 
 #### Scenario: The app doesn't answer
-- **WHEN** the page is loaded and gets no usable answer about what the app holds
+- **WHEN** the page is loaded and gets no usable answer about what the app holds three times in a row
 - **THEN** it says so, opens Cull without a folder and with the defaults, and Start can be used
+
+#### Scenario: One request fails while the page is loaded
+- **WHEN** the first request about what the app holds fails, and the next one succeeds
+- **THEN** the page shows what the app holds, and says nothing
 
 #### Scenario: Command line
 - **WHEN** `python -m curator run` has processed a folder, and the page is loaded
 - **THEN** the page shows nothing of that run, because the command has no part in what the app holds for the page
+
+### Requirement: The page sends no options before it has those of the app
+Before the page has taken the app's options, it SHALL send none. An action that needs them, such as a change, a start, God Mode or an export, SHALL wait for them, or ask for them again if that failed before. If the app still doesn't answer, the page SHALL send nothing and say that the action couldn't be done. What the user changed on the page meanwhile SHALL stay, on top of the app's values.
+
+#### Scenario: Changed before the page has the options
+- **WHEN** the app holds a TOP 9 and its own weights, and the user switches suggestions for brighter faces on while the page is loaded and has no answer yet
+- **THEN** the page sends nothing until it has the answer
+- **AND** the app then still has the TOP 9 and its weights, and the suggestions are on
+
+#### Scenario: One weight is changed before the page has the options
+- **WHEN** the user moves the slider of one weight while the page has no answer yet
+- **THEN** that weight is as the user set it, and the other four are those of the app
+
+#### Scenario: The options couldn't be read
+- **WHEN** the page got no answer about what the app holds, and the user changes an option or presses Start or God Mode
+- **THEN** the page asks again, and goes on with the app's options and that change if it gets an answer
+- **AND** if it gets none again, it sends neither options nor a start, and says what couldn't be done
+
+#### Scenario: Command line
+- **WHEN** `python -m curator run` processes a folder
+- **THEN** none of this applies, because the command takes its settings only from its options
 
 ### Requirement: A time limit for the page's requests
 The page SHALL count an answer that takes longer than about 10 seconds as a request that failed: for the progress of a step, an export and a download, for a change that it saves, and for what God Mode asks before its first step. It SHALL NOT limit the start of a step, which can wait for a model, nor the dialogs that choose a folder, nor the deletion of face data.
@@ -233,9 +258,18 @@ When the app refuses a start because a step runs, the page SHALL open that step,
 - **WHEN** a window follows a search for improvements, and the user switches a suggestion off in that window
 - **THEN** the app has that, and when the search ends the window still shows the switch off
 
+#### Scenario: How alike, changed in the window that follows
+- **WHEN** a window follows People, and the user moves the slider for how alike faces must be in that window
+- **THEN** the slider stays there when People ends, and the other options are those of the app
+
 #### Scenario: The options can't be read
-- **WHEN** the app refuses a start because a step runs, and then doesn't answer when the page asks for its options
+- **WHEN** the app refuses a start because a step runs, and then doesn't answer when the page asks for its options, three times in a row
 - **THEN** the page doesn't follow the step, says that the connection was lost, and shows the Start button
+- **AND** it doesn't send the options that it had before
+
+#### Scenario: The options can't be read at the end
+- **WHEN** the page follows a search for improvements, and the app doesn't answer when the page asks for its options at the end
+- **THEN** the page doesn't send the options that it took when it began to follow
 
 #### Scenario: Rank without People Coverage
 - **WHEN** the page follows a Rank that was started without People Coverage

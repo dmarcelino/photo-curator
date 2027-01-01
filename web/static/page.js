@@ -214,7 +214,7 @@ function renderWeights(){
   wp.innerHTML=CATS.map(([k,lab])=>`<div class="wgroup"><label>${lab} <b id="wv_${k}">${weights[k]}</b></label>
      <input type="range" min="0" max="50" value="${weights[k]}" id="w_${k}" autocomplete="off"></div>`).join('');
   CATS.forEach(([k])=>{const el=document.getElementById('w_'+k);
-    el.oninput=()=>{weights[k]=parseInt(el.value);document.getElementById('wv_'+k).textContent=el.value;scheduleReweight();};});
+    el.oninput=()=>{weights[k]=parseInt(el.value);changedHere.add(k);document.getElementById('wv_'+k).textContent=el.value;scheduleReweight();};});
 }
 function scheduleReweight(){clearTimeout(weightTimer);weightTimer=setTimeout(selectAgain,140);}
 /* Rank and Finish show the same TOP N, that of the last ranking. The app keeps it, and the
@@ -223,15 +223,20 @@ const showsRanking=step=>step==='rank'||step==='finish';
 const isRanked=()=>!!folder&&folder===rankedFolder;
 /* Everything that changes the selection without measuring anything. Resolves to whether
    the app has it. */
-let selectRequest=0, selecting=Promise.resolve(true);
-let joinedWith=0;                          // the last of these requests when this page joined a step
+let selectRequest=0, selecting=Promise.resolve(false);      // nothing was sent yet
 /* Sent with every request that needs it, because an earlier one can still be on its way. */
 const chosenOptions=()=>({weights,topn,people_coverage:peopleCoverage,suggest_crops:suggestCrops,suggest_brighter:suggestBrighter,alike});
 function selectAgain(){
   clearTimeout(weightTimer);weightTimer=null;
-  const n=++selectRequest;
-  return selecting=ask('/api/weights',{body:chosenOptions(),failure:"The selection couldn't be updated. Is Photo Curator still running?"})
+  const n=++selectRequest,failure="The selection couldn't be updated. Is Photo Curator still running?";
+  let sent=[];
+  return selecting=hasOptions().then(has=>{
+      if(!has)return {status:0,d:{error:failure}};
+      // During a search they stay: the window that started it sends its options once more at its end.
+      if(runningStep!=='finish'){sent=[...changedHere];changedHere.clear();}
+      return ask('/api/weights',{body:chosenOptions(),failure});})
     .then(({status,d})=>{
+      if(d.error)sent.forEach(name=>changedHere.add(name));
       if(status&&n!==selectRequest)return !d.error;   // outdated
       if(d.error){toast(d.error,'bad');return false;}
       // The app still has the ranking of the folder before, or none after a restart.
@@ -240,23 +245,37 @@ function selectAgain(){
       return true;});
 }
 /* ---- what the app holds ---- */
-const askState=()=>ask('/api/state',{failure:LOST});
-/* Into the variables, with the names that chosenOptions() sends, and into the controls. An option that
-   the answer doesn't have stays as it is. */
-function takeState(held){
-  ({weights=weights,topn=topn,people_coverage:peopleCoverage=peopleCoverage,suggest_crops:suggestCrops=suggestCrops,
-    suggest_brighter:suggestBrighter=suggestBrighter,alike=alike}=held.options);
-  rankedFolder=held.ranked_folder;
-  renderSettings();
+/* The page sends no options before it has those of the app: they would be the defaults of this script,
+   or from before another window changed them. `optionsKnown` says whether it has them, and `changedHere`
+   has the names of those that the user changed on this page and that the app doesn't have yet, with each
+   weight on its own. */
+let optionsKnown=false, readingOptions=null;
+const changedHere=new Set();
+/* Resolves to what the app holds, or to null if it doesn't answer. */
+const readState=()=>new Promise(done=>keepAsking(()=>ask('/api/state'),d=>{done(d);},()=>done(null)));
+/* Resolves as readState() does, and takes the answer. */
+function readOptions(){
+  return readingOptions=readingOptions||readState().then(held=>{
+    readingOptions=null;if(held)takeState(held);
+    return held;});
 }
-/* When a step ends that this page only followed: another window can have changed an option since. What
-   was changed on this page meanwhile counts more: it is sent, or about to be. */
+/* Resolves to whether the page has the app's options, and asks for them if not. */
+const hasOptions=async()=>optionsKnown||!!await readOptions();
+/* Into the variables, with the names that chosenOptions() sends, and into the controls. What was
+   changed here stays as it is, and so does an option that the answer doesn't have. */
+function takeState(held){
+  const mine=chosenOptions(),now={...mine,...held.options,weights:{...weights,...held.options.weights}};
+  changedHere.forEach(name=>{if(name in mine)now[name]=mine[name];else now.weights[name]=weights[name];});
+  ({weights,topn,people_coverage:peopleCoverage,suggest_crops:suggestCrops,suggest_brighter:suggestBrighter,alike}=now);
+  optionsKnown=true;rankedFolder=held.ranked_folder;
+  renderSettings();showStartBtn();
+}
+/* When a step ends that this page only followed: another window can have changed an option since. */
 async function takeStateAgain(){
-  await selecting;
-  const n=selectRequest;
-  if(weightTimer)return;
-  const {status,d}=await askState();
-  if(status===200&&n===selectRequest&&!weightTimer)takeState(d);
+  let last;
+  do{last=selecting;await last;}while(last!==selecting);      // what was changed here gets there first
+  optionsKnown=false;
+  await readOptions();
 }
 /* ---- installing what People needs ---- */
 /* People and Rank show the same box. Nothing is downloaded before the user presses the button.
@@ -385,26 +404,26 @@ function renderSettings(){
   const pm=document.getElementById('pairMode');
   if(pm){pm.value=pairMode;pm.onchange=()=>{pairMode=pm.value;};}
   const al=document.getElementById('alike');
-  if(al)al.oninput=()=>{alike=parseFloat(al.value);document.getElementById('alikeVal').textContent=alike.toFixed(2);
+  if(al)al.oninput=()=>{alike=parseFloat(al.value);changedHere.add('alike');document.getElementById('alikeVal').textContent=alike.toFixed(2);
     clearTimeout(alikeTimer);if(peopleShown)alikeTimer=setTimeout(loadPeople,140);};
   if(currentStep==='rank'){renderWeights();
     const tn=document.getElementById('topn'),pc=document.getElementById('peopleCoverage');
     tn.value=topn;
-    tn.oninput=()=>{const n=Number(tn.value);if(Number.isInteger(n)&&n>=1&&n<=500){topn=n;scheduleReweight();}};
+    tn.oninput=()=>{const n=Number(tn.value);if(Number.isInteger(n)&&n>=1&&n<=500){topn=n;changedHere.add('topn');scheduleReweight();}};
     tn.onchange=()=>{tn.value=topn;};      // what isn't a number from 1 to 500 doesn't count
     pc.checked=peopleCoverage;
-    pc.onchange=()=>{peopleCoverage=pc.checked;document.getElementById('coverageProblem').innerHTML='';
+    pc.onchange=()=>{peopleCoverage=pc.checked;changedHere.add('people_coverage');document.getElementById('coverageProblem').innerHTML='';
       checkCoverage();selectAgain();};
     checkCoverage();
-    const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights={...DEFAULTS};renderWeights();scheduleReweight();};}
+    const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights={...DEFAULTS};CATS.forEach(([k])=>changedHere.add(k));renderWeights();scheduleReweight();};}
   if(currentStep==='people')offerDeletingFaces();
   if(currentStep==='finish'){
     const sc=document.getElementById('suggestCrops'),sb=document.getElementById('suggestBrighter');
     sc.checked=suggestCrops;sb.checked=suggestBrighter;
     const changed=kind=>{document.getElementById(kind+'Problem').innerHTML='';
       showStartBtn();checkSuggestions();selectAgain();};
-    sc.onchange=()=>{suggestCrops=sc.checked;changed('crops');};
-    sb.onchange=()=>{suggestBrighter=sb.checked;changed('brighter');};
+    sc.onchange=()=>{suggestCrops=sc.checked;changedHere.add('suggest_crops');changed('crops');};
+    sb.onchange=()=>{suggestBrighter=sb.checked;changedHere.add('suggest_brighter');changed('brighter');};
     checkSuggestions();}
 }
 
@@ -563,8 +582,9 @@ function startStep(step){
     .then(async({status,d})=>{
       if(status===409){                      // another step runs: follow it, with the app's options
         toast(d.error+(d.folder===folder?'':'. Its folder: '+d.folder),'bad');
-        const now=await askState();
-        if(now.status===200)refuseStep(step,'',before,()=>joinStep(d.running,d.folder,now.d));
+        optionsKnown=false;changedHere.clear();
+        const held=await readOptions();
+        if(held)refuseStep(step,'',before,()=>joinStep(d.running,d.folder,held));
         else refuseStep(step,LOST,before);
         return;}
       if(d.error){refuseStep(step,d.error,before);return;}
@@ -599,13 +619,22 @@ function joinStep(step,f,held){
   activateStep(step);showRunning(step,f);
   runCoverage=false;                         // the app says what is on now, not what the step was started with
   if(step==='finish')rankedFolder=held.ranked_folder;
-  joinedWith=selectRequest;
   follow(step,true);
 }
-function doStart(){
+async function doStart(){
+  const step=currentStep;
   if(!folder){toast('Pick a folder first','bad');return;}
-  if(currentStep!=='finish'&&datesRefused(currentStep))return;       // Finish has its photos already
-  startStep(currentStep);
+  if(step!=='finish'&&datesRefused(step))return;                     // Finish has its photos already
+  if(!await canStart())toast(`${stepName(step)} couldn't be started. Is Photo Curator still running?`,'bad');
+  else if(step===currentStep)startStep(step);
+}
+/* A start sends the options too. */
+async function canStart(){
+  if(optionsKnown)return true;
+  startBtn.disabled=godBtn.disabled=true;
+  const has=await hasOptions();
+  startBtn.disabled=godBtn.disabled=false;
+  return has;
 }
 /* Before the app has taken a start, it would forget a Stop, or stop that step of another window. */
 function doStop(){
@@ -625,7 +654,7 @@ async function godRun(){
   if(isRunning){toast('Stop the current step first.','bad');return;}
   if(datesRefused('cull'))return;
   // Else the user would only find out after Cull and Dedup.
-  const coverageMissing=await checkCoverage();
+  const coverageMissing=await canStart()?await checkCoverage():null;
   const suggestionsMissing=coverageMissing===false&&await checkSuggestions();
   if(coverageMissing===null||suggestionsMissing===null){
     toast("God Mode couldn't be started. Is Photo Curator still running?",'bad');
@@ -675,11 +704,9 @@ function loseStep(step,joined){
   if(folder!==runFolder&&!godMode&&(joined||showsRanking(step)))activateStep(step);      // another one is chosen
   if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
 }
-/* The window that started a search sends its options once more when it ends. If one was changed on this
-   page since it joined, this page does so too, and doesn't take back what the user chose here. */
 async function askProgress(step,joined){
   const answer=await ask('/api/progress/'+step);
-  if(joined&&answer.status===200&&!answer.d.running&&!(step==='finish'&&selectRequest!==joinedWith))await takeStateAgain();
+  if(joined&&answer.status===200&&!answer.d.running)await takeStateAgain();
   return answer;
 }
 function poll(step,joined){
@@ -1527,14 +1554,13 @@ function showExportResult(r){
 /* An export goes on when the page is reloaded. */
 ask('/api/progress/export').then(({d})=>{if(d.running)followExport();});
 /* What the app still holds, from before this page was loaded or from another window. Until that is
-   known, nothing can start, or it would start with the defaults of this script. */
+   known, nothing can start. */
 startBtn.disabled=godBtn.disabled=true;
-askState().then(({status,d})=>{
+readOptions().then(held=>{
   startBtn.disabled=godBtn.disabled=false;
-  if(status!==200){toast("Photo Curator doesn't answer. Is it still running?",'bad');return;}
-  takeState(d);
-  if(d.folder&&!folder){chooseFolder(d.folder);document.getElementById('folderInput').value=folder;}
-  if(d.running){
-    if(d.running_folder!==folder)toast(`${stepName(d.running)} is running for another folder: ${d.running_folder}`);
-    joinStep(d.running,d.running_folder,d);}
+  if(!held){toast("Photo Curator doesn't answer. Is it still running?",'bad');return;}
+  if(held.folder&&!folder){chooseFolder(held.folder);document.getElementById('folderInput').value=folder;}
+  if(held.running){
+    if(held.running_folder!==folder)toast(`${stepName(held.running)} is running for another folder: ${held.running_folder}`);
+    joinStep(held.running,held.running_folder,held);}
   else if(isRanked())activateStep('rank');});

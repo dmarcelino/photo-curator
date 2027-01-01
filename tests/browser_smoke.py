@@ -371,7 +371,20 @@ def test_from_the_settings_to_the_export(started):
         left = window.names()
         assert name in left and len(left) == count - 1
 
-        window.reload()
+        # The page sends no options before it has those of the app, and asks again after a failure.
+        # What is changed meanwhile comes on top of them.
+        window.expected = {('/api/state', NO_ANSWER)}
+        waiting, already_sent = [], len(window.sent)
+        page.route('**/api/state', lambda route: route.continue_() if waiting
+                   else waiting.append(route))
+        with page.expect_request('**/api/state'):
+            window.reload()
+        window.open_step('finish')
+        page.check('#suggestBrighter')
+        with page.expect_response('**/api/weights'):
+            waiting[0].abort()
+        sent = [options for path, options in window.sent[already_sent:] if path == '/api/weights']
+        assert {options['topn'] for options in sent} == {12}
         window.shows_step('rank')
         expect(page.locator('#folderInput')).to_have_value(str(app.photos))
         expect(page.locator('#gallery .photo-name')).to_have_text(left)
@@ -379,6 +392,7 @@ def test_from_the_settings_to_the_export(started):
         expect(page.locator('#topn')).to_have_value('12')
         window.open_step('finish')
         expect(page.locator('#suggestCrops')).to_be_checked()
+        expect(page.locator('#suggestBrighter')).to_be_checked()
         expect(cropped.locator('.photo-name')).to_have_text(name)
         window.open_step('cull')
         window.knows_the_dates()

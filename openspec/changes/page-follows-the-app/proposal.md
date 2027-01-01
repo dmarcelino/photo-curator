@@ -15,7 +15,7 @@ Each item says whether a user can see a difference. *Command line:* none of this
 **The page uses it**
 
 2. **A loaded page shows what the app holds.** Visible. After a reload, the folder is chosen again and the controls show the app's options. If a step runs, the page opens it with its progress and a working Stop button, without a press on Start. If nothing runs and the chosen folder is ranked, the page opens Rank with the same TOP N, and the photos that the user removed are still removed. Otherwise it opens Cull, as today.
-3. **A page that follows a step takes the app's options.** Visible in a second window and after a reload: the controls show the options that the step runs with, also when another window changes them meanwhile. The stopgap goes: the variable `optionsSent` and the special cases that depend on it in `joinStep`, `poll` and the export request.
+3. **A page that follows a step takes the app's options.** Visible in a second window and after a reload: the controls show the options that the step runs with, also when another window changes them meanwhile. The page sends no options before it has those of the app, so a change that is made while the page loads, or after the app didn't answer, doesn't replace them with defaults. The stopgap goes: the variable `optionsSent` and the special cases that depend on it in `joinStep`, `poll` and the export request.
 4. **Not restored by this change:** strictness, adaptive thresholds, quality rescue, the similarity threshold, the file type and the pair mode. The app doesn't hold them yet, so a reload still brings back their defaults, as the requirement "A step runs with the settings that the user set" says. That requirement is not changed. The answer is built so that a later change only has to add these fields. Also not restored: the selected dates, and the last lists of Cull and People.
 
 **Requests that fail**
@@ -44,7 +44,7 @@ None.
 - `step-control`:
   - "The page follows the running step" is modified: the page takes the app's options, also when the step ends.
   - "A start or a connection that fails" is modified: it says how many attempts, and that a slow answer counts as a failure.
-  - New requirements: what the app says it holds; what a loaded page shows; the time limit of the page's requests; an export or a download that can no longer be followed; a Stop before the start is answered.
+  - New requirements: what the app says it holds; that Cull or Dedup replaces the ranking; what a loaded page shows; that the page sends no options before it has those of the app; the time limit of the page's requests; an export or a download that can no longer be followed; a Stop before the start is answered.
 - `finish-step`: in "God Mode ends in Finish", the scenario about a reloaded page no longer fits, because a reloaded page follows the running step by itself. It is reworded, and a scenario says what a reload during God Mode does.
 
 `local-access` needs no delta: its requirements are about every request, so they cover the new route. "A step runs with the settings that the user set" stays word for word.

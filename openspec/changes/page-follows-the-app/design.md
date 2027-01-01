@@ -64,8 +64,15 @@ It answers with exactly these fields:
 
 ### 2. The page takes the answer into its variables and controls
 
-One function takes an answer of `/api/state`:
-- For each field of `options` that is there, it sets the variable of the page (`weights`, `topn`, `peopleCoverage`, `suggestCrops`, `suggestBrighter`, `alike`). A field that is missing leaves its variable alone, so an answer with more fields, or fewer, does no harm.
+The page sends no options before it has those of the app. Two variables keep that: `optionsKnown` says whether it has them, and `changedHere` has the names of the options that the user changed on this page and that the app doesn't have yet, with each weight as a name of its own.
+
+One function, `readOptions()`, asks `/api/state` with the polling of decision 7, so up to three times, and takes the answer. Requests for it at the same time share one. `selectAgain()`, a start and God Mode wait for it if the options are not known. Without an answer they send nothing and say what they say today after a failure. An export sends the options first if none were sent yet, so it waits too.
+
+`optionsKnown` is false when the page is loaded, after a refusal with 409 and when a followed step ends. In the last two cases, another window can have changed the options.
+
+`takeState()` takes an answer of `/api/state`:
+- It leaves every option alone that is in `changedHere`. `selectAgain()` empties that list when it sends the options, and fills it again if that fails. During a search for improvements the list stays as it is (decision 5). A refusal with 409 empties it, because the page then takes the app's options in place of its own.
+- For each other field of `options` that is there, it sets the variable of the page (`weights`, `topn`, `peopleCoverage`, `suggestCrops`, `suggestBrighter`, `alike`). A field that is missing leaves its variable alone, so an answer with more fields, or fewer, does no harm.
 - It sets `rankedFolder` to `ranked_folder`.
 - It draws the settings of the open step again (`renderSettings()`), which fills the controls from the variables.
 
@@ -73,9 +80,9 @@ It doesn't touch the four variables of Cull and Dedup (`strictness`, `adaptive`,
 
 ### 3. Loading
 
-The script runs as today up to its end, and then asks `/api/state` once, with the time limit of decision 6. Until the answer is there or has failed, Start and God Mode are disabled, so that no start goes out with the defaults of the script.
+The script runs as today up to its end, and then reads the options (decision 2). Until the answer is there or three attempts have failed, Start and God Mode are disabled. The tabs and the controls of the settings work: what is changed there is sent once the answer is there, on top of the app's values.
 
-- **No usable answer:** a message says that Photo Curator doesn't answer, and the page stays as it is today after loading.
+- **No usable answer:** a message says that Photo Curator doesn't answer, and the page stays as it is today after loading. The next action that sends options reads them first.
 - **Otherwise** it takes the answer (decision 2). If `folder` is not null, it sets the page's `folder`, writes it into the folder field, and reads its dates (`loadDates()`), as choosing a folder does. Then:
   - `running` is not null: it joins that step for `running_folder` (decision 4), with this answer. If that is another folder than the chosen one, a message names it. Otherwise there is none.
   - Else, if the chosen folder is the ranked one: it opens Rank (`activateStep('rank')`). That asks for the ranking in the way a change of tab does, by sending the options with `selectAgain()`. They are the ones just read, so the app holds the same afterwards.
@@ -88,19 +95,20 @@ The script runs as today up to its end, and then asks `/api/state` once, with th
 
 ### 4. Joining a step
 
-`joinStep(step, folder)` is called after a refusal with 409 and when the page loads. After a refusal it first asks `/api/state`. When the page loads, it has the answer already.
+`joinStep(step, folder)` is called after a refusal with 409 and when the page loads. After a refusal it first reads the options (decision 2). When the page loads, it has the answer already.
 
-- **No usable answer:** the page doesn't follow. It says that the connection was lost and shows the Start button, as `loseStep` does. The next Start is refused again and leads here again. Following without the app's options would bring back what the stopgap was for.
+- **No usable answer:** the page doesn't follow. It says that the connection was lost and shows the Start button, as `loseStep` does. The next Start is refused again and leads here again. Showing the ranking again would send the options, so the page reads them first, and sends nothing if that fails too. Following without the app's options would bring back what the stopgap was for.
 - **Otherwise** it takes the answer (decision 2), opens the step and shows it as running, as today. The step and its folder are those of the refusal, as today. If the step has ended meanwhile, the first progress answer says so, and the page shows its results.
 - The ranked folder comes from the answer. The line that takes the folder of a running Finish as the ranked one goes.
 - `runCoverage` stays false for a step that the page didn't start. The app's People Coverage says what is on now, not what Rank was started with, and another window can switch it on while Rank runs. Whether Rank has found the faces follows from its answer, as today.
 
 ### 5. When a followed step ends
 
-When a step that the page joined ends, `poll` asks `/api/state` again and takes the answer, because the window that started the step can have changed an option meanwhile. Three cases keep the page's own values:
-- The step is Finish, and the page has sent a change since it joined. The window that started the search sends its own options once more at the end, and this page does so too. Taking the app's options could undo what the user switched in this window.
-- The page has a change that it hasn't sent yet (`weightTimer` is set). It sends it, as today, and the app then holds the page's values.
-- There is no usable answer. The page keeps what it took when it joined.
+When a step that the page joined ends, `poll` waits for what this page is sending, reads the options again and takes the answer, because the window that started the step can have changed an option meanwhile. These stay as they are on the page:
+- What is in `changedHere`: a change that the page hasn't sent yet, and how alike faces must be, which is only sent with the next request that needs it.
+- After Finish, everything that the user changed on this page since it joined, also if it was sent. The window that started the search sends its own options once more at the end, and this page does so too. Taking the app's options could undo what the user switched in this window.
+
+If there is no usable answer, the page keeps what it took when it joined, but doesn't send it: `optionsKnown` is false, so the next action reads the options first.
 
 A step that the page started itself doesn't ask: the page sent the options with the start and with every change since.
 
@@ -131,7 +139,7 @@ A step that the page started itself doesn't ask: the page sent the options with 
 - Without a usable answer, it tries again after 1 second, then after 2 seconds, and after the third failure in a row it calls `lost()`. These are the numbers of `poll` today.
 - A slow answer is a failure (decision 6). So an app that is gone is noticed after about 3 seconds, and one that accepts connections and doesn't answer after about 33.
 
-It is used in three places:
+Reading the options uses it too (decision 2). The other three places:
 
 | Loop | `each` | `lost` |
 |---|---|---|
@@ -229,7 +237,7 @@ The index of decisions in `ARCHITECTURE.md` gets a line for this change under "S
 - [After a reload during God Mode, the steps that were left don't run] → As today. The scenario in `finish-step` now says so.
 - [After a reload, the selected dates are all dates] → As today for a reloaded page. The steps after Cull use the dates of the last Cull, and the page says when those differ from the selected ones.
 - [A folder that was only typed is not restored] → The app learns the folder from Browse and from a start. Sending every typed path to be remembered would let a half-typed path become the chosen folder.
-- [The loading code disables Start for a moment] → The answer is local and small. After the time limit at the latest, the buttons work.
+- [The loading code disables Start for a moment] → The answer is local and small. If the app is gone, the buttons work after about 3 seconds, and if it accepts connections and doesn't answer, after about 33.
 - [Parts of this have no automatic test] → The browser test covers a reload during a step and after Rank, a dropped answer and a Stop before the answer. The loss of an export or a download, the time limit, `autocomplete` and the browser's cache are checked by hand, and the tasks say how. The browser test can't see the cache, because looking at each request switches it off.
 
 ## Migration Plan
