@@ -295,8 +295,8 @@ def _reason(error):
     return getattr(error, 'strerror', None) or str(error) or type(error).__name__
 
 
-def _export_one(source, folder, rank, profile, crop, brighter):
-    """Export one photo under its final name. Returns notes. If that fails, nothing is left."""
+def _export_one(source, folder, rank, name, profile, crop, brighter):
+    """Export one photo under its final `name`. Returns notes. If that fails, nothing is left."""
     partial = folder / f'.{rank:03d}.part'
     try:
         applied, not_applied = {}, []
@@ -309,11 +309,11 @@ def _export_one(source, folder, rank, profile, crop, brighter):
             elif accepted:
                 not_applied.append(exact_copy if now else changed)
         if profile.kind == 'copy':
-            name, notes = source.name, _write_copy(source, partial)
+            notes = _write_copy(source, partial)
         else:
-            name, notes = f'{source.stem}.jpg', _write_jpeg(source, partial, profile, **applied)
+            notes = _write_jpeg(source, partial, profile, **applied)
         notes = [*notes, *not_applied]
-        partial.rename(folder / f'{rank:03d}_{name}')
+        partial.rename(folder / name)
         return notes
     except Exception:
         try:
@@ -321,6 +321,16 @@ def _export_one(source, folder, rank, profile, crop, brighter):
         except OSError:           # never created, or the disk is gone
             pass
         raise
+
+
+def names_for(paths, profile):
+    """The name of the exported file of each photo, best photo first: its rank, and the photo's
+    name with the extension that the profile gives it. Decided before anything is written."""
+    return [f'{rank:03d}_{_own_name(source, profile)}' for rank, source in enumerate(paths, 1)]
+
+
+def _own_name(source, profile):
+    return source.name if profile.kind == 'copy' else f'{source.stem}.jpg'
 
 
 def export_photos(paths, photo_folder, output, profile,
@@ -345,6 +355,7 @@ def export_photos(paths, photo_folder, output, profile,
     folder = _new_folder(output, name or f'{photos} - {profile.name}')
     paths, results, gone = list(map(Path, paths)), {}, threading.Event()
     crops, brighter = dict(crops or {}), dict(brighter or {})
+    names = names_for(paths, profile)
 
     def export(rank):
         """In a worker thread. Each photo has its own files and its own entry in `results`,
@@ -354,7 +365,7 @@ def export_photos(paths, photo_folder, output, profile,
         elif not should_stop():
             source = paths[rank - 1]
             try:
-                results[rank] = None, _export_one(source, folder, rank, profile,
+                results[rank] = None, _export_one(source, folder, rank, names[rank - 1], profile,
                                                   crops.get(str(source)),
                                                   brighter.get(str(source)))
             except Exception as e:        # each image library raises its own kinds
