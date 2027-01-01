@@ -6,8 +6,11 @@ import json
 import shutil
 
 import pytest
+from fake_faces import dark_photo
+from helpers import save, scene
+from page_helpers import start, up_to_rank
 
-from curator import cli, models
+from curator import cli, measure, models, pipeline
 from curator.improvements import KINDS, entries_of
 
 each_kind = pytest.mark.parametrize('kind', KINDS, ids=lambda kind: kind.name)
@@ -23,6 +26,13 @@ def damage(tmp_path, monkeypatch):
         (included / entry.files[0].name).write_bytes(b'damaged')
         return entry.files[0].name
     return damage
+
+
+@pytest.fixture
+def folder(tmp_path, body_model):
+    """A photo that gets a suggestion of each kind."""
+    dark_photo(tmp_path / 'photos' / 'both.png', 'shadow', size=(1200, 900), start=500)
+    return tmp_path / 'photos'
 
 
 def checks(capsys):
@@ -45,3 +55,68 @@ def test_doctor(kind, capsys, damage):
             assert 'Download Photo Curator again.' in detail and 'models install' not in detail
         else:
             assert (result, detail) == ('ok', 'can be used')
+
+
+@each_kind
+def test_what_the_page_says_about_damaged_models(kind, client, damage):
+    def problems():
+        response = client.get(f'/api/{kind.name}/problems')
+        assert response.status_code == 200
+        return response.json['problems']
+    assert problems() == []
+    for count, entry in enumerate(kind.entries(), 1):
+        name = damage(entry)
+        assert len(problems()) == count and sum(name in problem for problem in problems()) == 1
+
+
+def option(kind):
+    return '--' + kind.setting.replace('_', '-')
+
+
+@each_kind
+def test_run_stops_if_a_model_is_damaged(kind, command, damage, tmp_path):
+    save(tmp_path / 'photos' / 'a.png', scene(1))
+    for entry in reversed(kind.entries()):
+        name = damage(entry)
+        code, document, _ = command(tmp_path / 'photos', option(kind))
+        assert code == 1 and document['photos'] == []
+        assert f"{kind.feature} can't be used: {name}" in document['message']
+
+
+@each_kind
+def test_the_result_of_run(kind, folder, command):
+    code, document, _ = command(folder, option(kind))
+    counts, (one,) = document['counts'], document['photos']
+    assert code == 0 and 'suggested' in one.values() and document['warnings'] == []
+    assert {key: n for key, n in counts.items() if key.endswith('suggested')} == {
+        f'{kind.name} suggested': 1}
+    assert 'With a suggestion for a' in document['message']
+
+
+@each_kind
+def test_finish_on_the_page(kind, folder, client):
+    up_to_rank(client, folder)
+    answer = start(client, 'finish', folder, **{kind.setting: True})
+    assert answer['status'].startswith(f'Done · looked for {kind.what} in 1 photo')
+    (one,) = answer['photos']
+    assert one[kind.name] and answer['not_searched'] == ''
+
+
+@each_kind
+def test_a_photo_that_cannot_be_searched(kind, folder, command, client, monkeypatch):
+    """Both front ends say so, and the other kinds go on."""
+    def fails(store, photo, step, *how):
+        if step == kind.measurement()[0]:
+            raise measure.PhotoProblem('an odd photo')
+        return measure.measure(store, photo, step, *how)
+    monkeypatch.setattr(pipeline, 'measure', fails)
+    _, document, _ = command(folder, *map(option, KINDS))
+    others = {other.name for other in KINDS if other is not kind}
+    assert {name for name in (k.name for k in KINDS)
+            if document['counts'][f'{name} suggested']} == others
+    assert len(document['warnings']) == 1
+    up_to_rank(client, folder)
+    answer = start(client, 'finish', folder, **{k.setting: True for k in KINDS})
+    assert f"couldn't look for {kind.what} in 1 photo" in answer['status']
+    assert answer['status'].count("couldn't look for") == 1
+    assert {k.name for k in KINDS if k.name in answer['photos'][0]} == others
