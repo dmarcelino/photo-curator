@@ -289,6 +289,7 @@ def _initial_state():
         'excluded': set(),          # paths of photos removed in Rank: the next one moves up
         'taken_out': set(),         # and in Finish: nothing takes their place
         'dates': _no_dates(),
+        'places': {},               # for _known_place()
         **{step: NEW_ENTRY[step]() for step in STEPS},
         'export': {'running': False, 'progress': 0, 'status': 'Idle', 'result': None},
         # The download for People. `error` says why the last one failed.
@@ -606,6 +607,19 @@ def claim(step, folder, prepare=lambda: None):
     return prepared, before
 
 
+def _as_name(folder):
+    """A folder's name without what doesn't matter in it, such as a separator at the end, and on
+    Windows its case. Follows no link, because it looks at nothing on the disk."""
+    return os.path.normcase(os.path.normpath(folder))
+
+
+def _known_place(folder):
+    """Where a folder of this name was when a step was last started for it, or None if none was.
+    For a name that nobody checked: on Windows, looking up one such as //server/share would make
+    the system contact that computer."""
+    return state['places'].get(_as_name(folder)) if folder else None
+
+
 def empty(step, folder, settings, selected=None):
     """Forget the last results of a claimed step, and remember the settings that the new ones are
     made with. Returns those: `settings` with the dates that the step uses. `selected` is the range
@@ -614,7 +628,8 @@ def empty(step, folder, settings, selected=None):
     new = {field: value for field, value in NEW_ENTRY[step]().items() if field not in NOT_RUNNING}
     if step != 'finish':                     # which has its photos from the ranking
         settings = replace(settings, **_range_for(step, folder, settings, selected))
-    new.update(src_folder=str(folder), place=os.path.realpath(folder), settings=settings,
+    place = state['places'][_as_name(folder)] = os.path.realpath(folder)
+    new.update(src_folder=str(folder), place=place, settings=settings,
                status='Scanning…' if step == 'cull' else 'Preparing…')
     # The name counts too: the page would show that ranking as the one of this folder.
     if step in ('cull', 'dedup') and (state['rank']['src_folder'] == str(folder)
@@ -1914,8 +1929,10 @@ def api_dates():
 def api_ranges():
     """For the page: for each step after Cull, the range of dates that its results for this
     folder are from, if it has any, and the range that it would use now, with the step that this
-    one is from. None is the selected one, which only the page knows."""
-    folder, settings = request.args.get('folder', ''), state['settings']
+    one is from. None is the selected one, which only the page knows. Any page in the browser can
+    send this request, so it doesn't look the folder up: a link, or another case of the name, is
+    only known once a step was started for it."""
+    folder, settings = _known_place(request.args.get('folder')), state['settings']
     has_results = {'dedup': _is_complete('dedup', folder),
                    'rank': _is_ranked(folder),
                    'people': bool(state['people']['found'])

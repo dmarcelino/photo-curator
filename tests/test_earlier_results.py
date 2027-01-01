@@ -1,6 +1,7 @@
 """Whether a step uses the results of the steps before it, if they were made with something
 else than what it gets: other settings, or another name of the folder."""
 
+import os
 from dataclasses import fields, replace
 
 import pytest
@@ -307,16 +308,69 @@ def test_the_answers_keep_the_name_of_the_request(three, client, model, threads)
     assert start(client, 'finish', three)['folder'] == asked
 
 
+def ranges(client, folder):
+    return client.get('/api/ranges', query_string={'folder': str(folder)}).json
+
+
+NO_RANGES = dict.fromkeys(('dedup', 'rank', 'people'), {'used': None, 'next': None, 'from': None})
+
+
 def test_the_ranges_for_another_name(three, client, model):
     for step in ('dedup', 'rank', 'people'):
         start(client, step, three)
-
-    def ranges(folder):
-        return client.get('/api/ranges', query_string={'folder': folder}).json
-    known = ranges(str(three))
+    known = ranges(client, three)
     assert all(known[step]['used'] for step in ('dedup', 'rank', 'people'))
     assert known['rank']['from'] == 'dedup'
-    assert ranges(f'{three}/') == known
-    for other in ('', str(three.parent), 'a\0b'):
-        assert all(about == {'used': None, 'next': None, 'from': None}
-                   for about in ranges(other).values()), other
+    assert ranges(client, f'{three}/') == known
+    for other in ('', three.parent, 'a\0b'):
+        assert ranges(client, other) == NO_RANGES, other
+
+
+def test_the_ranges_for_a_link(three, tmp_path, client):
+    """The app doesn't look where a name points to before a step was started for it."""
+    link = link_to(tmp_path / 'link', three)
+    start(client, 'cull', three)
+    assert ranges(client, link) == NO_RANGES
+    start(client, 'dedup', link)
+    known = ranges(client, link)
+    assert known['dedup']['used'] and known['dedup']['from'] == known['rank']['from'] == 'cull'
+    assert ranges(client, three) == known
+
+
+def test_the_ranges_for_a_link_that_points_to_another_folder_since(three, client, moved_link):
+    """Those of the folder that the last step under this name was about."""
+    link, move, other = moved_link
+    start(client, 'cull', link)
+    move()
+    start(client, 'dedup', link)
+    known = ranges(client, link)
+    assert known['dedup'] == {'used': {'start': None, 'end': None}, 'next': None, 'from': None}
+    assert known['rank']['from'] == 'dedup'
+    assert start(client, 'rank', link)['range'] == known['rank']['next']
+    # No step was started under these names, and the app doesn't look them up.
+    assert ranges(client, three) == ranges(client, other) == NO_RANGES
+
+
+def test_asking_for_ranges_looks_nothing_up(three, client, monkeypatch):
+    """Any page in the browser can send this request, and on Windows, looking up a name such as
+    //server/share makes the system contact that computer."""
+    for step in ('cull', 'dedup', 'rank'):
+        start(client, step, three)
+    asked, looked_up = ('//other.invalid/share', r'\\other.invalid\share', f'{three}/',
+                        three, three.parent / 'PHOTOS', three / 'inner' / '..'), []
+
+    def note(name, function):
+        def noting(*args, **options):
+            looked_up.append((name, args))
+            return function(*args, **options)
+        return noting
+    with monkeypatch.context() as patch:
+        for module, names_ in ((os.path, ('realpath', 'samefile', 'isdir', 'isfile', 'exists',
+                                          'lexists', 'islink')),
+                               (os, ('stat', 'lstat', 'readlink', 'listdir', 'scandir'))):
+            for name in names_:
+                patch.setattr(module, name, note(name, getattr(module, name)))
+        answers = [ranges(client, name) for name in asked]
+        assert not looked_up
+    assert answers[0] == answers[1] == NO_RANGES
+    assert answers[2] == answers[3] and answers[3]['rank']['used']
