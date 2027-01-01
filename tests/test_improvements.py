@@ -4,13 +4,14 @@ kind does is in the tests for crops and for brighter versions."""
 
 import json
 import shutil
+from dataclasses import replace
 
 import pytest
 from fake_faces import dark_photo
 from helpers import save, scene
 from page_helpers import start, up_to_rank
 
-from curator import cli, measure, models, pipeline
+from curator import cli, improvements, measure, models, pipeline
 from curator.improvements import KINDS, entries_of
 
 each_kind = pytest.mark.parametrize('kind', KINDS, ids=lambda kind: kind.name)
@@ -120,3 +121,13 @@ def test_a_photo_that_cannot_be_searched(kind, folder, command, client, monkeypa
     assert f"couldn't look for {kind.what} in 1 photo" in answer['status']
     assert answer['status'].count("couldn't look for") == 1
     assert {k.name for k in KINDS if k.name in answer['photos'][0]} == others
+
+
+def test_a_kind_that_the_page_has_no_place_for(folder, client, app, monkeypatch):
+    """Finish ends as failed, like with any other error, and the page doesn't wait forever."""
+    kind = replace(KINDS[0], name='unknown')
+    up_to_rank(client, folder)
+    monkeypatch.setattr(improvements, 'KINDS', (*KINDS, kind))
+    answer = start(client, 'finish', folder, **{kind.setting: True})
+    assert app.state['finish']['outcome'] == 'failed'
+    assert answer['status'].startswith('Error') and not answer['running']

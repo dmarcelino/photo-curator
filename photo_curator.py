@@ -1372,10 +1372,10 @@ def run_finish(ranking, names, settings, *loaded):
     Doesn't change which photos are selected."""
     s, search, clock = state['finish'], ranking['search'], _Clock()
     kinds = improvements.asked_for(settings)
-    # What earlier searches for this ranking found. This one adds to it.
-    suggested = {kind.name: search[_SEARCH_OF[kind.name][0]] for kind in kinds}
-    searched = {kind.name: search[_SEARCH_OF[kind.name][1]] for kind in kinds}
     with _ending('finish'):
+        # What earlier searches for this ranking found. This one adds to it.
+        suggested = {kind.name: search[_SEARCH_OF[kind.name][0]] for kind in kinds}
+        searched = {kind.name: search[_SEARCH_OF[kind.name][1]] for kind in kinds}
         with open_store() as store:
             analysis = Analysis(store, ranking['src_folder'], settings,
                                 photos={name: ranking['photos'][name] for name in names})
