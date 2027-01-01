@@ -176,6 +176,8 @@ class Server:
 
     def __init__(self):
         self.files, self.promised, self.requests = dict(CONTENTS), {}, []
+        self.answers = threading.Event()     # cleared, nothing of a file is sent yet
+        self.answers.set()
         self.go_on = threading.Event()       # cleared, half of each file is held back
         self.go_on.set()
         outer = self
@@ -186,6 +188,7 @@ class Server:
                 content = outer.files.get(self.path[1:])
                 if content is None:
                     return self.send_error(404)
+                assert outer.answers.wait(30)
                 self.send_response(200)
                 self.send_header('Content-Length',
                                  str(outer.promised.get(self.path[1:], len(content))))
@@ -206,6 +209,7 @@ class Server:
         threading.Thread(target=self.http.serve_forever, args=(0.01,), daemon=True).start()
 
     def stop(self):
+        self.answers.set()
         self.go_on.set()
         self.http.shutdown()
         self.http.server_close()
@@ -322,15 +326,25 @@ def test_ctrl_c_in_the_middle_of_a_file(server, command, monkeypatch):
     assert in_folder() == {'finder.onnx': CONTENTS['finder.onnx']}
 
 
-def test_the_progress_of_a_download(server, monkeypatch):
-    """Over all files, in parts."""
+@pytest.mark.parametrize('late', [False, True], ids=['at once', 'late'])
+def test_the_progress_of_a_download(server, monkeypatch, late):
+    """Over all files, in parts. It is also reported while nothing arrives: as 0, if the server
+    hasn't answered yet."""
     monkeypatch.setattr(models, '_PART', 1000)
     said, total = [], sum(map(len, CONTENTS.values()))
-    models.install(faces.CURRENT, say=lambda text: None,
-                   progress=lambda done, of: said.append((done, of)))
+    if late:
+        server.answers.clear()
+
+    def progress(done, of):
+        said.append((done, of))
+        server.answers.set()
+    models.install(faces.CURRENT, say=lambda text: None, progress=progress)
     done = [count for count, _ in said]
     assert {of for _, of in said} == {total} and done == sorted(done) and done[-1] == total
-    assert len(set(done)) == sum(-(-len(content) // 1000) for content in CONTENTS.values())
+    assert done[0] == 0 or not late
+    # Without the 0: on a busy computer, the server can also be late by itself.
+    parts = sum(-(-len(content) // 1000) for content in CONTENTS.values())
+    assert len(set(done) - {0}) == parts
     assert in_folder() == CONTENTS
 
 
