@@ -228,6 +228,10 @@ class Window:
     def shows_step(self, step):
         expect(self.page.locator('.step.active')).to_have_attribute('data-step', step)
 
+    def set_top(self, n):
+        with self.page.expect_response('**/api/weights'):
+            self.page.fill('#topn', str(n))
+
     def start(self):
         self.page.click('#startBtn')
 
@@ -423,6 +427,38 @@ def test_a_second_start_leads_to_the_step_that_runs(started):
         for window in first, second:
             window.shows_progress('Stopped')
             window.is_ready()
+
+        # Now the windows have other options. The second one follows with those of the app, and its
+        # Stop was for its own start, which is refused.
+        for window in first, second:
+            window.open_step('rank')
+        first.set_top(6)
+        expect(second.page.locator('#topn')).to_have_value('50')
+        app.hold()
+        first.start()
+        first.shows_progress('Ranking')
+        second.expected = {('/api/run/rank', 409)}
+        held, already_sent = [], len(second.sent)
+        second.page.route('**/api/run/rank', held.append)
+        with second.page.expect_request('**/api/run/rank'):
+            second.start()
+        second.shows_stop()
+        second.page.click('#startBtn')
+        expect(second.page.locator('#startBtn')).to_have_text('Stopping…')
+        held[0].continue_()
+        second.says('Rank is still running')
+        second.shows_progress('Ranking')
+        second.shows_stop()
+        expect(second.page.locator('#topn')).to_have_value('6')
+
+        first.set_top(4)                     # which the second one learns when the step ends
+        app.release()
+        for window in first, second:
+            window.shows_progress('Done')
+            window.is_ready()
+            expect(window.page.locator('#topn')).to_have_value('4')
+            expect(window.page.locator('#gallery .photo-card')).to_have_count(4)
+        assert '/api/stop/rank' not in [path for path, _ in second.sent[already_sent:]]
 
 
 def test_god_mode_stops_after_a_failure(started):

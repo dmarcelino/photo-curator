@@ -82,9 +82,19 @@ def test_another_folder_was_chosen(folder, other, client, app, monkeypatch):
     assert (answer['folder'], answer['ranked_folder']) == (str(other), str(folder))
 
 
+def test_the_folder_of_a_step_is_not_the_chosen_one(folder, other, client, app, threads,
+                                                    monkeypatch):
+    threads.hold()
+    assert client.post('/api/run/cull', json={'folder': str(folder)}).json == {'ok': True}
+    monkeypatch.setattr(app, 'native_folder_dialog', lambda *how, **options: str(other))
+    client.post('/api/browse')
+    answer = held(client)
+    assert (answer['folder'], answer['running_folder']) == (str(other), str(folder))
+
+
 @pytest.mark.parametrize('step', ['cull', 'dedup'])
 def test_a_ranking_from_before_the_last_cull_or_dedup(step, folder, client, threads):
-    """The window that started the step no longer shows the ranking, so a loaded one doesn't either."""
+    """The window that started the step stops showing the ranking, so a loaded one doesn't show it."""
     ranked = start(client, 'rank', folder)
     threads.hold()
     assert client.post(f'/api/run/{step}', json={'folder': str(folder)}).json == {'ok': True}
