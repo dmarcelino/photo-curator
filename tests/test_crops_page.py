@@ -69,9 +69,9 @@ def test_weights_n_and_removed_photos(folder, client, body_model):
     for n in (1, 2, 4):
         answer = choose(client, topn=n, weights={'color': 50})
         assert set(marks(answer)) == {'far1.png', 'far2.png'} & set(names(answer))
-    answer = client.post('/api/exclude', json={'path': str(folder / 'far1.png')}).json
+    answer = client.post('/api/decision', json={'path': str(folder / 'far1.png'), 'choice': 'removed'}).json
     assert set(marks(answer)) == {'far2.png'}
-    assert len(marks(client.post('/api/restore', json={'all': True}).json)) == 2
+    assert len(marks(client.post('/api/decision', json={'restore': True}).json)) == 2
     assert body_model.calls == calls
 
 

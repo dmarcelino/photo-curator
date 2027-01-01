@@ -80,7 +80,8 @@ def empty(step, folder, settings, selected=None):
         return settings
     with session._ranking_lock:
         state['rank'].update(new)
-        state['excluded'], state['taken_out'] = set(), set()
+        # The photos that the user removed stay removed. Only the gaps of Finish close.
+        state['taken_out'] = frozenset()
     return settings
 
 
@@ -226,16 +227,21 @@ def _duration(sec):
 
 
 class _Clock:
-    """Elapsed and remaining time of a step."""
+    """Elapsed and remaining time of a step. The remaining time only counts what came after
+    measuring(): what a step reads before its photos, such as their dates, says nothing about
+    how long a photo takes."""
 
     def __init__(self):
-        self.start = time.time()
+        self.start = self.since = time.time()
+
+    def measuring(self):
+        self.since = time.time()
 
     def elapsed(self):
         return _duration(time.time() - self.start)
 
     def eta(self, done, total):
-        return _duration((time.time() - self.start) / max(done, 1) * (total - done))
+        return _duration((time.time() - self.since) / max(done, 1) * (total - done))
 
 
 # A first look at a photo finds the faces. The later ones take about half as long, because the
@@ -308,15 +314,26 @@ def _not_searched(count, what):
 # --------------------------------------------------------------------------- #
 #  CULL
 # --------------------------------------------------------------------------- #
-def _narrow(analysis, s):
-    """Leave out the photos outside the range. Returns whether the step can go on."""
+def _reading_dates(s):
+    """What a step says while it reads when its photos were taken, and how it is stopped."""
     def watch(done, total, photo):
         if s['cancel']:
             _say(s, f"Stopped while reading when the photos were taken, at {done}/{total}")
             raise Stopped
         _say(s, f"Reading when the photos were taken ({done+1}/{total})")
+    return watch
 
-    analysis.narrow(watch)
+
+def _when_taken(analysis, s):
+    """{name: when it was taken, or None} for the photos of a step, so that the page can show
+    them in that order. Only the files that the app doesn't know yet are read, and one that is
+    out of reach counts as one without a date. Measures and saves nothing."""
+    return dates.read(analysis.photos.values(), _reading_dates(s), analysis.at_once)
+
+
+def _narrow(analysis, s):
+    """Leave out the photos outside the range. Returns whether the step can go on."""
+    analysis.narrow(_reading_dates(s))
     if not analysis.photos and (analysis.outside or analysis.problems):
         what = 'No readable photo' if analysis.problems else 'No photo'
         _say(s, f'{what} in this folder was taken in the selected dates, so nothing was measured'
@@ -333,28 +350,33 @@ def run_cull(folder, settings):
         session._outdate_dedup(s['place'])
         with open_store() as store:
             analysis = Analysis(store, folder, settings)
+            session.read_decisions(store, 'cull')
             if not _narrow(analysis, s):
                 return
+            clock.measuring()
 
             def publish():
-                photos, kept, count = [], [], dict.fromkeys(TIERS, 0)
-                for name, (tier, star) in analysis.tiers().items():
+                photos, count = [], dict.fromkeys(TIERS, 0)
+                tiers = analysis.tiers()
+                # A photo that the user included is handed on, whatever its tier.
+                handed_on = set(decide.kept({name: tier for name, (tier, _) in tiers.items()},
+                                            session._included(s['place'])))
+                kept = [str(analysis.photos[name].path) for name in tiers if name in handed_on]
+                for name, (tier, star) in tiers.items():
                     path = str(analysis.photos[name].path)
                     count[tier] += 1
-                    if tier != 'blurry':
-                        kept.append(path)
                     badge, bt = session._badge_for(tier, star)
                     photos.append({'name': name, 'path': path, 'thumb': pictures.thumb_url(path),
                                    'score': f"{analysis.culled[name]['sharpness']:.0f}",
                                    'badge': badge, 'badgeType': bt, 'tier': tier,
                                    'raw': is_raw(path), 'fmt': fmt_of(path), 'heic': is_heif(path),
-                                   'kept': tier != 'blurry', 'rejected': tier == 'blurry'})
+                                   'kept': name in handed_on, 'rejected': name not in handed_on})
                 # Newest-processed first in the live grid (no scrolling to bottom).
                 # Only the display order is reversed; `kept` stays in capture order
                 # so Dedup/Rank still receive survivors in their natural sequence.
                 s['photos'] = photos[::-1]
                 s.update(count)
-                s['sharp_paths'] = kept   # kept = sharp + soft (flows to Dedup/Rank)
+                s['sharp_paths'] = kept   # sharp, soft and included (flows to Dedup/Rank)
 
             def show():
                 with session._marks_lock:
@@ -409,11 +431,13 @@ def run_dedup(folder, settings):
     with _ending('dedup'):
         with open_store() as store:
             analysis = Analysis(store, folder, settings)
+            session.read_decisions(store, 'dedup')
             if not _narrow(analysis, s):
                 return
-            names = session._culled_names(analysis)
-            if names is None:
-                names = list(analysis.photos)
+            clock.measuring()
+            hands_on = session._culled_with(analysis)
+            names = hands_on(session._included(s['place'])) if hands_on else list(analysis.photos)
+            s['from_cull'] = hands_on.keeps if hands_on else None
             # Honor the Cull file-type filter (RAW / JPG / specific format), and
             # collapse RAW+JPG pairs of the same frame (setting in Dedup panel).
             names, _, _ = decide.without_other_types(names, analysis.settings)
@@ -422,30 +446,20 @@ def run_dedup(folder, settings):
                          else f'No {ftype_label(settings.type)} images to dedup') + _unread(analysis))
                 return
 
-            def path_of(name):
-                return str(analysis.photos[name].path)
-
             def refresh(final=False):
                 # During the live run, cap to the most-recent GRID_CAP so the browser
                 # stays responsive. When finished, show ALL survivors so every kept
                 # photo can be reviewed (rendered once, with lazy-loading images).
-                # Each card knows how many frames collapsed into it → "Best of N".
-                clusters = analysis.groups.clusters
-                shown = clusters if final else clusters[-GRID_CAP:]
-                s['photos'] = [
-                    {'name': c.best, 'path': path_of(c.best),
-                     'thumb': pictures.thumb_url(path_of(c.best)),
-                     'score': f"{c.sharpness:.0f}", 'group': len(c.members),
-                     'badge': 'KEPT', 'badgeType': 'good', 'kept': True}
-                    for c in reversed(shown)]   # most-recently-kept first
-                s['groups'] = len(clusters)
+                with session._marks_lock:
+                    session.show_dedup(analysis.groups, None if final else GRID_CAP)
+                    if final:
+                        s['grouping'] = analysis.groups     # for a decision that comes later
                 last_refresh[0] = time.time()
 
             def watch(done, total, photo):
                 unique = len(analysis.groups.clusters)
                 if s['cancel']:
                     refresh(final=True)
-                    s['kept_paths'] = [path_of(name) for name in analysis.best()]
                     _say(s, f"Stopped · {unique} unique of {done} "
                             f"({(unique/done*100) if done else 0:.0f}%) · elapsed {clock.elapsed()}")
                     raise Stopped
@@ -457,10 +471,7 @@ def run_dedup(folder, settings):
                         f"elapsed {clock.elapsed()} · ETA {clock.eta(done, total)}")
 
             analysis.dedup(names, watch)
-            refresh(final=True)
-            kept = [path_of(name) for name in analysis.best()]
-            s['kept_paths'] = kept
-            s['grouping'] = analysis.groups     # Rank adds the photos that are left out
+            refresh(final=True)                 # Rank adds the photos that are left out
             s['complete'] = True   # full pass finished — survivors safe to chain
             s['progress'] = 100
             # Like Cull, count only what could be measured. Rank gets the others too, and tries again.
@@ -482,8 +493,11 @@ def run_rank(folder, settings, model=None):
     with _ending('rank'):
         with open_store() as store:
             analysis = Analysis(store, folder, settings)
+            session.read_decisions(store, 'rank')
             if not _narrow(analysis, s):
                 return
+            s['dates'] = _when_taken(analysis, s)
+            clock.measuring()
             with session._accepted_lock:
                 s.update(photos=analysis.photos, crops=store.crops(folder),
                          brighter=store.brighter(folder), kept=store.kept_as_they_are(folder))
@@ -491,26 +505,53 @@ def run_rank(folder, settings, model=None):
             # folder; otherwise rank the whole folder. Never chain off a partial run,
             # or off a Dedup from before the latest Cull decisions, or with another file type or
             # RAW+JPG setting: what it kept can lack the photos that are asked for now.
-            dd = state['dedup']
-            culled, why = session._culled_names(analysis), session._changed_since_dedup(folder, settings)
+            why = session._changed_since_dedup(folder, settings)
+            hands_on, stands = session._culled_with(analysis), session._kept_with(analysis)
             if why == '':
-                names, chain = session._names_in(analysis, dd['kept_paths']), 'dedup survivors'
-                analysis.use_groups(dd['grouping'])
-            elif culled is not None:
-                names, chain = culled, 'sharp photos'
-            else:
-                names, chain = list(analysis.photos), 'all photos'
+                analysis.use_groups(state['dedup']['grouping'])
+            included = session._included(s['place'])
+            culled = hands_on(included) if hands_on else None
+
+            def take(included):
+                """What Rank takes with these included photos, from what Cull and Dedup have
+                now: (the names of the photos that can be selected, the reasons of the others,
+                the number of pairs, and how many there were before the file type counted)."""
+                handed_on = hands_on(included) if hands_on else None
+                # An inclusion that changes what Cull hands on outdates the Dedup.
+                if why == '' and handed_on == culled:
+                    names = stands(included)
+                elif handed_on is not None:
+                    names = handed_on
+                else:
+                    names = list(analysis.photos)
+                # Honor the Cull file-type filter (RAW / JPG / specific format), and
+                # collapse RAW+JPG pairs too (covers ranking straight from Cull/folder).
+                return (*decide.without_other_types(names, analysis.settings), len(names))
+
+            def would(included):
+                """For session._taken(): the names, and why an included photo is not one."""
+                names, reasons, _, _ = take(included)
+                could = list(analysis.photos) if hands_on is None else hands_on(included)
+                _, filtered, _ = decide.without_other_types(could, analysis.settings)
+                return names, {name: filtered.get(name, 'not handed on')
+                               for name in set(included).intersection(analysis.photos)
+                               if name not in names}
+
+            names, reasons, npairs, before = take(included)
+            chain = ('dedup survivors' if why == '' else
+                     'sharp photos' if culled is not None else 'all photos')
             if why:
                 chain += f' · {why}, run Dedup again to leave out duplicates'
-            # Honor the Cull file-type filter (RAW / JPG / specific format), and
-            # collapse RAW+JPG pairs too (covers ranking straight from Cull/folder).
-            before = len(names)
-            names, reasons, npairs = decide.without_other_types(names, analysis.settings)
             if settings.type != 'all':
                 of_type = before - sum(r == 'other type' for r in reasons.values())
                 chain += f' · {ftype_label(settings.type)} only ({of_type} of {before})'
             if npairs:
                 chain += f' · {npairs} RAW+JPG pairs → {settings.pairs.upper()}'
+            s['taken'] = session._taken(names, would, hands_on.blurry if hands_on else None)
+            s['outside'] = set(analysis.outside)
+            # Also those whose date could not be read: they are not among the photos any more.
+            no_date = set(analysis.problems)
+            s['unreadable'] = set(no_date)
 
             skip = set(names)
             if culled is not None:
@@ -545,6 +586,8 @@ def run_rank(folder, settings, model=None):
                         f"ETA {clock.eta(len(names) + done, everything)}")
 
             analysis.rank(names, s['scores'], watch)
+            s['unreadable'] = no_date | skip.intersection(
+                [*analysis.problems, *(state['cull']['unread'] if culled is not None else ())])
             s['complete'] = True
             analysis.rank_others(others, s['left_out'], watch_others)
             unread = _unread(analysis)       # not later: a photo without faces was read
@@ -570,19 +613,19 @@ def run_rank(folder, settings, model=None):
                     'checking how sharp the faces are in', scored + in_folder))
                 with_photos = {name: (analysis.photos[name], those)
                                for name, those in found.items()}
-                groups = analysis.groups.group_of if analysis.groups else {}
                 can_be_selected = list(analysis.photos if culled is None else culled)
                 with session._ignore_lock:
                     ignored = analysis.ignored_faces(faces.CURRENT)
                     s['people'] = {
                         'found': with_photos, 'sharpness': sharpness, 'ignored': ignored,
-                        'groups': {name: c.best for name, c in groups.items()},
-                        'left_out': analysis.left_out(can_be_selected, names),
-                        # For a mark that is changed later.
-                        'left_out_with': lambda marks: decide.left_out(
-                            analysis.photos, can_be_selected, marks, analysis.settings, names)}
+                        'groups': analysis.groups.keys(included) if analysis.groups else {},
+                        'left_out': analysis.left_out(can_be_selected, names, included),
+                        # For a mark or an inclusion that is changed later.
+                        'left_out_with': lambda marks, included: decide.left_out(
+                            analysis.photos, can_be_selected, marks, analysis.settings, names,
+                            included)}
                     # So that People shows the same.
-                    state['people'].update(found=with_photos, ignored=ignored,
+                    state['people'].update(found=with_photos, ignored=ignored, dates=s['dates'],
                                            src_folder=str(folder), place=s['place'],
                                            settings=settings)
 
@@ -700,8 +743,11 @@ def run_people(folder, settings, entry, model):
     with _ending('people'):
         with open_store() as store:
             analysis = Analysis(store, folder, settings)
+            session.read_decisions(store, 'people')
             if not _narrow(analysis, s):
                 return
+            s['dates'] = _when_taken(analysis, s)
+            clock.measuring()
 
             def summary():
                 count = sum(map(len, found.values()))
@@ -814,7 +860,8 @@ def run_install():
         s['running'] = False
 
 
-def run_export(paths, photo_folder, output, profile, crops, name=None, brighter=None):
+def run_export(paths, photo_folder, output, profile, crops, name=None, brighter=None,
+               original_names=False):
     """Export photos in the background. Works on its own copy of the ranked list, of the
     accepted crops and of the brighter versions, so new weights or another folder don't
     affect it."""
@@ -826,7 +873,8 @@ def run_export(paths, photo_folder, output, profile, crops, name=None, brighter=
 
     try:
         result = export_photos(paths, photo_folder, output, profile,
-                               on_progress, lambda: s['cancel'], crops, name, brighter=brighter)
+                               on_progress, lambda: s['cancel'], crops, name, brighter=brighter,
+                               original_names=original_names)
         s['result'] = asdict(result)
         s['progress'] = 100
         s['status'] = (f"{'Stopped' if result.stopped else 'Done'} · exported "

@@ -17,10 +17,11 @@ SHARP, SOFT, SOFTER = 60, 10, 5              # the limit is LIMIT
 LIMIT = 25
 
 
-def photo(name, score, *people, group=None, standard=True, left_out=False, **faces):
-    """Everyone in `people` has a sharp face, and those in `faces` the given one."""
+def photo(name, score, *people, group=None, standard=True, left_out=False, fixed=False, **faces):
+    """Everyone in `people` has a sharp face, and those in `faces` the given one. A `fixed` one
+    was included by the user."""
     return Photo(name, score, group or name, standard and not left_out, left_out,
-                 {**dict.fromkeys(people, SHARP), **faces})
+                 {**dict.fromkeys(people, SHARP), **faces}, fixed)
 
 
 def choose(photos, top, **options):
@@ -170,6 +171,52 @@ def test_the_only_sharp_face_was_left_out():
     photos = [photo('removed', 90, 'ann', left_out=True, group='g'),
               photo('blurred', 20, group='g', ann=SOFT)]
     assert choose(photos, 2).missing == {'ann': LEFT_OUT}            # one appearance
+
+
+def test_an_included_photo_is_always_in_the_selection():
+    photos = [*scenery(3), photo('mine', 5, fixed=True), photo('ann', 30, 'ann')]
+    result = choose(photos, 2)
+    assert result.selected == ['ann', 'mine'] and result.missing == {}
+    assert result.chosen == {'ann'} and result.made_room == {'view0'}
+    # Without people, it is the standard selection.
+    assert choose([*scenery(3), photo('mine', 5, fixed=True)], 2).selected == ['view0', 'mine']
+
+
+def test_an_included_photo_covers_whom_it_shows():
+    photos = [*scenery(3), photo('mine', 5, 'ann', fixed=True), photo('better', 60, 'ann')]
+    result = choose(photos, 1)
+    assert result.selected == ['mine'] and result.missing == {} and result.chosen == set()
+    result = choose(photos, 2)                                    # a second appearance
+    assert result.selected == ['better', 'mine'] and result.chosen == {'better'}
+    assert choose(photos, 3).selected == ['view0', 'better', 'mine']
+
+
+def test_an_included_photo_is_not_exchanged_for_a_similar_one():
+    photos = [photo('mine', 5, 'ann', group='g', fixed=True),
+              photo('both', 60, 'ann', 'bob', group='g'), *scenery(2)]
+    result = choose(photos, 2)
+    assert 'mine' in result.selected and 'both' in result.selected       # a second one of the group
+    result = choose(photos, 1)
+    assert result.selected == ['mine'] and result.missing == {'bob': NO_PLACE}
+
+
+def test_more_included_photos_than_places():
+    photos = [*(photo(f'mine{i}', 50 - i, fixed=True) for i in range(3)), photo('ann', 90, 'ann'),
+              photo('ann2', 80, 'ann')]
+    result = choose(photos, 2)
+    assert result.selected == ['mine0', 'mine1', 'mine2']
+    assert result.missing == {'ann': NO_PLACE} and result.made_room == set()
+
+
+def test_the_steps_give_the_same_with_included_photos_every_time():
+    rng = random.Random(3)
+    photos = [photo(f'p{i}', rng.randint(1, 99), *rng.sample(['ann', 'bob', 'cat', 'dan'], rng.randint(0, 2)),
+                    group=f'g{rng.randint(0, 11)}', fixed=i % 5 == 0) for i in range(30)]
+    first = choose(photos, 8)
+    assert {p.name for p in photos if p.fixed} <= set(first.selected) and len(first.selected) == 8
+    scores = {p.name: p.score for p in photos}
+    assert first.selected == sorted(first.selected, key=lambda name: -scores[name])
+    assert all(choose(photos, 8) == first for _ in range(3))
 
 
 # ------------------------------------------------------------- tidying up and filling

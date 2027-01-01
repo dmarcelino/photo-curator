@@ -17,7 +17,7 @@ from curator.folders import IMG_EXTS, folder_problem
 from curator.images import HAS_HEIF, HAS_RAWPY, needs_jpeg_preview
 from curator.people import everyone, without_ignored
 from curator.pipeline import described
-from curator.store import TIERS, StoreError, open_store
+from curator.store import CHOICES, TIERS, StoreError, open_store
 
 from . import pictures, session, steps, system
 from .session import state
@@ -352,10 +352,12 @@ def api_progress(step):
                   'outcome': None if running else s['outcome']}
         if step == 'cull':
             answer.update(photos=s['photos'], range=session._range_of(step),
+                          decisions=session.decisions_for(step),
                           stats={'images': len(s['photos']), 'sharp': s['sharp'],
                                  'soft': s['soft'], 'blurry': s['blurry']})
         elif step == 'dedup':
             answer.update(photos=s['photos'], range=session._range_of(step),
+                          decisions=session.decisions_for(step),
                           stats={'groups': s['groups']})
         elif step == 'rank':
             answer.update(stats={'images': s['total']}, **session.ranking())
@@ -410,17 +412,23 @@ def api_install_people():
 @app.route('/api/people')
 def api_people():
     """The people in the photos of the last run, with how `alike` their faces must
-    be, and separately those whom the user ignores. Only compares what is in memory, so
-    the page can ask whenever that changes."""
+    be, and separately those whom the user ignores. With the `order` "rank", each person's
+    faces from the best photos come first, if the folder is ranked. With "date", and without
+    a ranking, those from the oldest photos do. The answer says which order it is, and whether
+    the folder is ranked. Only compares what is in memory, so the page can ask whenever that
+    changes."""
     entry = faces.CURRENT
     alike = request.args.get('alike', entry.alike, type=float)
     _, problem = session._take_options({'alike': alike})
     if problem:
         return jsonify({'error': problem}), 400
+    order = request.args.get('order', session.ORDERS[0])
+    if order not in session.ORDERS:
+        return jsonify({'error': 'The order is by rank or by date'}), 400
     found, marks = state['people']['found'], state['people']['ignored']
     people, partly, small = everyone({name: those for name, (_, those) in found.items()},
                                      alike, entry.smallest)
-    people, ignored = without_ignored(people, marks)
+    (people, ignored), order, ranked = session.in_order(order, *without_ignored(people, marks))
 
     def as_json(sample):
         photo, _ = found[sample.photo]
@@ -430,7 +438,9 @@ def api_people():
     return jsonify({'people': [[as_json(s) for s in person] for person in people],
                     'ignored': [[as_json(s) for s in person] for person in ignored],
                     'partly': [as_json(s) for s in partly],
-                    'small': [as_json(s) for s in small]})
+                    'small': [as_json(s) for s in small],
+                    'order': order, 'ranked': ranked,
+                    'decisions': session.decisions_for('people')})
 
 
 @app.route('/api/people/ignore', methods=['POST'])
@@ -536,17 +546,27 @@ def api_weights():
     return jsonify({'ok': True, 'options': session._options(), **session.ranking()})
 
 
-@app.route('/api/exclude', methods=['POST'])
-def api_exclude():
-    """Remove a photo from the selection, in Rank or in Finish."""
+@app.route('/api/decision', methods=['POST'])
+def api_decision():
+    """Include or remove the photo at `path`, or with the `choice` null neither, and answer with
+    the ranking. The decision is saved for the photo's folder. A removal that names the `step`
+    Finish leaves a gap in the selection: in Rank, which is about the best N photos, the next
+    one takes the place. With `restore` and nothing else, no photo of the ranked folder is
+    removed any more."""
     data = _request_body()
-    return jsonify(session.remove_photo(_photo_path(data), data.get('step') == 'finish'))
-
-
-@app.route('/api/restore', methods=['POST'])
-def api_restore():
-    data = _request_body()
-    return jsonify(session.restore_photos(_photo_path(data), data.get('all')))
+    if data == {'restore': True}:
+        answer, status = session.restore_removed()
+    elif (set(data) - {'step'} != {'path', 'choice'} or not isinstance(data['path'], str)
+            or not (data['choice'] is None or data['choice'] in CHOICES)
+            or data.get('step') not in (None, *session.STEPS)):
+        return jsonify({'error': 'Say which photo, and whether it is included, removed or '
+                                 'neither'}), 400
+    else:
+        answer, status = session.decide_about(data['path'], data['choice'],
+                                              in_finish=data.get('step') == 'finish')
+    if status != 200:
+        return jsonify(answer), status
+    return jsonify({'ok': True, **session.ranking()})
 
 
 @app.route('/api/toggle-status', methods=['POST'])
@@ -571,7 +591,8 @@ _export_lock = threading.Lock()     # two requests at once must not both start
 @app.route('/api/export', methods=['POST'])
 def api_export():
     """Start exporting the TOP N as ranked now, with a profile, to a new folder
-    in the output folder. Without one, that is a folder with today's date in the downloads."""
+    in the output folder. Without one, that is a folder with today's date in the downloads.
+    With `original_names`, the files have the names of the photos, without the rank."""
     data = _request_body()
     profile = data.get('profile')
     profile = PROFILES.get(profile) if isinstance(profile, str) else None
@@ -582,6 +603,9 @@ def api_export():
     settings, problem = session._take_options({k: v for k, v in data.items() if k == 'topn'})
     if problem:
         return jsonify({'error': problem}), 400
+    original_names = data.get('original_names', False)
+    if not isinstance(original_names, bool):
+        return jsonify({'error': 'original_names must be true or false'}), 400
     folder, paths, crops, light = session.to_export(settings.top)
     if not folder or not Path(folder).is_dir():
         return jsonify({'error': 'Rank a folder first'}), 400
@@ -600,6 +624,6 @@ def api_export():
         s.update({'running': True, 'cancel': False, 'progress': 0,
                   'status': 'Preparing…', 'result': None})
     threading.Thread(target=steps.run_export,
-                     args=(paths, folder, output, profile, crops, name, light),
+                     args=(paths, folder, output, profile, crops, name, light, original_names),
                      daemon=True).start()
     return jsonify({'ok': True})

@@ -15,7 +15,8 @@ from PIL import Image
 
 from curator import export as export_module
 from curator import workers
-from curator.export import PROFILES, downloads_folder, export_photos, output_problem
+from curator.export import (NOTE_RENAMED, PROFILES, downloads_folder, export_photos, names_for,
+                            output_problem)
 from curator.folders import list_images
 from curator.pipeline import to_apply
 from curator.ranking import PhotoScoreV3
@@ -33,7 +34,7 @@ def folder(tmp_path, app):
     values = {'a.jpg': dict(sharpness=90, color=10),
               'b.heic': dict(sharpness=50, color=70),
               'raw.rw2': dict(sharpness=70, color=70, composition=50)}
-    app.state['rank']['src_folder'] = str(folder)
+    app.state['rank'].update(src_folder=str(folder), place=os.path.realpath(folder), photos=paths)
     app.state['rank']['scores'] = [PhotoScoreV3(name, str(path), **values[name])
                                    for name, path in paths.items()]
     return folder
@@ -130,6 +131,67 @@ def test_photos_with_the_same_name_do_not_clash(folder, output):
     assert files(result.folder) == ['001_a.jpg', '002_a.jpg']
 
 
+def test_original_names(folder, output):
+    paths = [folder / 'b.heic', folder / 'a.jpg']
+    result = export_photos(paths, folder, output, PROFILES['whatsapp-hd'], original_names=True)
+    assert files(result.folder) == ['a.jpg', 'b.jpg'] and result.notes == []
+    result = export_photos(paths, folder, output, PROFILES['originals'], original_names=True)
+    assert files(result.folder) == ['a.jpg', 'b.heic'] and result.notes == []
+    assert Path(result.folder, 'b.heic').read_bytes() == (folder / 'b.heic').read_bytes()
+
+
+def test_the_better_photo_keeps_a_name_that_two_would_get(folder, output):
+    save(folder / 'a.png', scene(3))
+    result = export_photos([folder / 'a.png', folder / 'b.heic', folder / 'a.jpg'], folder, output,
+                           PROFILES['whatsapp-hd'], original_names=True)
+    assert files(result.folder) == ['a 2.jpg', 'a.jpg', 'b.jpg']
+    assert result.notes == [{'name': 'a.jpg', 'note': NOTE_RENAMED.format(name='a 2.jpg')}]
+    with Image.open(Path(result.folder, 'a.jpg')) as first, Image.open(folder / 'a.png') as source:
+        assert first.size == source.size
+    # Exact copies keep their extensions, so these two don't clash.
+    result = export_photos([folder / 'a.png', folder / 'a.jpg'], folder, output,
+                           PROFILES['originals'], original_names=True)
+    assert files(result.folder) == ['a.jpg', 'a.png'] and result.notes == []
+
+
+def names(profile, *photos):
+    return names_for([Path(name) for name in photos], PROFILES[profile], original=True)
+
+
+def test_which_names_clash():
+    assert names_for([Path('b.heic'), Path('a.jpg')], PROFILES['whatsapp-hd']) == [
+        '001_b.jpg', '002_a.jpg']
+    assert names('whatsapp-hd', 'IMG_1.JPG', 'IMG_1.CR2') == ['IMG_1.jpg', 'IMG_1 2.jpg']
+    # Only the case differs: one file on macOS and Windows.
+    assert names('originals', 'a.jpg', 'A.JPG', 'b.jpg') == ['a.jpg', 'A 2.JPG', 'b.jpg']
+    # And an accent that is written in another way.
+    assert names('originals', 'caf\u00e9.jpg', 'cafe\u0301.jpg')[1] == 'cafe\u0301 2.jpg'
+    # A photo whose name is its own alone keeps it, also if it looks like a number.
+    assert names('whatsapp-hd', 'a.heic', 'a.jpg', 'a 2.jpg') == ['a.jpg', 'a 3.jpg', 'a 2.jpg']
+    assert names('whatsapp-hd', 'a.heic', 'a.jpg', 'a.png', 'a 3.jpg') == [
+        'a.jpg', 'a 2.jpg', 'a 4.jpg', 'a 3.jpg']
+    assert names('whatsapp-hd', 'x.tar.png', 'x.tar.jpg') == ['x.tar.jpg', 'x.tar 2.jpg']
+
+
+def test_a_name_with_a_number_is_there_if_the_first_photo_fails(folder, output):
+    (folder / 'a.png').write_bytes(b'not a photo')
+    result = export_photos([folder / 'a.png', folder / 'a.jpg'], folder, output,
+                           PROFILES['whatsapp-hd'], original_names=True)
+    assert files(result.folder) == ['a 2.jpg'] and [f['name'] for f in result.failed] == ['a.png']
+
+
+def test_original_names_from_the_page(folder, output, client, export):
+    result = export(output, topn=2, original_names=True)
+    assert files(result['folder']) == ['b.jpg', 'raw.jpg']
+    result = export(output, topn=2, original_names=False)
+    assert files(result['folder']) == ['001_raw.jpg', '002_b.jpg']
+    for wrong in ('yes', 1, None):
+        answer = client.post('/api/export', json={'profile': 'whatsapp-hd', 'output': str(output),
+                                                  'original_names': wrong})
+        assert answer.status_code == 400 and 'true or false' in answer.json['error']
+    assert len(files(output)) == 2
+
+
 def test_asking_for_more_than_there_is(folder, output, export):
     assert export(output, topn=50)['exported'] == 3
 
@@ -155,12 +217,12 @@ def test_weights_change_the_order(folder, output, export, client):
 
 
 def test_removed_photos_are_skipped_until_restored(folder, output, export, client):
-    result = client.post('/api/exclude', json={'path': str(folder / 'raw.rw2')}).json
+    result = client.post('/api/decision', json={'path': str(folder / 'raw.rw2'), 'choice': 'removed'}).json
     assert result['removed'] == 1
     assert [p['name'] for p in result['photos']] == ['b.heic', 'a.jpg']
     assert files(export(output, 'originals')['folder']) == ['001_b.heic', '002_a.jpg']
 
-    result = client.post('/api/restore', json={'all': True}).json
+    result = client.post('/api/decision', json={'restore': True}).json
     assert (result['removed'], len(result['photos'])) == (0, 3)
 
 
@@ -515,7 +577,7 @@ def test_changes_during_an_export_do_not_affect_it(folder, output, export, clien
     def change():
         assert paused.reached()
         client.post('/api/weights', json={'weights': {'sharpness': 1}, 'topn': 1})
-        client.post('/api/exclude', json={'path': str(folder / 'a.jpg')})
+        client.post('/api/decision', json={'path': str(folder / 'a.jpg'), 'choice': 'removed'})
         client.post('/api/browse')
         rank(other)
         paused.set()

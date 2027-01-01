@@ -42,6 +42,8 @@
               <input type="text" id="exportOutput" placeholder="Downloads" aria-describedby="exportWhere">
               <button class="btn" id="exportBrowse">Browse…</button></div>
             <div class="slider-value" id="exportWhere" style="overflow-wrap:anywhere"></div></div>
+          <div class="export-names"><label class="check"><input type="checkbox" id="exportOriginalNames" aria-describedby="exportNamesHelp" autocomplete="off"> Keep original file names</label>
+            <div class="slider-value" id="exportNamesHelp"></div></div>
           <div id="exportResult"></div>
         </div>
       </div>
@@ -74,7 +76,7 @@
       <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
       <div class="progress-text" id="progressText">…</div>
     </div>
-    <div class="filter-bar" id="filterBar" role="group" aria-label="Which photos to show" style="display:none"></div>
+    <div class="filter-bar" id="filterBar" role="group" aria-label="Which photos to show, and in which order" style="display:none"></div>
     <div class="pager" id="pager" style="display:none"></div>
     <div class="notice" id="datesChanged" role="status"></div>
     <div class="notice" id="cullChanged" role="status"></div>
@@ -89,8 +91,8 @@
   <div class="lb-bar">
     <div><div id="lbName">—</div><div style="font-size:12px;opacity:.7" id="lbCount"></div></div>
     <div class="lb-actions">
+      <button class="lb-btn include" id="lbInclude" aria-pressed="false">☆ Include</button>
       <button class="lb-btn toggle" id="lbToggle" style="display:none">→ Blurry</button>
-      <button class="lb-btn restore" id="lbRestore" style="display:none">↺ Restore all</button>
       <button class="lb-btn remove" id="lbRemove" style="display:none">✕ Remove</button>
       <button class="lb-close" id="lbClose">✕</button>
     </div>

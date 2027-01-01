@@ -116,6 +116,8 @@ class FastBatchDeduplicator:
         self._features = {}          # the best photo of a group is often needed again
         self.clusters: List[Cluster] = []
         self.group_of = {}           # name: its Cluster
+        self.set_aside = set()       # names of the photos that were added as left out
+        self.sharpness = {}          # name: the sharpness it was added with
         # Vectorized matching state, parallel to self.clusters[:self._count]:
         #   _rep_bits  (cap, 24) uint8   — packed signatures of the best photos
         #   _rep_ts    (cap,)    float64 — capture time (nan if unknown)
@@ -164,6 +166,9 @@ class FastBatchDeduplicator:
 
         Returns True if the photo started a new group."""
         packed = None if signature is None else np.packbits(signature)
+        if left_out:
+            self.set_aside.add(name)
+        self.sharpness[name] = sharpness
         found = self._find(name, packed, ts)
         if found is None:
             self._ensure_capacity()
@@ -179,6 +184,28 @@ class FastBatchDeduplicator:
             c.best, c.sharpness = name, sharpness
             self._represent(found, packed, ts)
         return False
+
+    def standing(self, cluster, included=()):
+        """The photos that stand for a group which can be selected: those that the user
+        `included`, in the order in which they were added, or else its best one. A photo that
+        was added as left out never stands for it. Changes nothing in the groups: new photos
+        are still compared with the best one."""
+        return [name for name in cluster.members
+                if name in included and name not in self.set_aside] or [cluster.best]
+
+    def size(self, cluster):
+        """How many photos that can be selected a group has."""
+        return sum(name not in self.set_aside for name in cluster.members)
+
+    def kept(self, included=()):
+        """The photos that stand for the groups, in the order of the groups."""
+        return [name for c in self.clusters if not c.left_out
+                for name in self.standing(c, included)]
+
+    def keys(self, included=()):
+        """{name: the first photo that stands for its group}, for every photo that has one."""
+        return {name: self.standing(c, included)[0] if not c.left_out else c.best
+                for name, c in self.group_of.items()}
 
     def _find(self, name, packed, ts):
         """The index of the group that the photo belongs to, or None."""

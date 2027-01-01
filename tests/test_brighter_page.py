@@ -123,9 +123,9 @@ def test_weights_n_and_removed_photos(folder, client):
     for n in (1, 2, 4):
         answer = choose(client, topn=n, weights={'color': 50})
         assert set(marks(answer)) == set(BOTH) & set(names(answer))
-    answer = client.post('/api/exclude', json={'path': str(folder / 'dark.png')}).json
+    answer = client.post('/api/decision', json={'path': str(folder / 'dark.png'), 'choice': 'removed'}).json
     assert set(marks(answer)) == {'both.png'}
-    assert marks(client.post('/api/restore', json={'all': True}).json) == BOTH
+    assert marks(client.post('/api/decision', json={'restore': True}).json) == BOTH
 
 
 @pytest.mark.parametrize('broken', ['lightness', 'bodies'])

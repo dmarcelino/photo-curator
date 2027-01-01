@@ -23,7 +23,7 @@ from .folders import folder_problem
 from .models import IncludedError, ModelError
 from .pipeline import (DEFAULT_WEIGHTS, FILE_TYPES, SETTINGS, Settings, defaults, file_type,
                        limits_of, run)
-from .store import StoreError, damaged_files, delete_measured, notice, open_store
+from .store import INCLUDED, StoreError, damaged_files, delete_measured, notice, open_store
 from .workers import Stopped
 
 OK, FAILED, MISUSED, INCOMPLETE, INTERRUPTED = 0, 1, 2, 3, 130
@@ -117,6 +117,9 @@ def _parser():
                         'they are only listed')
     p.add_argument('--profile', choices=list(PROFILES), default=default.profile,
                    help='what to export (default: %(default)s)')
+    p.add_argument('--original-names', action='store_true',
+                   help="with --output: keep the photos' file names, without the rank in front "
+                        'of them; of two photos with the same name, the second one gets a number')
     p.add_argument('--top', type=_number(int, limits_of('top')), default=default.top,
                    metavar='N',
                    help='how many photos to select (default: %(default)s)')
@@ -290,6 +293,7 @@ def _run(args):
         strictness=args.strictness, adaptive=args.adaptive, rescue=args.rescue,
         similarity=args.similarity, type=args.type, pairs=args.pairs,
         weights={**DEFAULT_WEIGHTS, **dict(args.weight)}, top=args.top, profile=args.profile,
+        original_names=args.original_names,
         people_coverage=args.people_coverage, suggest_crops=args.suggest_crops,
         suggest_brighter=args.suggest_brighter,
         alike=defaults().alike if args.alike is None else args.alike,
@@ -397,6 +401,7 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         brighter[light] += 1
         document['photos'].append({
             **asdict(d), 'tier': result.tiers.get(d.name), 'marked': d.name in result.marked,
+            'decided': result.decided.get(d.name),
             'score': round(weighted_overall(score, settings.weights), 1) if score else None,
             'crop': crop, 'brighter': light})
     counts = Counter(d.reason for d in result.decisions)
@@ -445,6 +450,17 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         else:
             message += (f' People found: {found}, covered: {covered}, not covered: {missing}'
                         + (f', ignored: {ignored}.' if ignored else '.'))
+    # What the user decided on the page, so that nobody wonders about the selection.
+    chosen = {d.name for d in result.decisions if d.rank}
+    included = [name for name, choice in result.decided.items() if choice == INCLUDED]
+    removed = len(result.decided) - len(included)
+    if chosen.intersection(included):
+        message += f' Included by you: {len(chosen.intersection(included))}.'
+    if len(included) > len(chosen.intersection(included)):
+        count = len(included) - len(chosen.intersection(included))
+        message += f' {_photos(count)} that you included could not be selected.'
+    if removed:
+        message += f' Removed by you: {removed}.'
     if crops['accepted']:
         message += f" With a crop that you accepted: {crops['accepted']}."
     if brighter['accepted']:
@@ -462,7 +478,8 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
     export = export_photos([paths[rank] for rank in sorted(paths)], document['folder'],
                            document['output'], PROFILES[settings.profile],
                            lambda done, total, name: progress.show('export', done, total, name),
-                           lambda: interrupt.asked, result.crops, brighter=result.brighter)
+                           lambda: interrupt.asked, result.crops, brighter=result.brighter,
+                           original_names=settings.original_names)
     document['export'] = asdict(export)
     message += f' Exported {export.exported} of them'
     message += f' to {export.folder}.' if export.folder else '.'
@@ -495,6 +512,9 @@ def _list_photos(document):
     for title, lines in (
             ('Could not be read', [(p['name'], p['detail']) for p in document['photos']
                                    if p['reason'] == 'unreadable']),
+            ('Included by you, but not selected', [
+                (p['name'], p['reason']) for p in document['photos']
+                if p['decided'] == INCLUDED and not p['rank'] and p['reason'] != 'unreadable']),
             ('Not exported', [(p['name'], p['reason']) for p in export['failed']]),
             ('Good to know', [(p['name'], p['note']) for p in export['notes']])):
         if lines:

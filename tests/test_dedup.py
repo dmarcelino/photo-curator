@@ -147,3 +147,40 @@ def test_a_replaced_photo_gets_a_new_signature(tmp_path, dedup):
     assert len(dedup(tmp_path)) == 1
     save(tmp_path / 'b.jpg', scene(2, (900, 700)))
     assert len(dedup(tmp_path)) == 2
+
+
+# ------------------------------------------------------------------ included photos
+
+def burst():
+    """One group of three, of which `b` is the sharpest, and a photo on its own."""
+    dd = FastBatchDeduplicator()
+    for name, sharpness in (('a', 50), ('b', 70), ('c', 60)):
+        dd.add_photo(name, sharpness, np.ones(192, dtype=bool), None)
+    dd.add_photo('other', 40, np.zeros(192, dtype=bool), None)
+    return dd
+
+
+def test_an_included_photo_stands_for_its_group():
+    dd = burst()
+    assert dd.kept() == ['b', 'other'] == dd.kept({'other', 'gone'})
+    assert dd.kept({'c'}) == ['c', 'other']
+    assert dd.kept({'c', 'a'}) == ['a', 'c', 'other']             # in the order of the group
+    assert dd.keys({'c'}) == {'a': 'c', 'b': 'c', 'c': 'c', 'other': 'other'}
+    assert dd.keys({'c', 'a'})['b'] == 'a'
+
+
+def test_an_inclusion_changes_no_group():
+    dd = burst()
+    before = [(c.best, list(c.members)) for c in dd.clusters]
+    dd.kept({'a'})
+    dd.add_photo('d', 65, np.ones(192, dtype=bool), None)         # still compared with `b`
+    assert [(c.best, c.members) for c in dd.clusters] == [
+        (before[0][0], [*before[0][1], 'd']), before[1]]
+
+
+def test_a_photo_that_was_left_out_never_stands_for_a_group():
+    dd = burst()
+    dd.add_photo('late', 99, np.ones(192, dtype=bool), None, left_out=True)
+    dd.add_photo('alone', 99, np.tile([True, False], 96), None, left_out=True)
+    assert dd.kept({'late', 'alone'}) == ['b', 'other']
+    assert dd.keys({'late', 'alone'})['late'] == 'b' and dd.keys()['alone'] == 'alone'

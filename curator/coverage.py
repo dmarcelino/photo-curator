@@ -7,7 +7,7 @@ recognised. The steps are described in the README under "People Coverage".
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
-from .decide import weighted_overall
+from .decide import weighted_overall, with_places
 
 # How many of 100 points the score of a photo changes at most when the places that
 # coverage doesn't need are filled: up if its people appear less often in the
@@ -27,6 +27,7 @@ class Photo:
     standard: bool              # it can be in the standard selection
     left_out: bool              # by the user, so it is never chosen
     people: dict                # {person: how sharp their face in it is}
+    fixed: bool = False         # included by the user, so it is always in the selection
 
 
 @dataclass
@@ -56,21 +57,25 @@ class Coverage:
         return self.people - len(self.missing)
 
 
-def choose(scores, others, weights, top, groups, left_out, people, sharpness, sharp_enough):
+def choose(scores, others, weights, top, groups, left_out, people, sharpness, sharp_enough,
+           included=()):
     """The Coverage for the scores of the photos that can be in the standard selection,
     and of the `others`.
 
     groups     {name: something that is the same for similar photos}
     left_out   the names of the photos that the user left out
     people     a list of people.Samples for each person
-    sharpness  {name: how sharp each of its faces is}"""
+    sharpness  {name: how sharp each of its faces is}
+    included   the names of the photos that the user included. Those of them that can be in
+               the standard selection are in every selection"""
     faces = defaultdict(dict)
     for person, samples in enumerate(people):
         for s in samples:
             if s.photo in sharpness:
                 faces[s.photo][person] = sharpness[s.photo][s.number]
     photos = [Photo(s.filename, weighted_overall(s, weights), groups.get(s.filename, s.filename),
-                    standard, s.filename in left_out, faces.get(s.filename, {}))
+                    standard, s.filename in left_out, faces.get(s.filename, {}),
+                    standard and s.filename in included)
               for those, standard in ((scores, True), (others, False)) for s in those]
     result = cover(photos, top, sharp_enough)
     # Someone was recognised, but then none of their photos could be measured completely.
@@ -80,10 +85,9 @@ def choose(scores, others, weights, top, groups, left_out, people, sharpness, sh
 
 
 def cover(photos, top, sharp_enough, balance=BALANCE_APPEARANCES):
-    """The Coverage of at most `top` of the Photos. Equal scores keep the order of
-    `photos`, as in the standard selection."""
-    standard = [p.name for p in sorted((p for p in photos if p.standard),
-                                       key=lambda p: -p.score)[:top]]
+    """The Coverage of at most `top` of the Photos, or of all that are fixed if those are
+    more. Equal scores keep the order of `photos`, as in the standard selection."""
+    standard = _standard(photos, top)
     people = _People(photos, sharp_enough)
     if not people.everyone:
         return Coverage(standard, set(), set(), set(), 0, {})
@@ -103,6 +107,12 @@ def cover(photos, top, sharp_enough, balance=BALANCE_APPEARANCES):
         shows={photos[i].name: {person for person in people.everyone
                                 if people.shown[i] >> people.bit[person] & 1}
                for i in chosen.photos})
+
+
+def _standard(photos, top):
+    """The names of the standard selection, best first."""
+    best_first = sorted((p for p in photos if p.standard), key=lambda p: -p.score)
+    return [p.name for p in with_places(best_first, top, lambda p: p.fixed)]
 
 
 # --------------------------------------------------------------------------- #
@@ -168,6 +178,10 @@ class _Chosen:
         self.photos = set()
         self.for_coverage = set()            # those of them that steps 1 to 4 chose
         self._in_group = defaultdict(set)    # {group: its chosen photos}
+        # Those that the user included are in it from the start, and stay.
+        self._fixed = {i for i, photo in enumerate(photos) if photo.fixed}
+        for i in sorted(self._fixed):
+            self._add(i, for_coverage=False)
         # Those that can be chosen for someone, the best first.
         self._best_first = sorted((i for i, shown in enumerate(self._shown) if shown),
                                   key=lambda i: (-photos[i].score, photos[i].name))
@@ -265,7 +279,7 @@ class _Chosen:
             gained = self._shown[new] & missing
             if not gained or new in self.photos:
                 continue
-            for old in sorted(self._of_group(new)):
+            for old in sorted(self._of_group(new).difference(self._fixed)):
                 lost = self._needed_for(old, no_longer=twice) & ~self._shown[new]
                 if without_loss and lost:
                     continue

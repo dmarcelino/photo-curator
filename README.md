@@ -110,11 +110,13 @@ Good to know:
 <img width="2139" height="954" alt="Rank radar" src="https://github.com/user-attachments/assets/2499032b-35da-4823-8d01-0efee29c7b58" />
 
 ## 4. Finish and export
-- **4 · Finish** — shows the same **TOP N** as Rank, and has everything that happens to these photos: [suggestions for closer crops](#crop-suggestions) and for [brighter faces](#brighter-faces), if you switch them on, and the export. You can go back to Rank at any time, for example to change a weight: no photo is scored again, and Finish shows the new TOP N. If you use suggestions, press **Start** again for the photos that are new in it. **✕ Remove** takes a photo out of the selection: in Rank, the next photo takes its place, and in Finish, nothing does, so you have one photo less. Pressing **Start** in Rank brings back all removed photos.
+- **4 · Finish** — shows the same **TOP N** as Rank, and has everything that happens to these photos: [suggestions for closer crops](#crop-suggestions) and for [brighter faces](#brighter-faces), if you switch them on, and the export. You can go back to Rank at any time, for example to change a weight: no photo is scored again, and Finish shows the new TOP N. If you use suggestions, press **Start** again for the photos that are new in it. **✕ Remove** takes a photo out of the selection: in Rank, the next photo takes its place, and in Finish, nothing does, so you have one photo less. A removed photo [stays removed](#including-and-removing-photos), also when you press **Start** in Rank again: then the next photo takes its place in Finish too. **restore all** in the sidebar brings all removed photos back.
 
 Finish needs a ranked folder. If you run Cull or Dedup again, or choose another folder, run Rank again first. If you only change in Cull whether a photo is kept, both steps still show the TOP N, with a note that it can be out of date. They also say so if you stopped Rank before all photos were scored.
 
 To see only the photos with suggestions, use the filters above the photos: **Crop suggested** and **Dark faces**. Each one shows the photos with the label of the same name. With both on, you see the photos that have at least one of the two. A photo leaves the filtered gallery when it loses that label, for example because you accepted its crop. **The filters only change what you see:** the ranks stay the same, and the export always has the whole TOP N. While a filter is on, **Showing** in the sidebar says how many photos you see, such as 12 of 50. The filters stay on when you go to another step and come back, and are off after you start Cull, Dedup or Rank.
+
+Next to the filters, **By rank** and **By date** set the order of the photos in Finish. By rank, the best photo comes first. By date, the oldest one does, and photos without a date come last. One of the two is always on. Like the filters, the order only changes what you see: each photo keeps its rank, Rank stays in the order of the ranks, and the export is the same. Your browser remembers the order, also after a restart of Photo Curator.
 
 To export:
 
@@ -127,7 +129,7 @@ To export:
 | **WhatsApp HD** (default) | The [crops](#crop-suggestions) and [brighter versions](#brighter-faces) you accepted apply. JPEGs of at most 4096 pixels on the longest side, at quality 88 with full colour detail (4:4:4), converted to sRGB. Location, camera details, comments and all other metadata are removed. Smaller photos are not enlarged. |
 | **Original files** | Exact copies in their original format, RAW and HEIC included. They are never cropped or brightened, and the result says so for each photo for which you accepted that. ⚠️ They keep the GPS location and all other metadata. |
 
-Every export goes to a new folder. In Downloads, it has the date: `2026-12-29_Photo_Curator_Photos`. In a folder that you chose, it is named after your photo folder and the profile, such as `Christmas - WhatsApp HD`. The next one gets a number, such as `Christmas - WhatsApp HD 2`, so earlier exports are never touched. File names start with the rank: `001_IMG_1234.jpg`. When it is done, the panel shows where the photos are and names any that failed, with the reason. The browser remembers your profile and output folder. To use Downloads again, empty the field. If the remembered folder is gone, Photo Curator says so and empties it for you. If your browser saves its downloads somewhere else, Photo Curator doesn't know that, and uses the Downloads folder of your system.
+Every export goes to a new folder. In Downloads, it has the date: `2026-12-29_Photo_Curator_Photos`. In a folder that you chose, it is named after your photo folder and the profile, such as `Christmas - WhatsApp HD`. The next one gets a number, such as `Christmas - WhatsApp HD 2`, so earlier exports are never touched. File names start with the rank: `001_IMG_1234.jpg`. With **Keep original file names**, they are the names of your photos instead, such as `IMG_1234.jpg`, and so no longer sort from the best photo to the worst. If two photos would get the same name, for example `IMG_1234.CR2` and `IMG_1234.JPG` in WhatsApp HD, the better ranked one keeps it, the other one gets a number, such as `IMG_1234 2.jpg`, and the result says so. When it is done, the panel shows where the photos are and names any that failed, with the reason. The browser remembers your profile, your output folder and whether you keep the original file names. To use Downloads again, empty the field. If the remembered folder is gone, Photo Curator says so and empties it for you. If your browser saves its downloads somewhere else, Photo Curator doesn't know that, and uses the Downloads folder of your system.
 
 **Known limits of WhatsApp HD**
 
@@ -178,6 +180,28 @@ A typical pass on a full card is **Cull → Dedup → Rank → Finish** in order
 
 If the folder has photos of several occasions, [choose the dates](#choosing-dates) in Cull first. All steps then only work on those photos.
 
+### Including and removing photos
+
+Sometimes you know better: a photo is blurry but the only one of a moment, or it is sharp and you don't want it.
+
+- **☆ Include** in the large view of a photo, or the key **I**, selects the photo whatever Photo Curator thinks of it. You can do this in every step and in People. Its card then says **★ Included**. Press it again, and Photo Curator decides again.
+- **✕ Remove** in Rank and Finish takes a photo out of the selection.
+
+An included photo is always handed on and selected:
+
+- Cull hands it on if it is blurry, also if you marked it blurry by hand. Its tier stays what it is.
+- Dedup keeps it in place of the best photo of its group. If you include two photos of one group, it keeps both.
+- Rank selects it if its score is low, and [People Coverage](#people-coverage) never exchanges it for another photo.
+
+Included photos are part of the TOP N, at their place by score: with TOP 10 and three included photos, seven others are selected. If you include more photos than TOP N, all of them are selected and no others, and Rank says so.
+
+**The filters you set yourself still count:** the file type, the RAW+JPG setting and the [dates](#choosing-dates). Rank says which included photos they leave out, and why: the first three by name, and how many more there are.
+
+- A photo that Rank didn't take last time, for example a blurry one, joins when you press **Start** in Rank again. Until then, Rank and Finish say that the TOP N can be out of date. If Cull hands on another photo because of it, Rank then builds on Cull and asks you to run Dedup again, as after a tier that you set by hand.
+- Including and removing exclude each other: what you did last counts.
+- Photo Curator remembers both for this photo folder, also after a restart and when you rename a photo, and [`run`](#command-line) follows them. If you edit a photo, nothing is decided about it any more.
+- To undo: press **★ Included** again, or **restore all** in the sidebar of Rank and Finish for the removed photos.
+
 In a hurry? Press **⚡ God Mode** to run them automatically and jump straight to your ranked TOP N in Finish. Either way, **your photo folder is never changed** — every decision is a label that you can undo.
 
 To be faster, Photo Curator measures several photos at the same time: half as many as your computer has processor cores, and at most eight. That needs more memory while it works: with photos of 40 megapixels, about 2 GB with four at a time and 3 GB with eight, on the Mac where it was measured. The **WhatsApp HD** export works the same way, and needs up to about 5 GB with eight such photos at a time. Copies of **Original files** are made one by one, because that is faster.
@@ -194,7 +218,7 @@ Photo Curator never creates, changes, moves or deletes anything in the folder yo
 
 The **People** tab shows who is in which photos of a folder. It is separate from the four steps: it can run before or after any of them, but not while Cull, Dedup, Rank or Finish runs, and none of them starts while People runs. It looks at every readable photo in the [dates](#choosing-dates) of Cull, also blurry ones and duplicates, and changes nothing in Cull, Dedup, Rank, Finish or God Mode. Only if you switch [People Coverage](#people-coverage) on does the selection take people into account.
 
-- **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window.
+- **In several photos** — one row per person, with those in the most photos first. Select a face to open its photo, or **Show all** if a row is too long for the window. Above the people, **By rank** and **By date** set the order of the faces in each row. The rows themselves stay as they are. By rank, the face from the photo with the best score comes first, and photos without a score come last. The weights of Rank count for that. By date, the face from the oldest photo comes first, and photos without a date come last. If you ranked this folder, the order is by rank until you change it. If you didn't, it is by date, and **By rank** can't be chosen. Your browser remembers this order too, apart from the one of Finish.
 - **In one photo** — people who were not recognised in another photo.
 - **Ignored** — people you chose to [ignore](#ignoring-people), if there are any.
 - **Only partly visible** — faces at the edge of a photo that are not alike enough to one that is completely visible. A cut-off face is often not recognised, so it can be of a person above.
@@ -273,7 +297,7 @@ python3 -m curator models install people --from ~/Downloads
 
 ### Deleting face data
 
-Select **Delete face data…** in People, and confirm. This deletes the face data of all photo folders, whom you ignore and the face thumbnails. Your photos, the tiers you set by hand and the crops and brighter versions you accepted stay, and People can be used again.
+Select **Delete face data…** in People, and confirm. This deletes the face data of all photo folders, whom you ignore and the face thumbnails. Your photos, the tiers you set by hand, the photos you included or removed and the crops and brighter versions you accepted stay, and People can be used again.
 
 If you [run from source](#%EF%B8%8F-run-from-source), a command does the same and also deletes the installed file. Quit Photo Curator first:
 
@@ -405,7 +429,7 @@ This says which of the selected photos have a suggestion, without those that you
 
 ## Command line
 
-If you [run from source](#%EF%B8%8F-run-from-source), you can also do all of this without the browser, for example from a script. `run` does the same as God Mode, with the same defaults, and uses the tiers that you set by hand on the page. With [People Coverage](#people-coverage), it also uses whom you ignored there. [Crops](#crop-suggestions) and [brighter versions](#brighter-faces) you accepted apply too. Without `--output` it only lists the best photos:
+If you [run from source](#%EF%B8%8F-run-from-source), you can also do all of this without the browser, for example from a script. `run` does the same as God Mode, with the same defaults, and uses the tiers that you set by hand on the page, and the photos that you [included or removed](#including-and-removing-photos) there. With [People Coverage](#people-coverage), it also uses whom you ignored there. [Crops](#crop-suggestions) and [brighter versions](#brighter-faces) you accepted apply too. Without `--output` it only lists the best photos:
 
 ```bash
 python3 -m curator run ~/Pictures/Christmas
@@ -414,10 +438,13 @@ python3 -m curator run ~/Pictures/Christmas --top 20 --type jpg --weight sharpne
 python3 -m curator run ~/Pictures/Christmas --from 2026-12-24 --to 2026-12-26
 python3 -m curator run ~/Pictures/Christmas --from "2026-12-24 18:30"
 python3 -m curator run ~/Pictures/Christmas --output ~/Desktop --profile originals --json > result.json
+python3 -m curator run ~/Pictures/Christmas --output ~/Desktop --original-names
 python3 -m curator run --help
 ```
 
 `--from` and `--to` are the [dates](#choosing-dates) of Cull: `run` then skips all photos that were taken at another time, and those without a date. Give a day, or a day with a time in quotes. You can use one without the other. Both ends belong to the range: `--to 2026-12-26` includes that whole day, and `--to "2026-12-26 18:30"` that whole minute. The result says how many photos were outside the dates, and with `--json`, their reason is `other date`. A photo that can't be opened counts as one that could not be read, because its date isn't known.
+
+With `--original-names`, the exported files have the names of your photos, as with **Keep original file names** on the page. The result says how many photos you included and removed, and lists the included ones that a filter left out. With `--json`, each photo has what you decided about it.
 
 Press Ctrl-C to stop. The same command then continues where it stopped. With `--json`, the standard output is one JSON document with the settings, the decision for every photo and the export; progress and messages go to the standard error output.
 
@@ -458,7 +485,7 @@ Every photo is measured once. Another run, also with other settings or after a r
 
 ### Where your data is
 
-Photo Curator keeps what it measured, the tiers you set by hand and a record of every [command line](#command-line) run in one private folder on your computer:
+Photo Curator keeps what it measured, the tiers you set by hand, the photos you included or removed and a record of every [command line](#command-line) run in one private folder on your computer:
 
 | System | Folder |
 |---|---|
@@ -470,8 +497,8 @@ Photo Curator keeps what it measured, the tiers you set by hand and a record of 
 - If you use [People](#people) or [People Coverage](#people-coverage), it also has the installed model file and, for every face, its position, its sharpness and a numeric description, about 1 KB per face, and which faces you ignore. This is sensitive: see [SECURITY.md](SECURITY.md#face-data). [Delete face data](#deleting-face-data) in People deletes it and keeps the rest.
 - If you use [crop suggestions](#crop-suggestions), it also has where the faces are, where the bodies are in photos with distant people, and the crops you accepted. `models remove crops` deletes all of that except the crops, and keeps the face data of People.
 - If you use [brighter faces](#brighter-faces), it also has where the faces are, how light they and the rest of the photo are, which brighter versions you accepted, and which of these photos you keep as they are. Both ways to delete the data above delete all of that except your choices.
-- Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand, whom you ignore, and crops and brighter versions you accepted survive renaming a photo within its folder, but **not moving the folder**.
-- To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand, whom you ignore, and the crops and brighter versions you accepted are gone, and every photo is measured again.
+- Measurements belong to a photo's content, so they survive renaming a photo and moving a folder. Tiers you set by hand, the photos you included or removed, whom you ignore, and crops and brighter versions you accepted survive renaming a photo within its folder, but **not moving the folder**.
+- To start afresh, quit Photo Curator and delete the folder. Your photos and exports are not affected, but the tiers you set by hand, the photos you included or removed, whom you ignore, and the crops and brighter versions you accepted are gone, and every photo is measured again.
 - If the data gets damaged, Photo Curator keeps the damaged file next to the new one and tells you its name.
 - To use another folder, set the environment variable `PHOTOCURATOR_DATA` before you start Photo Curator. It must be on a local disk, not on a network drive, and outside your photo folder.
 

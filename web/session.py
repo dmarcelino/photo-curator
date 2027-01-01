@@ -1,6 +1,6 @@
 """What the app remembers while it runs, and the rules about it: the fields of each step, what a
-step can build on, the selection that Rank and Finish show, and what the user marks, ignores and
-accepts. Knows neither the requests nor how a step runs."""
+step can build on, the selection that Rank and Finish show, and what the user marks, includes,
+removes, ignores and accepts. Knows neither the requests nor how a step runs."""
 
 import os
 import threading
@@ -10,8 +10,10 @@ from curator import coverage, decide, faces, improvements
 from curator.brighter import a_little
 from curator.decide import weighted_overall
 from curator.folders import same_folder
-from curator.pipeline import SETTINGS, changed, defaults, outdated_by, to_apply, with_everyone
-from curator.store import StoreError, open_store
+from curator.people import best_first, oldest_first
+from curator.pipeline import (SETTINGS, by_choice, changed, defaults, outdated_by, to_apply,
+                              with_everyone)
+from curator.store import CHOICES, REMOVED, StoreError, open_store
 
 from . import pictures
 
@@ -68,9 +70,12 @@ def _new_cull():
 
 
 def _new_dedup():
-    """`outdated` says whether the photos that Cull keeps changed since then."""
+    """`grouping` has the groups, once Dedup has ended, and `kept_paths` the photos that stand for
+    them, with those that the user included. `from_cull` has the paths that Cull handed on when
+    Dedup took its photos, or None if it built on no Cull, and `outdated` says whether Cull was
+    started again for the folder since then."""
     return {**_blank(), 'groups': 0, 'kept_paths': [], 'grouping': None, 'complete': False,
-            'outdated': False}
+            'from_cull': None, 'outdated': False}
 
 
 def _new_rank():
@@ -81,10 +86,13 @@ def _new_rank():
     they are. `without_dedup` says why Rank didn't build on the last Dedup, or is empty.
     `cull_changed` says whether the user changed since then which photos Cull keeps, `replaced`
     whether Cull or Dedup was started again for the folder since then, and `complete`
-    whether all of `scores` are there."""
+    whether all of `scores` are there. `taken` is what _taken() describes, `outside` has the
+    names of the photos outside the range of dates, and `unreadable` of those that could not be
+    read. `dates` has when each photo was taken, {name: the time or None}."""
     return {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
             'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
-            'without_dedup': '', 'cull_changed': False, 'replaced': False, 'complete': False}
+            'without_dedup': '', 'cull_changed': False, 'replaced': False, 'complete': False,
+            'taken': None, 'outside': set(), 'unreadable': set(), 'dates': {}}
 
 
 def _new_finish():
@@ -93,8 +101,9 @@ def _new_finish():
 
 def _new_people():
     """`found`: {name: (its Photo, its Faces)}, replaced as a whole when a run ends. `ignored`:
-    {name: the numbers of its faces that the user ignores}, too."""
-    return {**_blank(), 'found': {}, 'ignored': {}}
+    {name: the numbers of its faces that the user ignores}, too. `dates`: {name: when the photo
+    was taken, or None}."""
+    return {**_blank(), 'found': {}, 'ignored': {}, 'dates': {}}
 
 
 # The steps that the page starts with /api/run/, in this order.
@@ -109,8 +118,12 @@ def _initial_state():
         # A Settings, replaced as a whole by _put_options(). Each step has its own range of dates,
         # and the export's request names the profile, so those fields stay as they are.
         'settings': defaults(),
-        'excluded': set(),          # paths of photos removed in Rank: the next one moves up
-        'taken_out': set(),         # and in Finish: nothing takes their place
+        # {place: {name: INCLUDED or REMOVED}}, as it is saved, for the folders of the steps. The
+        # dictionary of a folder is replaced as a whole, so it can be read without a lock.
+        'decided': {},
+        # Paths of the photos that were removed in Finish since the ranking was made: nothing
+        # takes their place. Replaced as a whole, too.
+        'taken_out': frozenset(),
         'dates': _no_dates(),
         'places': {},               # for _known_place()
         **{step: NEW_ENTRY[step]() for step in STEPS},
@@ -145,9 +158,10 @@ def _known_place(folder):
 # --------------------------------------------------------------------------- #
 #  CULL, AND WHAT A STEP CAN BUILD ON
 # --------------------------------------------------------------------------- #
-# Held while Cull reads the marks and publishes its list with them, and while a mark is saved and
-# shown. So the list never lacks a mark that was made meanwhile. Only the saved data is used while
-# it is held, and no other lock of the page is taken.
+# Held while Cull reads the marks and publishes its list with them, while Dedup publishes what it
+# keeps, and while a mark or a decision about a photo is saved and shown. So no list lacks a mark
+# or a decision that was made meanwhile. Only the saved data is used while it is held, and no
+# other lock of the page is taken.
 _marks_lock = threading.Lock()
 
 
@@ -170,7 +184,7 @@ def _changed_since_dedup(folder, settings):
     dedup = state['dedup']
     if not (_is_complete('dedup', folder) and dedup['kept_paths']):
         return None
-    if dedup['outdated']:                    # one note is enough: one Dedup cures both
+    if dedup['outdated'] or _cull_hands_on_others(dedup):   # one note is enough: one Dedup cures both
         return 'Cull changed'
     labels = [SETTINGS[name].label for name in outdated_by('dedup', dedup['settings'], settings)]
     return f"{' and '.join(labels)} changed since Dedup" if labels else ''
@@ -196,10 +210,19 @@ def _range_for(step, folder, settings, selected):
 
 
 def _outdate_dedup(folder):
-    """Cull's keepers in this folder changed, so Rank must not use a Dedup that was based on the
-    old ones. After a mark by hand, that can be a Dedup that is still running."""
+    """Cull runs again in this folder, so Rank must not use a Dedup that was based on the Cull
+    before."""
     if same_folder(state['dedup']['place'], folder):
         state['dedup']['outdated'] = True
+
+
+def _cull_hands_on_others(dedup):
+    """Whether the Cull that this Dedup built on hands on other photos now, after a mark by hand
+    or an inclusion. That can be a Dedup that is still running. A mark or an inclusion that was
+    taken back leaves the Dedup as good as it was."""
+    cull = state['cull']
+    return (dedup['from_cull'] is not None and same_folder(cull['place'], dedup['place'])
+            and frozenset(cull['sharp_paths']) != dedup['from_cull'])
 
 
 def _names_in(analysis, paths):
@@ -208,14 +231,40 @@ def _names_in(analysis, paths):
     return [name for name in (Path(p).name for p in paths) if name in analysis.photos]
 
 
-def _culled_names(analysis):
-    """The photos that a COMPLETED Cull of this folder kept, or None. A stopped
-    one, or one of another folder, must not silently shrink the input of the
-    next step. A finished one counts even if it left nothing: all blurry."""
+class _Culled:
+    """What Cull hands on, as it was when this was made. Called with the names of the included
+    photos, it returns the names of those that it hands on with them. `blurry` has the names of
+    its blurry photos, and `keeps` the paths that it handed on then."""
+
+    def __init__(self, analysis, always, blurry, keeps):
+        self._analysis, self._always, self.blurry, self.keeps = analysis, always, blurry, keeps
+
+    def __call__(self, included):
+        return [name for name in self._analysis.photos
+                if name in self._always or name in self.blurry and name in included]
+
+
+def _culled_with(analysis):
+    """What a COMPLETED Cull of this folder hands on, as Cull is now: a _Culled, or None without
+    such a Cull. A stopped one, or one of another folder, must not silently shrink the input of
+    the next step. A finished one counts even if it left nothing: all blurry."""
     if not _is_complete('cull', analysis.folder):
         return None
-    kept = set(_names_in(analysis, state['cull']['sharp_paths']))
-    return [name for name in analysis.photos if name in kept]
+    with _marks_lock:
+        s = state['cull']
+        blurry = frozenset(p['name'] for p in s['photos'] if p['tier'] == 'blurry')
+        always = set(_names_in(analysis, s['sharp_paths'])) - blurry
+        return _Culled(analysis, always, blurry, frozenset(s['sharp_paths']))
+
+
+def _kept_with(analysis):
+    """A function that says which photos the last Dedup keeps with these included photos."""
+    dedup = state['dedup']
+    groups = dedup['grouping']
+    if groups:
+        return lambda included: [name for name in groups.kept(included) if name in analysis.photos]
+    names = _names_in(analysis, dedup['kept_paths'])
+    return lambda included: names
 
 
 def ranges(folder):
@@ -249,29 +298,185 @@ def set_tier(path, tier):
                 marks = store.marks(s['src_folder'])
         except StoreError as e:
             return {'error': str(e)}, 500
-        now_kept = tier != 'blurry'
+        included = _included(s['place'])
         known = state['rank']['people']
         was_ranked = same_folder(state['rank']['place'], s['place'])
         if known and was_ranked:
             # People Coverage follows the marks at once, also before Rank runs again.
-            known['left_out'] = known['left_out_with'](marks)
-        if now_kept != photo['kept']:
-            _outdate_dedup(s['place'])
-            if was_ranked:
-                state['rank']['cull_changed'] = True
+            known['left_out'] = known['left_out_with'](marks, included)
         badge, bt = _badge_for(tier, False)
-        photo.update({'tier': tier, 'kept': now_kept, 'rejected': not now_kept,
-                      'badge': badge, 'badgeType': bt})
-        sp = s['sharp_paths']
-        if path in sp:
-            sp.remove(path)
-        if now_kept:
-            sp.append(path)
+        photo.update({'tier': tier, 'badge': badge, 'badgeType': bt})
+        now_kept = decide.kept({photo['name']: tier}, included) != []
+        if _keep_in_cull(photo, now_kept) and was_ranked:
+            state['rank']['cull_changed'] = True
         s['sharp'] = sum(1 for p in s['photos'] if p['tier'] == 'sharp')
         s['soft'] = sum(1 for p in s['photos'] if p['tier'] == 'soft')
         s['blurry'] = sum(1 for p in s['photos'] if p['tier'] == 'blurry')
         return {'ok': True, 'tier': tier, 'kept': now_kept, 'badge': badge, 'badgeType': bt,
                 'sharp': s['sharp'], 'soft': s['soft'], 'blurry': s['blurry']}, 200
+
+
+def _keep_in_cull(photo, now_kept):
+    """Let Cull hand this photo of its list on, or no longer. Returns whether that changed what
+    it hands on. Call it with _marks_lock held."""
+    s = state['cull']
+    if now_kept == photo['kept']:
+        return False
+    photo.update(kept=now_kept, rejected=not now_kept)
+    # A new list: who compares it with what a Dedup was made from takes no lock.
+    s['sharp_paths'] = ([path for path in s['sharp_paths'] if path != photo['path']]
+                        + [photo['path']] * now_kept)
+    return True
+
+
+# --------------------------------------------------------------------------- #
+#  WHAT THE USER DECIDED ABOUT A PHOTO
+# --------------------------------------------------------------------------- #
+def _decided(place):
+    """{name: INCLUDED or REMOVED} for the photos of the folder at this place, as it is saved."""
+    return state['decided'].get(place) or {}
+
+
+def _included(place):
+    """The names of the photos of this folder that the user included."""
+    return by_choice(_decided(place))[0]
+
+
+def read_decisions(store, step):
+    """Take from the saved data what the user decided about the photos of a step's folder. Each
+    step does that when it starts: the decisions can be from before the app was started."""
+    s = state[step]
+    with _marks_lock:
+        state['decided'][s['place']] = store.decisions(s['src_folder'])
+
+
+def decisions_for(step):
+    """For the page: the paths of the photos that the user included, and of those that the user
+    removed, in the folder of a step's results."""
+    s = state[step]
+    folder = s['src_folder']
+    return {choice: sorted(str(Path(folder) / name) for name in names) if folder else []
+            for choice, names in zip(CHOICES, by_choice(_decided(s['place'])))}
+
+
+def _holds(step, name):
+    """Whether a step has a photo of this name in its results."""
+    s = state[step]
+    if step == 'rank':
+        return name in s['photos']
+    if step == 'people':
+        return name in s['found']
+    if step == 'dedup' and s['grouping']:
+        return name in s['grouping'].group_of
+    return any(p['name'] == name for p in s['photos'])
+
+
+def _holding(path):
+    """The steps that have the photo at this path in their results: those that have it under
+    this path, and those that have its folder under another name, such as a link. So a decision
+    that is made in one step reaches the others. Only folders that a step was started for are
+    looked up, never the path of the request."""
+    if not isinstance(path, str) or not path:
+        return []
+    name = Path(path).name
+    steps = [step for step in ('cull', 'dedup', 'rank', 'people')
+             if state[step]['src_folder'] and _holds(step, name)]
+    places = [state[step]['place'] for step in steps
+              if str(Path(state[step]['src_folder']) / name) == path]
+    return [step for step in steps
+            if any(same_folder(state[step]['place'], place) for place in places)]
+
+
+def decide_about(path, choice, in_finish=False):
+    """Include or remove the photo at this path, or with None take both back. Only for a photo
+    that a step has in its results. A photo that is removed `in_finish` leaves a gap in the
+    selection until Rank runs again. Nothing is measured: what the steps hold follows as far as
+    it can. Returns the answer and its status."""
+    with _marks_lock:
+        holding = _holding(path)
+        if not holding:
+            return {'error': 'Photo Curator no longer has this photo. '
+                             'Please run this step again'}, 404
+        # Once, before the saved data is used: that can take a while, and a step that starts
+        # meanwhile empties its entry without this lock.
+        name, ranked = Path(path).name, state['rank']
+        where = {step: (state[step]['place'], state[step]['src_folder']) for step in holding}
+        known, marks = ranked['people'] if 'rank' in holding else None, None
+        try:
+            with open_store() as store:
+                store.set_decision(path, choice)
+                for place, folder in where.values():
+                    state['decided'][place] = store.decisions(folder)
+                if known:
+                    marks = store.marks(where['rank'][1])
+        except StoreError as e:
+            return {'error': str(e)}, 500
+        saved = _decided(where[holding[0]][0]).get(name)
+        if 'rank' in holding:
+            own, gap = str(Path(where['rank'][1]) / name), set(state['taken_out'])
+            if saved == REMOVED and in_finish:
+                gap.add(own)
+            elif saved != REMOVED:
+                gap.discard(own)
+            state['taken_out'] = frozenset(gap)
+        s = state['cull']
+        photo = next((p for p in s['photos'] if p['name'] == name), None)
+        if 'cull' in holding and photo and s['place'] == where['cull'][0]:
+            _keep_in_cull(photo, decide.kept({name: photo['tier']}, _included(s['place'])) != [])
+            # A tier that was set by hand since Rank started didn't count while the photo was
+            # included, so nothing said that the ranking is from before. If it counts now, Cull
+            # hands on another photo than Rank knows of.
+            taken = ranked['taken']
+            if taken and taken['blurry'] is not None and same_folder(ranked['place'], s['place']):
+                for_rank = name not in taken['blurry'] or name in _included(s['place'])
+                if for_rank != photo['kept']:
+                    ranked['cull_changed'] = True
+        s = state['dedup']
+        if ('dedup' in holding and s['grouping'] and not s['running']
+                and s['place'] == where['dedup'][0]):
+            show_dedup(s['grouping'])
+        if marks is not None:
+            # People Coverage follows at once, as after a mark by hand.
+            known['left_out'] = known['left_out_with'](marks, _included(where['rank'][0]))
+    return {'ok': True}, 200
+
+
+def restore_removed():
+    """No photo of the ranked folder is removed any more. Returns the answer and its status."""
+    with _marks_lock:
+        s = state['rank']
+        if not s['src_folder']:
+            return {'error': 'Rank a folder first'}, 400
+        try:
+            with open_store() as store:
+                store.restore(s['src_folder'])
+                state['decided'][s['place']] = store.decisions(s['src_folder'])
+        except StoreError as e:
+            return {'error': str(e)}, 500
+        state['taken_out'] = frozenset()
+    return {'ok': True}, 200
+
+
+def show_dedup(groups, cap=None):
+    """Publish what Dedup keeps of these groups, with the photos that the user included: a card
+    for each photo that stands for a group, the newest group first, and the paths of all of them
+    for the next step. With `cap`, while Dedup runs, only the cards of the last groups: the
+    browser gets slow with thousands of them. Call it with _marks_lock held."""
+    s = state['dedup']
+    included = _included(s['place'])
+    clusters = [c for c in groups.clusters if not c.left_out]
+
+    def path_of(name):
+        return str(Path(s['src_folder']) / name)
+    # Each card knows how many frames collapsed into it → "Best of N".
+    s['photos'] = [{'name': name, 'path': path_of(name), 'thumb': pictures.thumb_url(path_of(name)),
+                    'score': f"{groups.sharpness[name]:.0f}", 'group': groups.size(c),
+                    'badge': 'KEPT', 'badgeType': 'good', 'kept': True}
+                   for c in reversed(clusters[-cap:] if cap else clusters)
+                   for name in groups.standing(c, included)]
+    s['groups'] = len(clusters)
+    if not cap:
+        s['kept_paths'] = [path_of(name) for name in groups.kept(included)]
 
 
 # --------------------------------------------------------------------------- #
@@ -283,46 +488,68 @@ def set_tier(path, tier):
 _ranking_lock = threading.Lock()
 
 
-def with_people(topn, settings):
+def _decided_for_ranking():
+    """What the selection follows: (the names of the included photos, of the removed ones that
+    something takes the place of, and the paths of those that leave a gap). Read once for a
+    selection, because another request can change all three."""
+    included, removed = by_choice(_decided(state['rank']['place']))
+    gap = frozenset(path for path in state['taken_out'] if Path(path).name in removed)
+    return included, removed.difference(Path(path).name for path in gap), gap
+
+
+def with_people(topn, settings, included=None, removed=None):
     """(what the selection is made from, and what with_everyone() returns) with People
     Coverage, or None if it is off or Rank hasn't looked for everyone yet. The page asks often, so
-    the last result is kept until something changes."""
+    the last result is kept until something changes. `included` and `removed` are the first two
+    of _decided_for_ranking(), if the caller has read them."""
     s = state['rank']
     known = s['people']
     if not settings.people_coverage or not known:
         return None
-    removed = frozenset(state['excluded'])
-    left_out = known['left_out'] | {Path(path).name for path in removed}
-    made_from = (known, topn, settings.alike, left_out, settings.weights, known['ignored'])
+    if included is None:
+        included, removed, _ = _decided_for_ranking()
+    made_from = (known, topn, settings.alike, known['left_out'], settings.weights, known['ignored'],
+                 frozenset(included), frozenset(removed))
     last = s['covered']
     if last and last[0][0] is known and last[0][1:] == made_from[1:]:
         return last
-    scores = [x for x in s['scores'] if x.path not in removed]
-    others = s['left_out'] + [x for x in s['scores'] if x.path in removed]
     s['covered'] = result = (made_from, *with_everyone(
-        scores, others, made_from[4], topn, known['groups'], left_out,
+        s['scores'], s['left_out'], made_from[4], topn, known['groups'], known['left_out'],
         {name: those for name, (_, those) in known['found'].items()}, known['sharpness'],
-        settings.alike, known['ignored']))
+        settings.alike, known['ignored'], included, removed))
     return result
 
 
-def build_topn(topn=None, settings=None):
+def _selection(topn, settings):
+    """(the scores of the selected photos, best first, what with_people() returns, and how many
+    of them are included if that is more than `topn`, or else None)."""
+    ranked = state['rank']
+    included, removed, gap = _decided_for_ranking()
+    covered = with_people(topn, settings, included, removed)
+    if covered:
+        by_name = {s.filename: s for s in ranked['scores'] + ranked['left_out']}
+        top = [by_name[name] for name in covered[1].selected]
+    else:
+        top = decide.chosen([s for s in ranked['scores'] if s.filename not in removed],
+                            settings.weights, topn, included)
+    mine = sum(s.filename in included for s in top)
+    return [s for s in top if s.path not in gap], covered, mine if mine > topn else None
+
+
+def build_topn(topn=None, settings=None, more=None):
+    """The cards of the selected photos, best first. If `more` is a dictionary, it gets what the
+    ranking says besides."""
     settings = settings or state['settings']
     topn, weights = topn or settings.top, settings.weights
-    rank_state, excluded = state['rank'], state['excluded']
-    covered = with_people(topn, settings)
-    if covered:
-        by_name = {s.filename: s for s in rank_state['scores'] + rank_state['left_out']}
-        top = [by_name[name] for name in covered[1].selected]     # at most `topn`
-    else:
-        top = decide.ranked([s for s in rank_state['scores'] if s.path not in excluded],
-                            weights)[:topn]
-    top = [s for s in top if s.path not in state['taken_out']]
-    out = []
+    top, covered, only_included = _selection(topn, settings)
+    if more is not None:
+        more['only_included'] = only_included
+    out, dates = [], state['rank']['dates']
     for rank, s in enumerate(top, 1):
         ov = weighted_overall(s, weights)
         out.append({
             'name': s.filename, 'path': s.path, 'thumb': pictures.thumb_url(s.path),
+            'taken': dates.get(s.filename),  # for the order by date, which Finish can show
             **improvements_of(s.filename, settings), 'rank': rank, 'score': f"{ov:.1f}",
             'scores': {'composition': round(s.composition), 'technical': round(s.technical),
                        'sharpness': round(s.sharpness), 'color': round(s.color),
@@ -357,8 +584,7 @@ def who_appears(settings):
             'People Coverage is not applied, because Rank has not looked for all people yet. '
             'Press Start in Rank to do it. What is done already is not done again.')}
     (known, *_), result, people, ignored = covered
-    # A copy, because another request can change the set in the meantime.
-    result = result.without({Path(path).name for path in frozenset(state['taken_out'])})
+    result = result.without({Path(path).name for path in _decided_for_ranking()[2]})
 
     def as_json(person, reason):
         face = max(person, key=lambda f: known['sharpness'].get(f.photo, {f.number: 0})[
@@ -457,37 +683,93 @@ def only_scored():
     return {'scored': len(s['scores']), 'total': s['total']}
 
 
+# Why an included photo is not selected, for the page.
+NOT_SELECTED = {'other date': 'outside the dates', 'other type': 'another file type',
+                'pair': 'the other half of its RAW+JPG pair is used',
+                'unreadable': "couldn't be read",
+                'not handed on': 'not in the results that Rank built on'}
+
+
+def _taken(names, would, blurry=None):
+    """What Rank remembers about the photos that it took as those that can be selected, with
+    these `names`: `would(included)` returns (the names that it would take with these included
+    photos, {name: why an included photo is not among them}), from what Cull and Dedup had when
+    Rank started. So the page can say at once what an inclusion changes, without measuring.
+    `blurry` has the names of the photos that were blurry for Cull then, or None without a Cull."""
+    return {'names': frozenset(names), 'would': would, 'blurry': blurry, 'last': None}
+
+
+def _with_included():
+    """(whether Rank would take other photos with the photos that are included now, and the
+    included photos that it can't select, each with the reason)."""
+    s = state['rank']
+    taken = s['taken']
+    if not taken or not ranked_folder():
+        return False, []
+    included = frozenset(_included(s['place']))
+    last = taken['last']
+    if not last or last[0] != included:
+        names, reasons = taken['would'](included)
+        last = taken['last'] = (included, frozenset(names) != taken['names'], reasons)
+    _, changed, reasons = last
+    out = []
+    for name in sorted(included):
+        reason = ('other date' if name in s['outside'] else reasons.get(name)
+                  or ('unreadable' if name in s['unreadable'] else None))
+        if reason and (name in s['outside'] or name in s['photos'] or name in s['unreadable']):
+            out.append({'name': name, 'reason': NOT_SELECTED[reason]})
+    return changed, out
+
+
 def ranking():
     """What Rank and Finish show."""
     with _ranking_lock:
         settings = state['settings']         # once: another request can replace it meanwhile
-        photos = build_topn(settings=settings)
+        more = {}
+        photos = build_topn(settings=settings, more=more)
+        ranked = state['rank']
+        _, removed = by_choice(_decided(ranked['place']))
+        if not ranked_folder():
+            removed = set()
+        changed, out = _with_included()
+        # A photo that is gone from the folder can't come back, so it doesn't count.
+        here = [name for name in removed if name in ranked['photos'] or name in ranked['outside']
+                or name in ranked['unreadable']]
         return {'folder': ranked_folder(), 'photos': photos, 'coverage': who_appears(settings),
-                'range': _range_of('rank'),
-                'removed': len(state['excluded'] | state['taken_out']),
-                'taken_out': len(state['taken_out']), 'cull_changed': state['rank']['cull_changed'],
-                'without_dedup': state['rank']['without_dedup'], 'only_scored': only_scored(),
+                'range': _range_of('rank'), 'decisions': decisions_for('rank'),
+                'removed': len(here),
+                'all_removed': not photos and any(x.filename in removed for x in ranked['scores']),
+                'taken_out': len(_decided_for_ranking()[2]),
+                'included_changed': changed, 'included_out': out, **more,
+                'cull_changed': ranked['cull_changed'],
+                'without_dedup': ranked['without_dedup'], 'only_scored': only_scored(),
                 **suggestions([p['name'] for p in photos], settings)}
 
 
-def remove_photo(path, in_finish):
-    """Remove a photo from the selection. In Rank, which is about the best N photos, the next one
-    takes its place. In Finish, the others stay as they are, and there is one less. Returns the
-    answer."""
-    if path:
-        state['taken_out' if in_finish else 'excluded'].add(path)
-    return {'ok': True, **ranking()}
+def face_order():
+    """{name: its weighted score} for the photos of the folder that People shows, if that is the
+    ranked one: People shows the faces of the best photos first."""
+    s = state['rank']
+    if not _is_ranked(state['people']['place']):
+        return {}
+    weights = state['settings'].weights
+    return {x.filename: weighted_overall(x, weights) for x in s['scores'] + s['left_out']}
 
 
-def restore_photos(path=None, everything=False):
-    """Put a removed photo back into the selection, or all of them. Returns the answer."""
-    if everything:
-        state['excluded'].clear()
-        state['taken_out'].clear()
-    elif path:
-        state['excluded'].discard(path)
-        state['taken_out'].discard(path)
-    return {'ok': True, **ranking()}
+# The orders that the faces of a person can be shown in.
+ORDERS = ('rank', 'date')
+
+
+def in_order(order, *groups):
+    """(each of these groups of people with the faces of every person in an order, which order
+    that is, and whether the folder that People shows is ranked). With the order 'rank', the
+    faces of the best photos come first. Without a ranking there is no such order, so then, and
+    with 'date', the faces of the oldest photos do."""
+    scores = face_order()
+    if order == 'rank' and scores:
+        return [best_first(people, scores) for people in groups], 'rank', True
+    dates = state['people']['dates']
+    return [oldest_first(people, dates) for people in groups], 'date', bool(scores)
 
 
 def to_export(topn):

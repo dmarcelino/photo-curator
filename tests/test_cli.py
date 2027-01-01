@@ -148,11 +148,62 @@ def test_every_option_is_used(folder, as_json):
     assert document['settings'] == {
         'strictness': 0.6, 'adaptive': False, 'rescue': False, 'similarity': 0.95,
         'type': 'ext:jpg', 'pairs': 'raw', 'top': 2, 'profile': 'originals',
+        'original_names': False,
         'people_coverage': False, 'alike': 0.4, 'suggest_crops': False,
             'suggest_brighter': False, 'start': None, 'end': None,
         'weights': {**DEFAULT_WEIGHTS, 'sharpness': 50, 'color': 0}}
     assert len(selected(document)) == 2
     assert reasons(document)['phone.heic'] == 'other type'
+
+
+def decide_about(folder, **choices):
+    with open_store() as saved:
+        for name, choice in choices.items():
+            saved.set_decision(folder / name, choice)
+
+
+def test_what_the_user_decided(folder, command, as_json):
+    _, before = as_json('run', folder, '--top', 2)
+    best = selected(before)[0]
+    assert all(p['decided'] is None for p in before['photos'])
+    decide_about(folder, **{best: 'removed', 'blurry.jpg': 'included', 'phone.heic': 'included'})
+    code, document = as_json('run', folder, '--top', 2, '--type', 'jpg')
+    photos = {p['name']: p for p in document['photos']}
+    assert code == 0 and best not in selected(document) and 'blurry.jpg' in selected(document)
+    assert (photos[best]['reason'], photos[best]['decided']) == ('removed', 'removed')
+    assert (photos['blurry.jpg']['detail'], photos['blurry.jpg']['decided']) == (
+        'you included it', 'included')
+    assert (photos['phone.heic']['reason'], photos['phone.heic']['decided']) == (
+        'other type', 'included')
+    assert ('Included by you: 1. 1 photo that you included could not be selected. '
+            'Removed by you: 1.') in document['message']
+    assert runs()[-1][3] == document['photos']
+
+    code, out, err = command('run', folder, '--top', 2, '--type', 'jpg')
+    assert '(you included it)' in out
+    assert 'Included by you, but not selected:\n  phone.heic: other type' in out
+    assert 'Removed by you: 1.' in err
+
+
+def test_original_names(folder, output, as_json):
+    code, document = as_json('run', folder, '--output', output, '--top', 3, '--original-names')
+    assert code == 0 and document['settings']['original_names'] is True
+    (created,) = output.iterdir()
+    assert sorted(p.name for p in created.iterdir()) == sorted(
+        f'{Path(name).stem}.jpg' for name in selected(document))
+    assert document['export']['notes'] == []
+
+
+def test_original_names_that_clash(tmp_path, output, as_json):
+    for name, seed in (('a.jpg', 1), ('a.png', 2), ('b.jpg', 3)):
+        save(tmp_path / 'photos' / name, scene(seed))
+    _, document = as_json('run', tmp_path / 'photos', '--output', output, '--original-names')
+    (created,) = output.iterdir()
+    assert sorted(p.name for p in created.iterdir()) == ['a 2.jpg', 'a.jpg', 'b.jpg']
+    _, second = [name for name in selected(document) if name.startswith('a.')]
+    assert document['export']['notes'] == [
+        {'name': second, 'note': 'exported as a 2.jpg, because a better ranked photo has the '
+                                 'same name'}]
 
 
 # ------------------------------------------------------------------------- refusals

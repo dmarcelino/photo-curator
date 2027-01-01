@@ -18,6 +18,7 @@ from .folders import list_images
 from .measure import GONE, PhotoProblem, features_of, measure, signature_of
 from .people import everyone, without_ignored
 from .ranking import PhotoScoreV3
+from .store import INCLUDED, REMOVED
 
 DEFAULT_WEIGHTS = {'aesthetic': 30, 'composition': 22, 'technical': 20,
                    'sharpness': 16, 'color': 12}
@@ -35,6 +36,7 @@ class Settings:
     weights: dict = field(default_factory=lambda: dict(DEFAULT_WEIGHTS))
     top: int = 50
     profile: str = 'whatsapp-hd'
+    original_names: bool = False     # an export keeps the photos' names, without the rank
     people_coverage: bool = False
     alike: float = faces.CURRENT.alike      # two faces, to be the same person
     suggest_crops: bool = False
@@ -62,7 +64,8 @@ class Setting:
 
 
 # Every setting that the page and the command line can set, by the name of its field. Both take the
-# limits from here. Not `profile`, which the export checks, and not the dates, which each step has.
+# limits from here. Not `profile` and `original_names`, which the export checks, and not the dates,
+# which each step has.
 SETTINGS = {setting.name: setting for setting in (
     Setting('strictness', 'Strictness', 'number', (0.6, 1.6)),
     Setting('adaptive', 'Adaptive thresholds', 'switch'),
@@ -89,9 +92,10 @@ MAKES_OUTDATED = {
     # those that another value asks for.
     'type': ('dedup',),
     'pairs': ('dedup',),
-    'weights': (),               # These seven are only used once the photos have scores.
+    'weights': (),               # These eight are only used once the photos have scores.
     'top': (),
     'profile': (),
+    'original_names': (),
     'people_coverage': (),
     'alike': (),
     'suggest_crops': (),
@@ -303,9 +307,10 @@ class Analysis:
         else:                        # never a duplicate
             self.groups.add_photo(name, 0.0, None, None, left_out)
 
-    def best(self):
-        """The photo that represents each group, in the order of the groups."""
-        return [c.best for c in self.groups.clusters if not c.left_out]
+    def best(self, included=()):
+        """The photos that stand for the groups, in the order of the groups: for each one its
+        sharpest photo, or instead those of it that the user `included`."""
+        return self.groups.kept(included)
 
     # -------------------------------------------------------------------- rank
     def rank(self, names, scores, watch):
@@ -408,10 +413,10 @@ class Analysis:
                        work, use, watch)
 
     # --------------------------------------------------------------- selection
-    def left_out(self, can_be_selected, ranked=()):
+    def left_out(self, can_be_selected, ranked=(), included=()):
         """The photos that the user left out, as decide.left_out() says."""
         return decide.left_out(self.photos, can_be_selected, self.store.marks(self.folder),
-                               self.settings, ranked)
+                               self.settings, ranked, included)
 
     def ignored_faces(self, entry):
         """{name: the numbers of the faces that the user ignores}, as it is now."""
@@ -422,16 +427,25 @@ class Analysis:
 
 
 def with_everyone(scores, others, weights, top, groups, left_out, found, sharpness, alike,
-                  ignored):
+                  ignored, included=(), removed=()):
     """The selection with People Coverage, for the page and the command line: its Coverage,
     the people that this is about, and separately those whom the user ignores. For the
     arguments, see choose(); `found` is {name: its faces}, and `ignored` {name: the numbers
-    of those that are ignored}."""
+    of those that are ignored}. The `removed` photos are never chosen: they count as left out,
+    and as photos that can't be in the standard selection."""
     people, _, _ = everyone(found, alike, faces.CURRENT.smallest)
     people, not_counted = without_ignored(people, ignored)
-    result = choose(scores, others, weights, top, groups, left_out, people, sharpness,
-                    faces.SHARP_ENOUGH)
+    result = choose([s for s in scores if s.filename not in removed],
+                    others + [s for s in scores if s.filename in removed], weights, top, groups,
+                    set(left_out).union(removed), people, sharpness, faces.SHARP_ENOUGH, included)
     return replace(result, ignored=len(not_counted)), people, not_counted
+
+
+def by_choice(decisions):
+    """(the names of the photos that the user included, and of those that the user removed), from
+    {name: choice} as the store has it."""
+    return ({name for name, choice in decisions.items() if choice == INCLUDED},
+            {name for name, choice in decisions.items() if choice == REMOVED})
 
 
 @dataclass
@@ -442,6 +456,8 @@ class Result:
     marked: set                  # names of the photos whose tier was set by hand
     groups: dict                 # {name: the photo that represents its group}
     scores: dict                 # {name: PhotoScoreV3}
+    # {name: INCLUDED or REMOVED} of the photos in the folder that the user decided about.
+    decided: dict = field(default_factory=dict)
     coverage: Optional[Coverage] = None      # with People Coverage
     # Names of photos that could be read, but not searched for faces.
     no_faces: list = field(default_factory=list)
@@ -498,34 +514,38 @@ def run(store, folder, settings, watch, model=None, loaded=()):
 
     analysis = Analysis(store, folder, settings)
     in_folder = list(analysis.photos)
+    choices = {name: choice for name, choice in store.decisions(folder).items()
+               if name in analysis.photos}
+    included, removed = by_choice(choices)
     analysis.narrow(step('dates'))
     analysis.cull(step('cull'))
     tiers = {name: tier for name, (tier, _) in analysis.tiers().items()}
 
-    sharp_enough = [name for name, tier in tiers.items() if tier != 'blurry']
+    sharp_enough = decide.kept(tiers, included)
     names, reasons, _ = decide.without_other_types(sharp_enough, settings)
-    reasons.update({name: 'blurry' for name, tier in tiers.items() if tier == 'blurry'})
+    reasons.update({name: 'blurry' for name in set(tiers).difference(sharp_enough)})
     analysis.dedup(names, step('dedup'))
-    best, scores, others = analysis.best(), [], []
+    best, scores, others = analysis.best(included), [], []
     analysis.rank(best, scores, step('rank'))
 
     left_out = [name for name in tiers if name not in set(best)]
     analysis.rank_others(left_out, others, step('others'))
-    groups = {name: c.best for name, c in analysis.groups.group_of.items()}
+    groups = analysis.groups.keys(included)
     covered, problems = None, dict(analysis.problems)
     if settings.people_coverage:
         found, sharpness = {}, {}
         analysis.people(faces.CURRENT, model, found, step('faces'))
         analysis.face_sharpness(faces.CURRENT, found, sharpness, step('sharpness'))
         covered, *_ = with_everyone(scores, others, settings.weights, settings.top, groups,
-                                    analysis.left_out(sharp_enough), found, sharpness,
-                                    settings.alike, analysis.ignored_faces(faces.CURRENT))
+                                    analysis.left_out(sharp_enough, included=included), found,
+                                    sharpness, settings.alike,
+                                    analysis.ignored_faces(faces.CURRENT), included, removed)
     no_faces = [name for name in analysis.problems if name not in problems]
-    decisions = decide.select(in_folder, reasons, problems, groups, scores, settings, covered,
-                              analysis.outside)
+    selection = decide.select(in_folder, reasons, problems, groups, scores, settings, covered,
+                              analysis.outside, included, removed)
 
     # Improvements are only looked for in the selected photos, best first.
-    chosen = sorted((d for d in decisions if d.rank), key=lambda d: d.rank)
+    chosen = sorted((d for d in selection if d.rank), key=lambda d: d.rank)
     selected = Analysis(store, folder, settings,
                         photos={d.name: analysis.photos[d.name] for d in chosen})
     searches = {}
@@ -537,9 +557,10 @@ def run(store, folder, settings, watch, model=None, loaded=()):
         no_faces += [name for name in found.no_faces if name not in no_faces]
         searches[kind.name] = found
     return Result(
-        decisions=decisions,
+        decisions=selection,
         tiers=tiers, marked=analysis.marked, groups=groups,
-        scores={s.filename: s for s in scores + others}, coverage=covered,
+        scores={s.filename: s for s in scores + others}, decided=choices,
+        coverage=covered,
         no_faces=no_faces, searches=searches,
         crops=to_apply(analysis.photos, store.crops(folder)),
         brighter=to_apply(analysis.photos, store.brighter(folder)))

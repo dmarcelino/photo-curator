@@ -5,7 +5,7 @@ import random
 import numpy as np
 import pytest
 
-from curator.people import Sample, grouped, without_ignored
+from curator.people import Sample, best_first, grouped, oldest_first, without_ignored
 
 
 def at(*degrees, length=8):
@@ -168,3 +168,37 @@ def test_a_new_face_joins_an_ignored_person():
     samples, ignored = [sample('1', a), sample('2', b)], {'1': {0}, '2': {0}}
     assert divided(samples, ignored) == ([], [['1/0', '2/0']])
     assert divided([*samples, sample('3', c)], ignored) == ([['1/0', '2/0', '3/0']], [])
+
+
+def test_the_faces_of_the_best_photos_come_first():
+    a, b, c, d, other = at(0, 5, 10, 15, 120)
+    people, _ = grouped([sample('1', a), sample('2', b), sample('3', c), sample('4', d),
+                         sample('4', other, 1)], 0.4, 40)
+
+    def order(scores):
+        return [[f'{s.photo}/{s.number}' for s in person] for person in best_first(people, scores)]
+    assert order({}) == [['1/0', '2/0', '3/0', '4/0'], ['4/1']]
+    assert order({'1': 10, '2': 30, '3': 20, '4': 40}) == [['4/0', '2/0', '3/0', '1/0'], ['4/1']]
+    # Equal scores keep their order, and a photo without a score comes last, also after a
+    # score below zero.
+    assert order({'1': 5, '2': 5, '4': -1}) == [['1/0', '2/0', '4/0', '3/0'], ['4/1']]
+    assert [len(person) for person in people] == [4, 1]       # the people themselves stay
+
+
+def test_the_faces_of_the_oldest_photos_come_first():
+    a, b, c, d, other = at(0, 5, 10, 15, 120)
+    people, _ = grouped([sample('1', a), sample('2', b), sample('3', c), sample('4', d),
+                         sample('4', other, 1)], 0.4, 40)
+
+    def order(taken):
+        return [[f'{s.photo}/{s.number}' for s in person]
+                for person in oldest_first(people, taken)]
+    assert order({}) == [['1/0', '2/0', '3/0', '4/0'], ['4/1']]
+    assert order({'1': '2024-06-04T10:00:00', '2': '2024-06-02T10:00:00',
+                  '3': '2024-06-03T10:00:00', '4': '2024-06-01T10:00:00'}) == [
+        ['4/0', '2/0', '3/0', '1/0'], ['4/1']]
+    # Photos taken in the same second keep their order, and one without a date comes last,
+    # whether the app knows that it has none or never read it.
+    assert order({'1': None, '2': '2024-06-02T10:00:00', '4': '2024-06-02T10:00:00'}) == [
+        ['2/0', '4/0', '1/0', '3/0'], ['4/1']]
+    assert [len(person) for person in people] == [4, 1]       # the people themselves stay

@@ -31,6 +31,10 @@ INVALID = {
     'a switch that is a text': ('/api/run/cull', {'rescue': 'yes', 'adaptive': False}),
     # Whatever the step is. It doesn't use this setting, but would remember it.
     'finish: topn 0': ('/api/run/finish', {'topn': 0, 'suggest_crops': True}),
+    **{f'an export with original names {value!r}': (
+        '/api/export', {'profile': 'whatsapp-hd', 'original_names': value})
+       for value in ('yes', 1, None)},
+    'a decision that is none': ('/api/decision', {'path': 'photos/a.jpg', 'choice': 'kept'}),
 }
 OPTIONS = {'strictness': '--strictness', 'similarity': '--similarity', 'topn': '--top',
            'type': '--type', 'pairs': '--pairs'}
@@ -73,8 +77,7 @@ def test_the_same_answer_while_a_step_runs(client, app, request_body, threads, r
 
 @pytest.mark.parametrize('body', [['topn'], [], 'topn', 5, None], ids=repr)
 @pytest.mark.parametrize('route', ['/api/weights', '/api/run/cull', '/api/dates', '/api/export',
-                                   '/api/exclude', '/api/restore', '/api/toggle-status',
-                                   '/api/people/ignore'])
+                                   '/api/decision', '/api/toggle-status', '/api/people/ignore'])
 def test_a_body_that_is_no_object(client, app, route, body):
     before = session(app)
     response = client.post(route, data=json.dumps(body), content_type='application/json')
@@ -85,8 +88,7 @@ def test_a_body_that_is_no_object(client, app, route, body):
 
 @pytest.mark.parametrize('wrong', [['a.jpg'], {'a': 'b'}, 5, True], ids=repr)
 @pytest.mark.parametrize('route, name', [
-    ('/api/exclude', 'path'), ('/api/restore', 'path'), ('/api/toggle-status', 'path'),
-    ('/api/export', 'profile')])
+    ('/api/decision', 'path'), ('/api/toggle-status', 'path'), ('/api/export', 'profile')])
 def test_a_photo_or_a_profile_that_is_no_text(client, app, route, name, wrong):
     before = session(app)
     response = client.post(route, json={name: wrong})

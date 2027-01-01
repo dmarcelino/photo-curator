@@ -233,9 +233,9 @@ def people(app):
 @pytest.fixture
 def export(app, client):
     """Export the ranked photos the way the page does, and wait for the result."""
-    def run(output, profile='whatsapp-hd', topn=50, during=lambda: None):
+    def run(output, profile='whatsapp-hd', topn=50, during=lambda: None, **more):
         response = client.post('/api/export', json={
-            'profile': profile, 'output': str(output), 'topn': topn})
+            'profile': profile, 'output': str(output), 'topn': topn, **more})
         assert response.json == {'ok': True}
         during()
         return wait_for_export(client)
