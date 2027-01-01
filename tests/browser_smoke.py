@@ -1,14 +1,14 @@
 """The page in a real browser: scenarios in Chromium, which run the page's script.
 
 Not part of the normal tests. pytest only collects files named test_… by itself, so this one has
-to be named. It needs Python 3.10 or newer. Once, to install the browser:
+to be named. Once, to install the browser:
 
     uv run --no-project --with-requirements requirements-browser.txt \\
         python -m playwright install --only-shell chromium
 
 And to run it (without uv, see requirements-browser.txt):
 
-    uv run --no-project --python .venv/bin/python --with pytest==8.4.2 \\
+    uv run --no-project --python .venv/bin/python --with pytest==9.2.0 \\
         --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py
 
 Each scenario starts the app of the demo in a process of its own, with an empty data folder, and

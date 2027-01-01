@@ -4,6 +4,6 @@
 # Without the options, the tests run one after another, which takes several times as long.
 # The test of the page in a browser needs more: see requirements-browser.txt.
 -r requirements.txt
-pytest==8.4.2   # the last pytest for Python 3.9
-pytest-xdist==3.8.0   # runs the tests in several processes
+pytest==9.2.0
+pytest-xdist==3.9.0   # runs the tests in several processes
 execnet==2.1.2        # all that it needs

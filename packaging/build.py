@@ -14,6 +14,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -30,32 +31,32 @@ PACKAGES = ('curator', 'web')
 NOT_COPIED = ('__pycache__', '.DS_Store', 'Thumbs.db')
 TEXT = ('.py', '.txt', '.html', '.css', '.js')             # get the same line endings everywhere
 
-# Self-contained CPython for the Windows and Linux bundles. To update, change
-# all of these together; the digests are listed on the GitHub release page.
+# Self-contained CPython for the bundles. To update, change all of these together,
+# also for a security release of Python: users get it only with a new bundle. The
+# digests are listed on the GitHub release page.
 PYTHON_RELEASE = '20261215'
-PYTHON_VERSION = '3.11.18'
+PYTHON_VERSION = '3.14.11'
 PYTHON_URL = ('https://github.com/astral-sh/python-build-standalone/releases/download/'
               '{release}/cpython-{version}+{release}-{triple}-install_only_stripped.tar.gz')
 
 BUNDLES = {
-    # No Python inside: the launcher uses Apple's /usr/bin/python3, which is 3.9.
     'mac': {
         'folder': 'PhotoCurator',
         'archive': 'PhotoCurator-Mac-AppleSilicon-Offline-v{version}.zip',
         'launcher': 'Start Photo Curator.command',
         'readme': PACKAGING / 'mac' / 'READ ME.txt',
-        'python': '3.9',
         'platforms': ['macosx_11_0_arm64'],
+        'runtime': ('aarch64-apple-darwin',
+                    '31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c'),
     },
     'windows': {
         'folder': 'PhotoCurator-Win',
         'archive': 'PhotoCurator-Windows-x64-Offline-v{version}.zip',
         'launcher': 'Start Photo Curator.bat',
         'readme': PACKAGING / 'windows' / 'READ ME.txt',
-        'python': '3.11',
         'platforms': ['win_amd64'],
         'runtime': ('x86_64-pc-windows-msvc',
-                    '6d08094757f2f7a0dc7bd6f64bdbd4cab2210c4ba203344cd496b1d506c0379e'),
+                    '2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d'),
     },
     # The platform list is what holds the documented glibc 2.28 minimum.
     'linux': {
@@ -63,11 +64,10 @@ BUNDLES = {
         'archive': 'PhotoCurator-Linux-x64-Offline-v{version}.tar.gz',
         'launcher': 'start-photo-curator.sh',
         'readme': PACKAGING / 'linux' / 'READ ME.txt',
-        'python': '3.11',
         'platforms': ['manylinux_2_28_x86_64', 'manylinux_2_27_x86_64',
                       'manylinux_2_17_x86_64', 'manylinux2014_x86_64'],
         'runtime': ('x86_64-unknown-linux-gnu',
-                    '5f30d27b1b62ad31d6a229d8da25a8d331fecde5ee64f8aef0ed53be0dadd0a3'),
+                    'af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19'),
     },
 }
 
@@ -147,7 +147,7 @@ def copy_app(dest):
 def install_libs(dest, bundle):
     command = [sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
                '--target', str(dest), '--only-binary=:all:', '--no-compile',
-               '--implementation', 'cp', '--python-version', bundle['python'],
+               '--implementation', 'cp', '--python-version', PYTHON_VERSION.rpartition('.')[0],
                '-r', str(ROOT / 'requirements.txt'),
                '-c', str(PACKAGING / 'constraints.txt')]
     for platform in bundle['platforms']:
@@ -180,7 +180,14 @@ def make_zip(folder, archive):
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9,
                          strict_timestamps=False) as out:
         for path in [folder, *sorted(folder.rglob('*'))]:
-            out.write(path, path.relative_to(folder.parent))
+            name = path.relative_to(folder.parent)
+            if path.is_symlink():          # write() would store what it points to once more
+                link = zipfile.ZipInfo(name.as_posix())
+                link.create_system = 3     # Unix: the mode says that it is a link
+                link.external_attr = (stat.S_IFLNK | 0o755) << 16
+                out.writestr(link, os.readlink(path))
+            else:
+                out.write(path, name)
 
 
 def make_tar_gz(folder, archive):
@@ -203,8 +210,7 @@ def build_bundle(target, version, stage, out):
     write_readme(bundle['readme'], folder / 'READ ME.txt', version, newline)
     write_text(ROOT / 'LICENSE', folder / 'LICENSE', newline=newline)
     install_libs(folder / 'libs', bundle)
-    if 'runtime' in bundle:
-        install_python(folder / 'python', *bundle['runtime'])
+    install_python(folder / 'python', *bundle['runtime'])
     archive = out / bundle['archive'].format(version=version)
     (make_zip if archive.suffix == '.zip' else make_tar_gz)(folder, archive)
     return archive

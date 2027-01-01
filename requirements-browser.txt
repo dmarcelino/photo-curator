@@ -1,5 +1,5 @@
 # Only for tests/browser_smoke.py, whose first lines say how to run it. Not for the app, a bundle
-# or the other tests. Needs Python 3.10 or newer.
+# or the other tests.
 #   pip install -r requirements-dev.txt -r requirements-browser.txt -c packaging/constraints.txt
 playwright==1.66.1    # each version uses one version of Chromium
 greenlet==3.5.6       # all that it needs

@@ -33,10 +33,10 @@ They need a `.venv` with `requirements.txt` installed, and those for the tests a
 
 ```sh
 # one test file
-uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q tests/test_decide.py
+uv run --no-project --python .venv/bin/python --with pytest==9.2.0 python -m pytest -q tests/test_decide.py
 # all tests, in several processes. Without the last two options they run one after another (a few minutes)
-uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with pytest-xdist==3.8.0 python -m pytest -q -n auto --dist worksteal
-uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py  # in a browser: the file says how to install it
+uv run --no-project --python .venv/bin/python --with pytest==9.2.0 --with pytest-xdist==3.9.0 python -m pytest -q -n auto --dist worksteal
+uv run --no-project --python .venv/bin/python --with pytest==9.2.0 --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py  # in a browser: the file says how to install it
 # the linter
 uv run --no-project --with ruff==0.17.8 ruff check
 # the command line: lists the best photos of the folder PHOTOS
@@ -46,7 +46,7 @@ uv run --no-project --with ruff==0.17.8 ruff check
 ```
 
 ## Traps
-- The code has to run on Python 3.9, which the Mac bundle uses. Your `.venv` can be newer.
+- The app needs Python 3.14, which all bundles have inside. To update it, also for a security release, see `PYTHON_VERSION` in `packaging/build.py`.
 - Cull and Dedup measure sharpness differently on purpose. If a measurement gives other values for the same photo, also because of a new library version, raise its version. Otherwise old and new values are mixed. For `CURRENT` in `curator/faces.py`, a new version also makes every face that the user ignored count again, and the app doesn't say so.
 - All steps start in `start_step()` and end in `_ending()`. But each one checks `cancel` and sets `complete` itself: if you fix a bug there in one, check the others.
 - A new data format upgrades the saved data as soon as the app opens it. Set `PHOTOCURATOR_DATA` on such a branch, or your real data is upgraded.

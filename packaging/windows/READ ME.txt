@@ -15,7 +15,7 @@ TO QUIT:
 Close the console window, or press Ctrl-C in it.
 
 WHAT'S INSIDE:
-- python\  - a private, self-contained Python 3.11 (nothing is installed
+- python\  - a private, self-contained Python 3.14 (nothing is installed
              into Windows, nothing touches an existing Python)
 - libs\    - all libraries, pre-built for Windows x64 (Flask, NumPy,
              OpenCV, Pillow, rawpy/LibRaw, pillow-heif/libheif)

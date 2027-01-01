@@ -71,8 +71,7 @@ NO_NETWORK = {name: 'http://127.0.0.1:9' for name in (
 def bundle_python(folder):
     """The Python that the bundle's launcher uses, and an environment for it."""
     bundled = [folder / 'python' / 'python.exe', folder / 'python' / 'bin' / 'python3']
-    # The Mac bundle has no Python inside; its launcher uses Apple's.
-    python = next((p for p in bundled if p.exists()), '/usr/bin/python3')
+    python = next(p for p in bundled if p.exists())
     env = dict(os.environ, PYTHONPATH=str(folder / 'libs'), PYTHONDONTWRITEBYTECODE='1')
     return str(python), env
 
