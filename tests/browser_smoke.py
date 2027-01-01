@@ -1,4 +1,4 @@
-"""The page in a real browser: seven scenarios in Chromium, which run the page's script.
+"""The page in a real browser: eight scenarios in Chromium, which run the page's script.
 
 Not part of the normal tests. pytest only collects files named test_… by itself, so this one has
 to be named. It needs Python 3.10 or newer. Once, to install the browser:
@@ -144,10 +144,13 @@ class App:
         window.choose(self.photos)
         return window
 
-    def set(self, **options):
-        """Change settings as another window does."""
-        response = self._context.request.post(f'{self.url}/api/weights', data=options)
+    def post(self, route, **body):
+        """Ask the app for something, as another window does."""
+        response = self._context.request.post(f'{self.url}{route}', data=body)
         assert response.ok, response.text()
+
+    def set(self, **options):
+        self.post('/api/weights', **options)
 
     def options(self):
         return self._context.request.get(f'{self.url}/api/state').json()['options']
@@ -293,7 +296,8 @@ def with_other_settings(route):
     def changed(match):
         settings = json.loads(match[1])
         settings['strictness'] = {'default': 1.2, 'min': 0.7, 'max': 1.5}
-        settings['rescue']['default'], settings['topn']['default'] = False, 7
+        settings['rescue']['default'] = False
+        settings['topn'] = {'default': 7, 'min': 3, 'max': 9}
         return f'const SETTINGS={json.dumps(settings)};'
     answer = route.fetch()
     body, count = re.subn(r'const SETTINGS=(.*);', changed, answer.text())
@@ -446,7 +450,10 @@ def test_from_the_settings_to_the_export(started):
         expect(page.locator('#optVal')).to_have_text('1.20')
         expect(page.locator('#cRescue')).not_to_be_checked()
         window.open_step('rank')
-        expect(page.locator('#topn')).to_have_value('7')
+        for beyond in '12', '2':             # allowed by the app, but not by the page's definition
+            page.fill('#topn', beyond)
+            page.locator('#topn').blur()
+            expect(page.locator('#topn')).to_have_value('7')
         window.open_step('finish')
         page.check('#suggestBrighter')
         with page.expect_response('**/api/weights'):
@@ -551,10 +558,18 @@ def test_a_file_type_that_the_photos_do_not_have(started):
     with started() as app:
         window = app.open_window()
         page, chosen = window.page, window.page.locator('.chip[data-t].active')
-        app.set(type='ext:nef')
-        window.reload()
-        window.choose(app.photos)
-        expect(chosen).to_have_text('NEF only')
+        everything = len(list(app.photos.iterdir()))
+        for held, name in ('heic', 'HEIC only'), ('ext:nef', 'NEF only'):
+            app.set(type=held)
+            window.reload()
+            window.choose(app.photos)
+            expect(chosen).to_have_text(name)
+            if held == 'heic':               # NEF comes below
+                window.start()
+                window.shows_progress('Done in')
+                window.is_ready()
+                expect(chosen).to_have_text('All types')
+                expect(page.locator('#gallery .photo-card')).to_have_count(everything)
 
         # While Cull runs, a NEF file can still come.
         app.hold()
@@ -568,7 +583,7 @@ def test_a_file_type_that_the_photos_do_not_have(started):
         window.shows_progress('Done in')
         window.is_ready()
         expect(chosen).to_have_text('All types')
-        expect(page.locator('#gallery .photo-card')).to_have_count(len(list(app.photos.iterdir())))
+        expect(page.locator('#gallery .photo-card')).to_have_count(everything)
 
         # The app gets that with the next request, here the start of Dedup.
         window.open_step('dedup')
@@ -588,6 +603,20 @@ def test_a_file_type_that_the_photos_do_not_have(started):
             expect(chosen).to_have_text('All types')
             window.shows_photos()
             assert app.options()['type'] == held
+
+        # Another window runs Cull again. The photos that this one has say nothing about the new ones.
+        app.hold()
+        app.post('/api/run/cull', folder=str(app.photos), type='ext:nef')
+        window.expected = {('/api/run/cull', 409)}
+        window.start()
+        window.says('Cull is still running')
+        window.shows_stop()
+        expect(chosen).to_have_text('NEF only')
+        app.release()
+        window.shows_progress('Done in')
+        window.is_ready()
+        expect(chosen).to_have_text('All types')
+        window.shows_photos()
 
 
 def test_people_follow_what_another_window_changed(started):
@@ -611,6 +640,53 @@ def test_people_follow_what_another_window_changed(started):
         with page.expect_response(f'**/api/people?alike={highest}'):
             held[0].continue_()
         expect(page.locator('#alike')).to_have_value(highest)
+
+
+def test_changes_that_wait_or_fail(started):
+    with started() as app:
+        window = app.open_window()
+        page, held, changes = window.page, [], []
+        page.on('request', lambda r: '/api/weights' in r.url and changes.append(r.post_data_json))
+
+        # The answer to a later change comes first, and doesn't have the earlier one yet.
+        window.open_step('rank')
+        page.route('**/api/weights', lambda route: route.continue_() if held
+                   else held.append(route))
+        with page.expect_request('**/api/weights'):
+            page.fill('#topn', '12')
+        with page.expect_response('**/api/weights') as later:
+            page.fill('#w_color', '40')
+        assert later.value.json()['options']['topn'] == 50
+        page.evaluate('selecting')           # until the page has used that answer
+        expect(page.locator('#topn')).to_have_value('12')
+        with page.expect_response('**/api/weights'):
+            held[0].continue_()
+        assert app.options()['topn'] == 12
+        page.unroute('**/api/weights')
+
+        # A change that didn't get there is sent again with the next one.
+        window.expected = {('/api/weights', NO_ANSWER)}
+        page.route('**/api/weights', lambda route: route.abort(), times=1)
+        page.fill('#topn', '8')
+        window.says("The selection couldn't be updated")
+        with page.expect_response('**/api/weights'):
+            page.fill('#w_color', '35')
+        assert changes[-1] == {'topn': 8, 'weights': {'color': 35}}
+        assert (app.options()['topn'], app.options()['weights']['color']) == (8, 35)
+
+        # Without the settings of the app, the page sends nothing, but keeps what was changed.
+        window.expected = {('/api/state', NO_ANSWER)}
+        page.route('**/api/state', lambda route: route.abort())
+        window.reload()
+        window.open_step('rank')
+        changes.clear()
+        page.fill('#topn', '9')
+        window.says("The selection couldn't be updated")
+        assert changes == [] and app.options()['topn'] == 8
+        page.unroute('**/api/state')
+        with page.expect_response('**/api/weights'):
+            page.fill('#w_color', '30')
+        assert changes == [{'topn': 9, 'weights': {'color': 30}}]
 
 
 def test_god_mode_stops_after_a_failure(started):

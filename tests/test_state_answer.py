@@ -6,6 +6,7 @@ import threading
 import pytest
 from helpers import save, scene
 from page_helpers import choose, names, start, wait_until_done
+from step_helpers import STEPS, prepare, session
 
 from curator import faces, models
 from curator.pipeline import DEFAULT_WEIGHTS, SETTINGS
@@ -124,16 +125,47 @@ def test_the_answer_to_a_change_has_all_options(client):
 
 
 def test_a_refused_search_and_a_missing_model(folder, client, app, monkeypatch):
-    """A search that can't start keeps the settings as they were. If a model is missing, the switch
-    stays on, so that the page can say what is missing."""
+    """A search that can't start keeps the settings as they were. If a model is missing, the app
+    has those of the request, also the switch, so that the page can say what is missing."""
     before = held(client)
     refused = client.post('/api/run/finish', json={
         'folder': str(folder), 'suggest_crops': True, 'weights': {'color': 40}})
     assert refused.json == {'error': 'Rank this folder first'} and held(client) == before
     monkeypatch.setattr(models, 'is_installed', lambda entry: False)
-    refused = client.post('/api/run/rank', json={'folder': str(folder), 'people_coverage': True})
+    refused = client.post('/api/run/rank', json={
+        'folder': str(folder), 'people_coverage': True, 'topn': 7})
     assert refused.status_code == 400 and 'not installed' in refused.json['error']
-    assert held(client)['options'] == {**before['options'], 'people_coverage': True}
+    assert held(client) == {**before, 'folder': str(folder), 'options': {
+        **before['options'], 'people_coverage': True, 'topn': 7}}
+
+
+@pytest.mark.parametrize('step', ['cull', 'dedup', 'rank', 'people'])
+def test_a_start_that_is_refused_for_its_dates(step, folder, other, client, app, model):
+    """The dates are looked at before anything of the request is remembered."""
+    start(client, 'rank', folder)
+    before = session(app)
+    refused = client.post(f'/api/run/{step}', json={
+        'folder': str(other), 'start': 'yesterday', 'topn': 7, 'strictness': 1.3})
+    assert refused.status_code == 400 and 'not a date' in refused.json['error']
+    assert session(app) == before
+
+
+@pytest.mark.parametrize('step', STEPS)
+def test_a_running_step_keeps_the_settings_it_started_with(step, folder, client, app, body_model,
+                                                           threads, monkeypatch):
+    used, analysis = [], app.Analysis
+    prepare(client, step, folder)
+    monkeypatch.setattr(app, 'Analysis', lambda store, folder, settings, **how: (
+        used.append(settings) or analysis(store, folder, settings, **how)))
+    threads.hold()
+    asked = {'folder': str(folder), 'strictness': 1.3, 'similarity': 0.9, 'suggest_brighter': True}
+    assert client.post(f'/api/run/{step}', json=asked).json == {'ok': True}
+    choose(client, strictness=0.7, similarity=0.6)
+    threads.release()
+    assert wait_until_done(client, step)['outcome'] == 'finished'
+    assert [(settings.strictness, settings.similarity) for settings in used] == [(1.3, 0.9)]
+    options = held(client)['options']
+    assert (options['strictness'], options['similarity']) == (0.7, 0.6)
 
 
 def test_two_changes_at_once_are_both_kept(client, app, monkeypatch):
