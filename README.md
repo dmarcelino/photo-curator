@@ -170,6 +170,8 @@ python photo_curator.py
 
 Then open <http://127.0.0.1:5014> (note 50 mm, F1.4 in the port) in your browser. Pick a folder (or paste a path), choose a step, and press **Start**.
 
+If you reload the page or open it in a second window, it shows the folder you chose with **Browse** or started a step for, the options of Rank and Finish, and the last TOP N of that folder, without the photos you removed. It also follows a step that is running; if that was part of God Mode, the next steps don't start. The settings of Cull and Dedup and the [selected dates](#choosing-dates) start anew. Once you close Photo Curator, it forgets all of this.
+
 ## Workflow
 
 A typical pass on a full card is **Cull → Dedup → Rank → Finish** in order — each step feeds its survivors to the next, so your TOP N has no blurry photos and only the best one of similar photos. Rank scores those first. Once your TOP N is final, it also scores the photos that were left out, so that they are known if you change your mind; you can stop it then without losing the ranking.

@@ -34,6 +34,7 @@ Each links to the archived design with the reasons. Those designs are history: w
 **Steps of the page**
 - Only one of Cull, Dedup, Rank, Finish and People runs at a time, and all of them start and end in the same way. [one-way-to-start] This replaced the refusal of only a search in [add-finish-step] (decision 4), and the two steps at once that [parallel-analysis] accepted as a risk. A missing model still refuses the start, as in [people-coverage] (decision 7), but the step is claimed before the model is loaded.
 - God Mode goes on only after a step that finished. [one-way-to-start] In [add-finish-step] (decision 8), it only stayed in a step that the user stopped.
+- The app holds the chosen folder, the options of the selection and the last ranking, and the page shows them when it is loaded and when it follows a step. [page-follows-the-app] This replaced the page that kept its own options while it followed a step, in [one-way-to-start] (decision 7).
 
 ## Terms
 
@@ -57,6 +58,8 @@ What the browser gets is in `web/`, as plain files without a build step:
 - `web/templates/page.html` is the markup, and the only file that Flask fills in. A small script in it passes the values from the server, such as the export profiles, as constants.
 - `web/static/page.css` has the styles.
 - `web/static/page.js` is the script. It uses those constants, and its first run reads elements of the page. So it is loaded after both, at the end of the page, as a classic script without `defer`, `async` or `type="module"`.
+
+The script has a copy of what the app holds. It takes the folder, the options and the ranked folder from `/api/state` when it is loaded, and the options and the ranked folder when it joins a step that it didn't start and when that step ends. The app doesn't hold the settings of Cull and Dedup or the selected dates, so those are only on the page. The script asks the app with two functions: `ask()` never fails, but gives an error also if an answer takes too long, and `keepAsking()` polls and gives up after three failures in a row. Some requests that only read for one view, the dates and a few others don't use them.
 
 The routes and the rest of the front end's Python are in `photo_curator.py`. The request guard and the security headers apply to these files as to every answer. `copy_app()` in `packaging/build.py` puts all of `web/` and `curator/` in the bundles.
 
@@ -109,6 +112,7 @@ Two places are higher than one would expect:
 [ignore-people]: openspec/changes/archive/2026-12-29-ignore-people/design.md
 [include-small-models]: openspec/changes/archive/2026-12-30-include-small-models/design.md
 [one-way-to-start]: openspec/changes/archive/2026-12-31-one-way-to-start-and-end-a-step/design.md
+[page-follows-the-app]: openspec/changes/page-follows-the-app/design.md
 [parallel-analysis]: openspec/changes/archive/2026-12-28-parallel-analysis/design.md
 [people-coverage]: openspec/changes/archive/2026-12-28-people-coverage/design.md
 [read-only-originals]: openspec/changes/archive/2026-12-27-read-only-originals-and-export-profiles/design.md
