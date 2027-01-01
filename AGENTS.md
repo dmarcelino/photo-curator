@@ -15,7 +15,7 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
   - `web/`: its markup in `web/templates/page.html`, its styles in `web/static/page.css`, its script in `web/static/page.js`.
   - `photo_curator.py`: its Python, and the file that starts it. Flask routes, what the app remembers while it runs (`state`), the functions that run a step in a thread (`run_…`), and thumbnails.
 - `curator/`: the core. Knows neither Flask nor the page. Its levels are in `ARCHITECTURE.md`.
-  - Steps and settings: `pipeline.py`. The command line: `cli.py`.
+  - Steps and settings: `pipeline.py`. Crops and brighter versions, as a list of what can be suggested, and the search for them: `improvements.py`. The command line: `cli.py`.
   - Deciding: `decide.py` (sharp, soft or blurry; the selection), `coverage.py`, `people.py`, `crops.py`, `brighter.py`.
   - Measuring: `measure.py` (the saved steps), with `sharpness.py`, `dedup.py` (also groups the photos) and `ranking.py`; `faces.py` and `bodies.py` (the models); `dates.py`.
   - Files and data: `images.py` (decoding), `export.py`, `folders.py`, `paths.py` (the app's own places), `store.py` (saved data), `models.py` (model files), `workers.py` (threads).
@@ -25,6 +25,7 @@ Photo Curator selects the best photos of a folder and exports them: locally, off
 - A rule that decides from values: in one of the deciding modules. It gets the values as arguments, and opens no file and no database.
 - A new measurement: a step in `curator/measure.py`, which can call a formula in another module, such as `sharpness.py`. Its version is in `VERSIONS` there. If it needs a model, or what a model found: in `curator/faces.py` or `curator/bodies.py`, with its version in the same file. Neither needs a new data format.
 - What a step does: in `Analysis` in `curator/pipeline.py`, so that the page and the command line do the same. A new setting is a field of `Settings` and a line of `SETTINGS` there: the page, the command line and the checks of a request take its default and limits from there.
+- A new kind of improvement, next to crops and brighter versions: in `KINDS` in `curator/improvements.py`, with the models that it needs. How its photos are measured goes in `Analysis`, and its rules in a deciding module. `tests/test_improvements.py` goes over the list and finds most places that you forgot.
 - A route: in `photo_curator.py`. It only parses the request, calls and answers. A rule that it needs goes in `curator/`.
 
 ## Commands
@@ -44,8 +45,7 @@ uv run --no-project --with ruff==0.17.8 ruff check
 
 ## Traps
 - The code has to run on Python 3.9, which the Mac bundle uses. Your `.venv` can be newer.
-- If a measurement gives other values for the same photo, also because of a new library version, raise its version. Otherwise old and new values are mixed. For `CURRENT` in `curator/faces.py`, a new version also makes every face that the user ignored count again, and the app doesn't say so.
-- Cull and Dedup measure sharpness differently on purpose.
+- Cull and Dedup measure sharpness differently on purpose. If a measurement gives other values for the same photo, also because of a new library version, raise its version. Otherwise old and new values are mixed. For `CURRENT` in `curator/faces.py`, a new version also makes every face that the user ignored count again, and the app doesn't say so.
 - All steps start in `start_step()` and end in `_ending()`. But each one checks `cancel` and sets `complete` itself: if you fix a bug there in one, check the others.
 - A new data format upgrades the saved data as soon as the app opens it. Set `PHOTOCURATOR_DATA` on such a branch, or your real data is upgraded.
 
