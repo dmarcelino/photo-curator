@@ -4,6 +4,7 @@ a model have theirs in test_measure.py."""
 
 import ast
 import base64
+import hashlib
 import importlib
 import os
 import pkgutil
@@ -176,6 +177,10 @@ VECTOR = [
     -67, 8, -67, 8, 6, -59, -31, -88, 9, -17, 192, 63, 58, 60, -64, -28, 46, -66, -101, -49, 33,
     -81, -36, 28, -8, 26, 33, -7, -236, 64, -78, -76, -14, -61, 10, -7, -84, -121, 134, -86, 13,
     19, -66, 84, -107, -111, -15]
+# The start of the SHA-256 of the pixels of each drawing. Only looked at if a value differs, to say
+# why: a system that draws a pixel in another way can still measure the same.
+DRAWN = {'group': '6ca7a72f21d1df7d', 'close-up': '85408f8554056b28', 'tilted': 'f4efd93288ab93b7',
+         'light': '365bed9e93dd2120', 'two people': 'd68c9275842ce68d', 'wall': '83a77a560d1740e5'}
 
 
 # ------------------------------------------------------------------------------- comparing them
@@ -185,6 +190,14 @@ VECTOR = [
 # face by up to 0.3% of its width and a body by 0.02% of the photo, and YuNet was up to 0.0005 more
 # or less sure. Each tolerance is at least three times that. Sharpness and lightness were the same
 # on ARM and on x86, so theirs only has to be smaller than what a changed constant does.
+#
+# So these tests do NOT notice:
+# - another way to reduce a photo for the models, such as INTER_LINEAR: what that changes is within
+#   the tolerances;
+# - another limit for how much two finds can overlap: no drawing has finds that do;
+# - a small change of how sure a model has to be: a limit lowered by less than about 0.04 for faces
+#   or 0.02 for bodies. A higher one is noticed from about 0.015 more for faces, but for bodies not
+#   even at 0.6, because NanoDet is that sure of the two people.
 
 def same_faces(found, expected):
     return len(found) == len(expected) and all(
@@ -213,10 +226,19 @@ def same_bodies(found, expected):
                     for box, known in zip(found['boxes'], expected['boxes'])))
 
 
-def changed(step, values, version):
-    return (f'The step `{step}` measures something else than before: {values}. If that is on '
-            f'purpose, raise {version}, or the app mixes old and new values. Then record the new '
-            'values here.')
+def changed(step, values, version, name):
+    """What to do if the values for the drawing `name` are not the recorded ones."""
+    drawn = hashlib.sha256(PHOTOS[name]().tobytes()).hexdigest()[:16]
+    other_drawing = '' if drawn == DRAWN.get(name) else (
+        f'The drawing `{name}` itself is not the recorded one any more, for example after an '
+        'upgrade of Pillow, which draws it. If nothing else changed, record the values again, and '
+        f"'{drawn}' in DRAWN, without a new version. Otherwise: ")
+    ignored = '' if step != faces.CURRENT.step else (
+        ' A new version of faces.CURRENT also makes every face that the user ignored count again, '
+        "and the app doesn't say so.")
+    return (f'{other_drawing}The step `{step}` measures something else than before: {values}. If '
+            f'that is on purpose, raise {version}, or the app mixes old and new values.{ignored} '
+            'Then record the new values here.')
 
 
 # ------------------------------------------------------------------------------------ measuring
@@ -229,9 +251,10 @@ def find_faces(model, path):
 
 def version_of(entry, module):
     """What to raise if the model of an entry finds something else."""
-    names = [name for name, value in vars(module).items()
-             if value is entry and name not in ('CURRENT', 'FINDER')]
-    return f'`version` of {names[0]} in {module.__name__.replace(".", "/")}.py'
+    names = [name for name, value in vars(module).items() if value is entry]
+    # Where it is made, which is only CURRENT or FINDER itself if it has no name of its own.
+    name = min(names, key=('CURRENT', 'FINDER').__contains__, default=entry.id)
+    return f'`version` of {name} in {module.__name__.replace(".", "/")}.py'
 
 
 class NoRecogniser:
@@ -248,7 +271,7 @@ class NoRecogniser:
 def test_the_faces_that_are_found(photo, name):
     values = find_faces(models.load(faces.FINDER), photo(name))
     assert same_faces(values, RECORDED[faces.FINDER.step][name]), changed(
-        faces.FINDER.step, values, version_of(faces.FINDER, faces))
+        faces.FINDER.step, values, version_of(faces.FINDER, faces), name)
 
 
 @pytest.mark.parametrize('name', FACES)
@@ -261,7 +284,7 @@ def test_the_faces_that_people_finds(photo, name, monkeypatch):
     values = find_faces(model, photo(name))
     assert all(face.pop('vector') for face in values)
     assert same_faces(values, RECORDED[entry.step][name]), changed(
-        entry.step, values, version_of(entry, faces))
+        entry.step, values, version_of(entry, faces), name)
 
 
 def test_what_tells_faces_apart(photo):
@@ -279,7 +302,7 @@ def test_what_tells_faces_apart(photo):
     known = np.array(VECTOR)
     alike = vector @ known / np.linalg.norm(known) if vector.shape == known.shape else 0
     assert alike > 0.999, changed(entry.step, (vector * 1000).round().astype(int).tolist(),
-                                  version_of(entry, faces))
+                                  version_of(entry, faces), 'close-up')
 
 
 def a_face(left, top, width, height):
@@ -292,14 +315,14 @@ def test_how_sharp_faces_are(photo, entry):
     those = [a_face(x / 2400, y / 1800, w / 2400, h / 1800) for x, y, w, h in IN_GROUP]
     values, complete = faces.measuring_sharpness(those)(photo('group'))
     assert complete and same_sharpness(values, RECORDED[entry.sharpness_step]['group']), changed(
-        entry.sharpness_step, values, '_SHARPNESS_VERSION in curator/faces.py')
+        entry.sharpness_step, values, '_SHARPNESS_VERSION in curator/faces.py', 'group')
 
 
 @pytest.mark.parametrize('entry', [faces.FINDER, faces.CURRENT], ids=['finder', 'current'])
 def test_how_light_faces_are(photo, entry):
     values, complete = faces.measuring_lightness([a_face(0.3, 0.2, 0.4, 0.6)])(photo('light'))
     assert complete and same_lightness(values, RECORDED[entry.lightness_step]['light']), changed(
-        entry.lightness_step, values, '_LIGHTNESS_VERSION in curator/faces.py')
+        entry.lightness_step, values, '_LIGHTNESS_VERSION in curator/faces.py', 'light')
 
 
 @pytest.mark.parametrize('name', BODIES)
@@ -308,30 +331,49 @@ def test_the_bodies_that_are_found(photo, name):
     values, complete = bodies.measuring(models.load(entry))(photo(name))
     values['boxes'].sort()
     assert complete and same_bodies(values, RECORDED[entry.step][name]), changed(
-        entry.step, values, version_of(entry, bodies))
+        entry.step, values, version_of(entry, bodies), name)
 
 
 # ----------------------------------------------------------------------------------- every step
 
+def is_entry(value):
+    """Whether it names steps of its own, as an Entry in faces.py or bodies.py does: it has a
+    property `step`, and a version. Other things can have a `step` that is none of these."""
+    return isinstance(getattr(type(value), 'step', None), property) and hasattr(value, 'version')
+
+
 def steps_of_entries():
-    """{the name of a step: where it is from} for everything in curator/ that names steps of its
-    own, as an Entry does: each of its properties that is called `step` or `…_step`."""
+    """{the name of a step: where it is from} for every entry in curator/: each of its properties
+    that is called `step` or `…_step`."""
     found = {}
     for name in [info.name for info in pkgutil.iter_modules(curator.__path__)]:
         if name != '__main__':                       # it starts the command line
             for value in vars(importlib.import_module(f'curator.{name}')).values():
-                for field in dir(type(value)):
+                for field in dir(type(value)) if is_entry(value) else ():
                     if field.endswith('step') and isinstance(getattr(type(value), field), property):
                         found[getattr(value, field)] = f'{field} in curator/{name}.py'
     return found
 
 
 def recorded_without_a_model():
-    """The steps in RECORDED of test_measure.py, which this file can't import."""
+    """The steps in RECORDED of test_measure.py. Read from its source, because no test file imports
+    another: test_architecture.py checks that."""
     source = (ROOT / 'tests' / 'test_measure.py').read_text(encoding='utf-8')
-    (recorded,) = [node.value for node in ast.parse(source).body if isinstance(node, ast.Assign)
-                   and getattr(node.targets[0], 'id', None) == 'RECORDED']
-    return {step for step, _ in ast.literal_eval(recorded)}
+    steps = set()
+    for node in ast.parse(source).body:
+        names = getattr(node, 'targets', [getattr(node, 'target', None)])    # or with a type
+        if any(getattr(name, 'id', None) == 'RECORDED' for name in names):
+            try:
+                steps |= {step for step, _ in map(ast.literal_eval, node.value.keys)}
+            except (AttributeError, TypeError, ValueError):
+                steps = set()
+                break
+    assert steps, (
+        'This test can\'t read which steps have a recorded value in tests/test_measure.py. It reads '
+        "the source: RECORDED = {('cull', 'png'): …}, where each key is the name of a step and a "
+        'kind of photo, both written out. Write it like that again, or correct '
+        'recorded_without_a_model() in tests/test_recorded_models.py.')
+    return steps
 
 
 def test_every_step_has_a_recorded_value():
@@ -353,24 +395,48 @@ def test_every_step_has_a_recorded_value():
 SAVING = {'measure': 2, '_try': 1, '_measure_each': 1, 'save_measurement': 1}
 
 
-def test_no_step_is_named_where_it_is_measured():
-    """Or the test above wouldn't know it. Accepted limit: a variable `step` can have any name."""
-    def last_name(code):
-        return getattr(code, 'attr', getattr(code, 'id', ''))
+def last_name(code):
+    return getattr(code, 'attr', getattr(code, 'id', ''))
 
+
+def saving(call):
+    """The name in SAVING of the function that is called, or None. `measure` is a common name, so
+    only `measure(…)` and `measure.measure(…)` count, and not `ruler.measure(…)`."""
+    name = last_name(call.func)
+    if name == 'measure' and isinstance(call.func, ast.Attribute):
+        return name if last_name(call.func.value) == 'measure' else None
+    return name if name in SAVING else None
+
+
+def named_step(call, place):
+    """What a call gives as the name of the step, in a list. It is empty if that can't be seen,
+    because it is in `*how` or `**how`."""
+    before = call.args[:place + 1]
+    if any(isinstance(value, ast.Starred) for value in before):
+        before = []
+    return before[place:] + [option.value for option in call.keywords if option.arg == 'step']
+
+
+def test_no_step_is_named_where_it_is_measured():
+    """Or the test above wouldn't know it. Accepted limits: a variable `step` can have any name, and
+    so can what is in `*how`. And a new function that saves, under a name that isn't in SAVING,
+    can't be seen: add it there."""
     def is_known(step):
         if isinstance(step, ast.Constant):
             return step.value in measure.VERSIONS
         return last_name(step).endswith('step')
-    wrong = []
+    wrong, seen = [], set()
     for file in (*ROOT.glob('*.py'), *ROOT.glob('curator/*.py'), *ROOT.glob('web/*.py')):
         for node in ast.walk(ast.parse(file.read_text(encoding='utf-8'))):
-            if isinstance(node, ast.Call) and last_name(node.func) in SAVING:
-                place = SAVING[last_name(node.func)]
-                given = node.args[place:place + 1] + [
-                    option.value for option in node.keywords if option.arg == 'step']
+            name = saving(node) if isinstance(node, ast.Call) else None
+            if name:
+                seen.add(name)
                 wrong += [f'{file.name}, line {node.lineno}: {ast.unparse(step)}'
-                          for step in given if not is_known(step)]
+                          for step in named_step(node, SAVING[name]) if not is_known(step)]
+    assert seen == set(SAVING), (
+        f'Nothing calls these functions any more: {sorted(set(SAVING) - seen)}. If one was renamed '
+        'or replaced, update SAVING in tests/test_recorded_models.py, or this test no longer sees '
+        'the steps that it is called with. If it was removed, remove it there.')
     assert not wrong, (
         f'These calls measure a step that the tests for recorded values do not know: {wrong}. '
         'Name it in VERSIONS in curator/measure.py or, if it needs a model, in a property called '
