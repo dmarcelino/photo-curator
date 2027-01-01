@@ -154,6 +154,7 @@ photos[].scores.color: number
 photos[].scores.composition: number
 photos[].scores.sharpness: number
 photos[].scores.technical: number
+photos[].taken: text
 photos[].thumb: text
 photos[].whole: text, not always
 """ + ''.join(under(f'coverage.{those}[]', FACE + 'reason: text')
@@ -245,11 +246,13 @@ ok: bool
 ignored: list
 ignored[]: list
 ignored[][]: object
+order: text
 partly: list
 partly[]: object
 people: list
 people[]: list
 people[][]: object
+ranked: bool
 small: list
 small[]: object
 """ + ''.join(under(those, FACE + 'ignored: bool\nnumber: number')

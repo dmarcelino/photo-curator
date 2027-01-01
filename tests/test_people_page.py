@@ -14,7 +14,7 @@ from helpers import blurred, save, scene
 from page_helpers import start
 from PIL import Image, ImageDraw
 
-from curator import faces, images, models, paths, store as saved_data
+from curator import dates, faces, images, models, paths, store as saved_data
 from curator.paths import data_folder
 from curator.pipeline import Analysis, Settings
 from curator.store import Store, StoreError, open_store
@@ -466,8 +466,8 @@ def test_deleting_face_data(folder, client, app, cull, model):
     assert saved('measurement') == measured and saved('mark') == marks
     # Nor is anything left in the running app.
     assert client.get('/api/people').json == {
-        'people': [], 'ignored': [], 'partly': [], 'small': [],
-        'decisions': {'included': [], 'removed': []}}
+        'people': [], 'ignored': [], 'partly': [], 'small': [], 'order': 'date',
+        'ranked': False, 'decisions': {'included': [], 'removed': []}}
     assert client.get(red[0]['thumb']).status_code == 404 and not paths.face_folder().exists()
     assert ignore(client, *red).status_code == 404 and saved('ignored_face') == []
     assert client.get('/api/progress/people').json['stats'] == {'images': 0, 'faces': 0}
@@ -571,7 +571,8 @@ def test_a_thumbnail_that_is_being_made_does_not_come_back(folder, client, model
 
 def test_faces_of_a_ranked_folder_are_in_the_order_of_the_ranking(folder, client, model):
     """For the people and for those who are ignored. A folder that isn't ranked has them by
-    name, and so has one of which another folder is ranked."""
+    date, which is by name here because these photos have none, and so has one of which
+    another folder is ranked."""
     def faces(those='people'):
         return client.get('/api/people').json[those][0]
 
@@ -589,3 +590,63 @@ def test_faces_of_a_ranked_folder_are_in_the_order_of_the_ranking(folder, client
     shutil.copytree(folder, other)
     run(client, other)                       # nobody is ignored there
     assert photos() == ['1.png', '2.png', '3.png']
+
+
+def test_faces_in_the_order_of_the_dates(tmp_path, client, model):
+    """Within each row, oldest first, and a photo without a date last. The rows stay. Without
+    a ranking that is the only order, and with one the app uses it when it is asked for."""
+    folder = tmp_path / 'photos'
+    face_photo(folder / '1.png', 'red', 'blue', taken='2024:06:03 10:00:00')
+    face_photo(folder / '2.png', 'red', 'green', seed=2)
+    face_photo(folder / '3.png', 'red', seed=3, taken='2024:06:01 10:00:00')
+    face_photo(folder / '4.png', 'red', 'blue', seed=4, taken='2024:06:02 10:00:00')
+
+    def shown(**query):
+        answer = client.get('/api/people', query_string=query).json
+        return ([[face['name'] for face in person] for person in answer['people']],
+                answer['order'], answer['ranked'])
+    by_date = [['3.png', '4.png', '1.png', '2.png'], ['4.png', '1.png'], ['2.png']]
+    run(client, folder)
+    assert shown() == shown(order='rank') == shown(order='date') == (by_date, 'date', False)
+
+    page = start(client, 'rank', folder)
+    ranked = [p['name'] for p in page['photos']]
+    rows, order, is_ranked = shown()
+    assert (order, is_ranked) == ('rank', True) and shown(order='rank')[0] == rows
+    assert rows[0] == ranked and rows[0] != by_date[0]
+    assert [sorted(row) for row in rows] == [sorted(row) for row in by_date]
+    assert shown(order='date') == (by_date, 'date', True)
+    red, *_ = client.get('/api/people', query_string={'order': 'date'}).json['people']
+    assert ignore(client, *red).json == {'ok': True}
+    answer = client.get('/api/people', query_string={'order': 'date'}).json
+    assert [face['name'] for face in answer['ignored'][0]] == by_date[0]
+
+    response = client.get('/api/people', query_string={'order': 'name'})
+    assert (response.status_code, response.json) == (400, {
+        'error': 'The order is by rank or by date'})
+
+
+def test_people_reads_the_dates_once(folder, client, model, monkeypatch):
+    """The answer with the people opens no file: the step has read the dates before."""
+    run(client, folder)
+    monkeypatch.setattr(dates, 'read', None)
+    assert client.get('/api/people', query_string={'order': 'date'}).status_code == 200
+
+
+def test_the_people_of_rank_are_in_the_order_of_their_dates(tmp_path, client, model):
+    """Rank with People Coverage finds the people itself. People then shows them with the dates
+    of that folder, and not with those that it read for another one with the same names."""
+    def photos(folder, *days):
+        for number, day in enumerate(days, 1):
+            face_photo(folder / f'{number}.png', 'red', seed=number,
+                       taken=day and f'2024:06:0{day} 10:00:00')
+        return folder
+    other = photos(tmp_path / 'other', 1, 2, 3)
+    folder = photos(tmp_path / 'photos', 3, None, 1)
+    run(client, other)
+    start(client, 'rank', folder, people_coverage=True)
+    answer = client.get('/api/people', query_string={'order': 'date'}).json
+    assert (answer['order'], answer['ranked']) == ('date', True)
+    assert [[face['name'] for face in person] for person in answer['people']] == [
+        ['3.png', '1.png', '2.png']]
+    assert all(str(folder) in face['path'] for face in answer['people'][0])

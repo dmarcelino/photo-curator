@@ -10,6 +10,7 @@ from curator import coverage, decide, faces, improvements
 from curator.brighter import a_little
 from curator.decide import weighted_overall
 from curator.folders import same_folder
+from curator.people import best_first, oldest_first
 from curator.pipeline import (SETTINGS, by_choice, changed, defaults, outdated_by, to_apply,
                               with_everyone)
 from curator.store import CHOICES, REMOVED, StoreError, open_store
@@ -87,11 +88,11 @@ def _new_rank():
     whether Cull or Dedup was started again for the folder since then, and `complete`
     whether all of `scores` are there. `taken` is what _taken() describes, `outside` has the
     names of the photos outside the range of dates, and `unreadable` of those that could not be
-    read."""
+    read. `dates` has when each photo was taken, {name: the time or None}."""
     return {**_blank(), 'scores': [], 'left_out': [], 'total': 0, 'people': None, 'covered': None,
             'photos': {}, 'crops': {}, 'brighter': {}, 'kept': set(), 'search': _no_search(),
             'without_dedup': '', 'cull_changed': False, 'replaced': False, 'complete': False,
-            'taken': None, 'outside': set(), 'unreadable': set()}
+            'taken': None, 'outside': set(), 'unreadable': set(), 'dates': {}}
 
 
 def _new_finish():
@@ -100,8 +101,9 @@ def _new_finish():
 
 def _new_people():
     """`found`: {name: (its Photo, its Faces)}, replaced as a whole when a run ends. `ignored`:
-    {name: the numbers of its faces that the user ignores}, too."""
-    return {**_blank(), 'found': {}, 'ignored': {}}
+    {name: the numbers of its faces that the user ignores}, too. `dates`: {name: when the photo
+    was taken, or None}."""
+    return {**_blank(), 'found': {}, 'ignored': {}, 'dates': {}}
 
 
 # The steps that the page starts with /api/run/, in this order.
@@ -542,11 +544,12 @@ def build_topn(topn=None, settings=None, more=None):
     top, covered, only_included = _selection(topn, settings)
     if more is not None:
         more['only_included'] = only_included
-    out = []
+    out, dates = [], state['rank']['dates']
     for rank, s in enumerate(top, 1):
         ov = weighted_overall(s, weights)
         out.append({
             'name': s.filename, 'path': s.path, 'thumb': pictures.thumb_url(s.path),
+            'taken': dates.get(s.filename),  # for the order by date, which Finish can show
             **improvements_of(s.filename, settings), 'rank': rank, 'score': f"{ov:.1f}",
             'scores': {'composition': round(s.composition), 'technical': round(s.technical),
                        'sharpness': round(s.sharpness), 'color': round(s.color),
@@ -751,6 +754,22 @@ def face_order():
         return {}
     weights = state['settings'].weights
     return {x.filename: weighted_overall(x, weights) for x in s['scores'] + s['left_out']}
+
+
+# The orders that the faces of a person can be shown in.
+ORDERS = ('rank', 'date')
+
+
+def in_order(order, *groups):
+    """(each of these groups of people with the faces of every person in an order, which order
+    that is, and whether the folder that People shows is ranked). With the order 'rank', the
+    faces of the best photos come first. Without a ranking there is no such order, so then, and
+    with 'date', the faces of the oldest photos do."""
+    scores = face_order()
+    if order == 'rank' and scores:
+        return [best_first(people, scores) for people in groups], 'rank', True
+    dates = state['people']['dates']
+    return [oldest_first(people, dates) for people in groups], 'date', bool(scores)
 
 
 def to_export(topn):

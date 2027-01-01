@@ -73,6 +73,16 @@ def best_first(people, scores):
     return [sorted(person, key=place) for person in people]
 
 
+def oldest_first(people, taken):
+    """The same people, each with the faces of the oldest photos first, for {photo: when it was
+    taken, as text that sorts, or None}. Faces of photos that were taken at the same time, and
+    behind them those of photos without a date, keep their order."""
+    def place(sample):
+        when = taken.get(sample.photo)
+        return (when is None, when or '')
+    return [sorted(person, key=place) for person in people]
+
+
 def _merge(samples, alike):
     """Lists of positions in `samples`, in the order of their first one."""
     if not samples:

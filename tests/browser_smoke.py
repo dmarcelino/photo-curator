@@ -588,7 +588,8 @@ def test_a_second_start_leads_to_the_step_that_runs(started):
         expect(second.page.locator('#topn')).to_have_value('50')
         app.hold()
         first.start()
-        first.shows_progress('Ranking')
+        reading = 'Reading when the photos were taken'       # the first thing that Rank does
+        first.shows_progress(reading)
         second.expected = {('/api/run/rank', 409)}
         held, already_sent = [], len(second.sent)
         second.page.route('**/api/run/rank', held.append)
@@ -599,7 +600,7 @@ def test_a_second_start_leads_to_the_step_that_runs(started):
         expect(second.page.locator('#startBtn')).to_have_text('Stopping…')
         held[0].continue_()
         second.says('Rank is still running')
-        second.shows_progress('Ranking')
+        second.shows_progress(reading)
         second.shows_stop()
         expect(second.page.locator('#topn')).to_have_value('6')
 

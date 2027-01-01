@@ -10,7 +10,7 @@ from helpers import save, scene
 from page_helpers import (choose, crop_marks as marks, names, photo, start, up_to_rank,
                           wait_until_done)
 
-from curator import bodies, faces, images, models
+from curator import bodies, dates, faces, images, models
 from curator.measure import CHANGED
 from curator.pipeline import DEFAULT_WEIGHTS, Analysis, Settings
 from curator.store import open_store
@@ -476,11 +476,15 @@ def test_a_search_for_an_earlier_ranking(folder, client, held, tmp_path):
 
 @pytest.mark.parametrize('covering', [False, True])
 def test_the_progress_of_rank(folder, client, monkeypatch, covering):
-    """Four photos to score, and with People Coverage twice as many steps for faces."""
+    """Four photos to score, and with People Coverage twice as many steps for faces. Before
+    that it reads when they were taken, which is not part of the progress."""
     said, say = [], web_steps._say
     monkeypatch.setattr(web_steps, '_say', lambda s, text: (
         said.append((s['progress'], text)) if s is app.state['rank'] else None) or say(s, text))
     answer = up_to_rank(client, folder, suggest_crops=True, people_coverage=covering)
+    dates_read, said = said[:4], said[4:]
+    assert all(progress == 0 and text.startswith('Reading when the photos were taken')
+               for progress, text in dates_read)
     steps = [progress for progress, _ in said[:-1]]
     assert steps == ([8, 16, 25, 33, 41, 50, 58, 66, 75, 83, 91, 99] if covering
                      else [25, 50, 75, 100])
@@ -630,3 +634,21 @@ def test_the_selection_is_final_before_the_photos_that_are_left_out(folder, clie
     monkeypatch.setattr(web_steps, '_say', stop)
     page = start(client, 'rank', folder)
     assert len(page['photos']) > 0 and page['only_scored'] is None
+
+
+def test_each_photo_says_when_it_was_taken(tmp_path, client, monkeypatch):
+    """For the order by date in Finish. Rank reads the dates when it starts, and no answer
+    afterwards opens a file for them. A photo without a date says so."""
+    folder = tmp_path / 'dated'
+    save(folder / 'late.jpg', scene(1), taken='2024:06:02 09:30:00')
+    save(folder / 'early.jpg', scene(2), taken='2024:06:01 18:05:10')
+    save(folder / 'undated.jpg', scene(3))
+    taken = {'late.jpg': '2024-06-02T09:30:00', 'early.jpg': '2024-06-01T18:05:10',
+             'undated.jpg': None}
+    page = start(client, 'rank', folder)
+    assert {p['name']: p['taken'] for p in page['photos']} == taken
+    monkeypatch.setattr(dates, 'read', None)
+    for answer in (client.get('/api/progress/finish').json, choose(client, topn=2)):
+        assert {p['name']: p['taken'] for p in answer['photos']} == {
+            p['name']: taken[p['name']] for p in answer['photos']}
+    assert [p['rank'] for p in answer['photos']] == [1, 2]

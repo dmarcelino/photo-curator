@@ -311,6 +311,13 @@ def _reading_dates(s):
     return watch
 
 
+def _when_taken(analysis, s):
+    """{name: when it was taken, or None} for the photos of a step, so that the page can show
+    them in that order. Only the files that the app doesn't know yet are read, and one that is
+    out of reach counts as one without a date. Measures and saves nothing."""
+    return dates.read(analysis.photos.values(), _reading_dates(s), analysis.at_once)
+
+
 def _narrow(analysis, s):
     """Leave out the photos outside the range. Returns whether the step can go on."""
     analysis.narrow(_reading_dates(s))
@@ -472,6 +479,7 @@ def run_rank(folder, settings, model=None):
             session.read_decisions(store, 'rank')
             if not _narrow(analysis, s):
                 return
+            s['dates'] = _when_taken(analysis, s)
             with session._accepted_lock:
                 s.update(photos=analysis.photos, crops=store.crops(folder),
                          brighter=store.brighter(folder), kept=store.kept_as_they_are(folder))
@@ -599,7 +607,7 @@ def run_rank(folder, settings, model=None):
                             analysis.photos, can_be_selected, marks, analysis.settings, names,
                             included)}
                     # So that People shows the same.
-                    state['people'].update(found=with_photos, ignored=ignored,
+                    state['people'].update(found=with_photos, ignored=ignored, dates=s['dates'],
                                            src_folder=str(folder), place=s['place'],
                                            settings=settings)
 
@@ -720,6 +728,7 @@ def run_people(folder, settings, entry, model):
             session.read_decisions(store, 'people')
             if not _narrow(analysis, s):
                 return
+            s['dates'] = _when_taken(analysis, s)
 
             def summary():
                 count = sum(map(len, found.values()))
