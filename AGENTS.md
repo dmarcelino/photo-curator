@@ -36,7 +36,8 @@ They need a `.venv` with `requirements.txt` installed, and those for the tests a
 uv run --no-project --python .venv/bin/python --with pytest==8.4.2 python -m pytest -q tests/test_decide.py
 # all tests, in several processes. Without the last two options they run one after another (a few minutes)
 uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with pytest-xdist==3.8.0 python -m pytest -q -n auto --dist worksteal
-uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py  # in a browser: the file says how to install it
+# the page in a browser: the file says how to install it. Without -k, all scenarios
+uv run --no-project --python .venv/bin/python --with pytest==8.4.2 --with-requirements requirements-browser.txt python -m pytest -q tests/browser_smoke.py -k god_mode
 # the linter
 uv run --no-project --with ruff==0.17.8 ruff check
 # the command line: lists the best photos of the folder PHOTOS
@@ -45,6 +46,8 @@ uv run --no-project --with ruff==0.17.8 ruff check
 .venv/bin/python tests/demo.py
 ```
 
+`tests/browser_smoke.py` runs the page's script in Chromium: the settings and God Mode up to an accepted crop and the export, a reload after that and one while a step runs, a photo that is included and an export with its original names, the order by date in Finish and People, a second start, a setting that changes during God Mode, a step that fails, a start without an answer, a Stop before the answer, lost answers, small pictures that are cut off, a lost connection, an answer that arrives slowly or stops, a Stop that doesn't reach the app, a tier that is saved after another step was opened, a file type that the photos don't have, and changes that another window makes or that fail. The normal tests don't include it and only check the script's syntax, addresses and ids. List the names for `-k` with `grep '^def test_' tests/browser_smoke.py`.
+
 ## Traps
 - The code has to run on Python 3.9, which the Mac bundle uses. Your `.venv` can be newer.
 - Cull and Dedup measure sharpness differently on purpose. If a measurement gives other values for the same photo, also because of a new library version, raise its version. Otherwise old and new values are mixed. For `CURRENT` in `curator/faces.py`, a new version also makes every face that the user ignored count again, and the app doesn't say so.
@@ -52,10 +55,11 @@ uv run --no-project --with ruff==0.17.8 ruff check
 - A new data format upgrades the saved data as soon as the app opens it. Set `PHOTOCURATOR_DATA` on such a branch, or your real data is upgraded.
 
 ## Done means
-1. Tests for the changed part pass, then all tests and the linter.
-2. After a change of the page, run `tests/browser_smoke.py`. It runs the page's script in Chromium: the settings and God Mode up to an accepted crop and the export, a reload after that and one while a step runs, a photo that is included and an export with its original names, the order by date in Finish and People, a second start, a setting that changes during God Mode, a step that fails, a start without an answer, a Stop before the answer, lost answers, small pictures that are cut off, a lost connection, an answer that arrives slowly or stops, a Stop that doesn't reach the app, a tier that is saved after another step was opened, a file type that the photos don't have, and changes that another window makes or that fail. CI runs it on every pull request, but it isn't required for merging yet. The normal tests don't include it and only check the script's syntax, addresses and ids. Try what it doesn't cover in the demo, and say what you checked.
-3. If behaviour changed, the spec in `openspec/specs/` says so. `README.md` and `SECURITY.md` change only if users or stored data are affected.
-4. Moving code, changing behaviour and adding something are separate commits.
+1. While working, run only the test files for what you changed and for behaviour that the change could break, plus `tests/test_architecture.py` and the linter. Run all tests once, at the end, on the latest commit, with the parallel command: CI doesn't test pull requests on macOS.
+2. After a change of the page, run only the scenarios of `tests/browser_smoke.py` that cover it, with `-k`. Try what none of them covers in the demo, and say what you checked. CI runs all of them on every pull request, but that check isn't required for merging yet, so read its result. Without a pull request, run all of them once, at the end.
+3. Say which tests you ran, and which browser scenarios are left to CI. The work is done when CI passes, not when the pull request is open. If CI fails, run only the failing test locally.
+4. If behaviour changed, the spec in `openspec/specs/` says so. `README.md` and `SECURITY.md` change only if users or stored data are affected.
+5. Moving code, changing behaviour and adding something are separate commits.
 
 ## Documents
 - `ARCHITECTURE.md`: decisions that still hold, terms, the files of the page, how a step starts and ends, and the levels of `curator/`.
