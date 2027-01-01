@@ -236,6 +236,30 @@ def test_an_outdated_dedup_does_not_count(folder, client):
     assert start(client, 'rank', folder)['range'] == DINNER
 
 
+def test_a_dedup_with_another_file_type_does_not_count(folder, client):
+    """Rank takes the dates of the Dedup that it builds on, and only of that one."""
+    start(client, 'dedup', folder, **LUNCH)
+    assert start(client, 'rank', folder, **DINNER)['range'] == LUNCH
+    client.post('/api/weights', json={'type': 'jpg'})
+    assert ranges(client, folder)['rank'] == {'used': LUNCH, 'next': None, 'from': None}
+    client.post('/api/weights', json={'type': 'all'})
+    assert ranges(client, folder)['rank'] == {'used': LUNCH, 'next': LUNCH, 'from': 'dedup'}
+    ranked = start(client, 'rank', folder, type='jpg', **DINNER)      # PNG files count as JPG
+    assert ranked['range'] == DINNER
+    assert set(names(ranked)) == in_folder(folder, 'dinner')
+
+
+def test_wrong_dates_matter_if_rank_does_not_build_on_dedup(folder, client, app):
+    """The app decides that with the settings of the request, and a refused one changes none."""
+    start(client, 'dedup', folder, **LUNCH)
+    wrong = {'start': '2024-06-02T10:00', 'end': '2024-06-02T09:59'}
+    request = {'folder': str(folder), 'type': 'jpg', **wrong}
+    response = client.post('/api/run/rank', json=request)
+    assert response.status_code == 400 and 'after' in response.json['error']
+    assert app.state['settings'].type == 'all'
+    assert start(client, 'rank', folder, **wrong)['range'] == LUNCH
+
+
 def test_the_range_of_another_folder_does_not_count(folder, tmp_path, client, model):
     god_mode(client, folder, ALL, people_coverage=True)
     other = tmp_path / 'other'

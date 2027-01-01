@@ -70,7 +70,7 @@ It is in `curator/` because it is a rule that decides from values, and the page'
 
 `_usable_dedup(folder, settings)` is true if Dedup is complete for the folder, kept something, is not `outdated`, and the function of decision 2 finds no difference between Dedup's recorded settings and `settings`. `range_from(step, folder, settings)` and `_range_for()` pass them on. Who calls, with which settings:
 
-- `run_rank`: its own.
+- `run_rank`: its own, through the function that also gives the note (below).
 - `empty()`, through `_range_for()`: the settings that the step will run with.
 - `_asked()`, to decide whether bad dates matter: the settings that the request would give. So it calls `_take_options(data)` first, which changes nothing, then checks the dates, then calls `_put_options(data)`. A start that is refused for its dates still leaves the settings as they were.
 - `api_ranges`: the settings that the app holds now. The page sends a change of the file type or the pair setting at once, so that is what the next start will have. The app still decides which step's dates apply.
@@ -80,6 +80,8 @@ In `run_rank`, the three branches stay: Dedup's photos, or what Cull kept, or al
 1. There is a complete Dedup with photos for the folder, and it is `outdated`: "Cull changed, run Dedup again to leave out duplicates", word for word as today, also if a setting differs too.
 2. Otherwise, a setting differs: "The file type changed since Dedup, run Dedup again to leave out duplicates", "RAW+JPG pairs changed since Dedup, …", or "The file type and RAW+JPG pairs changed since Dedup, …". The words are the `label` of the lines of `SETTINGS`, so a field that is classified later has its words already.
 3. Otherwise none.
+
+One function, `_changed_since_dedup(folder, settings)`, gives the first part of that note, `''` if Dedup can be built on, and `None` if there is no complete Dedup with photos for the folder. `_usable_dedup()` asks it, and `run_rank` asks it once, for the photos and for the note, so that the two always agree.
 
 The note is a part of the sentence that says what was ranked. A Rank that has nothing to rank says "No RAW images to rank" without it, as it does today without "Cull changed".
 

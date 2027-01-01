@@ -235,6 +235,8 @@ def test_the_selection_is_only_made_again_if_something_changed(folder, client, a
 
 
 def test_the_pair_setting_was_changed_after_dedup(tmp_path, client, model):
+    """Dedup kept the RAW half, which Rank must not use now that it has to keep the JPG. So it
+    doesn't build on that Dedup, with and without People Coverage."""
     raw_photo(tmp_path / 'photos' / 'pair.rw2')
     save(tmp_path / 'photos' / 'pair.jpg', scene(1))
     face_photo(tmp_path / 'photos' / 'red.png', 'red')
@@ -242,7 +244,10 @@ def test_the_pair_setting_was_changed_after_dedup(tmp_path, client, model):
     standard = start(client, 'rank', tmp_path / 'photos', pairs='jpg')
     page = start(client, 'rank', tmp_path / 'photos', pairs='jpg', people_coverage=True)
     assert page['coverage']['people'] == 1
-    assert names(page) == names(standard) and 'pair.rw2' in names(page)
+    assert names(page) == names(standard)
+    assert sorted(names(page)) == ['pair.jpg', 'red.png']
+    for ranked in (standard, page):
+        assert 'RAW+JPG pairs changed since Dedup, run Dedup again' in ranked['status']
 
 
 def test_photos_that_only_cull_left_out(tmp_path, client, model):

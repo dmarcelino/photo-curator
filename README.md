@@ -64,7 +64,7 @@ Photo Curator also curates your **RAW files** alongside JPEGs:
 - **Fast by design** — instead of demosaicing every file, the full-size JPEG preview your camera embeds in each RAW is used for thumbnails, analysis and on-screen display. EXIF (date, lens, GPS, orientation) comes along with it. Files without a usable preview fall back to a half-size RAW develop.
 - **Shoot RAW+JPG?** Two tools keep pairs under control:
   - **Cull filter chips** — view **All types · RAW only · JPG only**; every card carries a **RAW** (purple) or **JPG** (gray) tag. The filter carries into Dedup and Rank, and the app tells you when only one format continues.
-  - **RAW+JPG pair setting** (Dedup panel) — collapse same-frame pairs (`IMG_0001.CR2` + `IMG_0001.JPG`) to one file before deduping: keep both, keep RAW, or keep JPG. Applies in Rank too, so no more duplicate keepers.
+  - **RAW+JPG pair setting** (Dedup panel) — collapse same-frame pairs (`IMG_0001.CR2` + `IMG_0001.JPG`) to one file before deduping: keep both, keep RAW, or keep JPG. Applies in Rank too, so no more duplicate keepers. If you change this setting or the file type after Dedup, Rank uses what Cull kept instead, and asks you to run Dedup again.
 - **Originals stay originals** — the *Original files* export copies the untouched RAW file, never a converted preview.
 - Powered by [`rawpy`](https://pypi.org/project/rawpy/) (LibRaw). It's in `requirements.txt`; without it the app keeps working JPEG-only and says so in the sidebar.
 

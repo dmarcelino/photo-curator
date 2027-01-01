@@ -64,8 +64,8 @@ from curator.images import (HAS_HEIF, HAS_RAWPY, is_heif, is_raw, needs_jpeg_pre
 from curator.measure import CHANGED
 from curator.models import IncludedError, ModelError
 from curator.people import everyone, without_ignored
-from curator.pipeline import (SETTINGS, Analysis, changed, defaults, described, to_apply,
-                              with_everyone)
+from curator.pipeline import (SETTINGS, Analysis, changed, defaults, described, outdated_by,
+                              to_apply, with_everyone)
 from curator.store import (TIERS, Photo, StoreError, damaged_files, delete_measured, notice,
                            open_store)
 from curator.workers import Stopped
@@ -610,7 +610,7 @@ def empty(step, folder, settings, selected=None):
     range_from() an earlier step. A request to stop stays."""
     new = {field: value for field, value in NEW_ENTRY[step]().items() if field not in NOT_RUNNING}
     if step != 'finish':                     # which has its photos from the ranking
-        settings = replace(settings, **_range_for(step, folder, selected))
+        settings = replace(settings, **_range_for(step, folder, settings, selected))
     new.update(src_folder=str(folder), settings=settings,
                status='Scanning…' if step == 'cull' else 'Preparing…')
     if step in ('cull', 'dedup') and state['rank']['src_folder'] == str(folder):
@@ -649,9 +649,11 @@ def _asked(step, folder, data):
     """Remember what a request to start a step says. Returns what the thread has to call, with the
     settings that come next, in which empty() puts the dates, and then the loaded models of the
     entries after them. Last comes the range of dates that is selected."""
+    settings, problem = _take_options(data)  # not yet remembered: the start can be refused
+    if problem:
+        raise Refused(problem)
     if step == 'finish':                     # its folder and its dates are those of the ranking
-        settings, problem = _take_options(data)
-        problem = problem or finish_problem(folder, settings)
+        problem = finish_problem(folder, settings)
         if problem:
             raise Refused(problem)
         settings = _put_options(data)
@@ -659,7 +661,7 @@ def _asked(step, folder, data):
         names = [p['name'] for p in build_topn(settings=settings)]
         return partial(run_finish, dict(state['rank']), names), settings, needed, None
     selected, problem = _asked_range(data)
-    if problem and not range_from(step, folder):
+    if problem and not range_from(step, folder, settings):
         raise Refused(problem)
     settings = _put_options(data)
     state['folder'] = folder
@@ -786,24 +788,34 @@ def _is_complete(step, folder):
     return s['complete'] and s['src_folder'] == str(folder)
 
 
-def _usable_dedup(folder):
-    """Whether Rank can build on the last Dedup."""
+def _changed_since_dedup(folder, settings):
+    """Why a Rank with these settings can't build on the last Dedup of this folder, for its status.
+    '' if it can, and None if there is no such Dedup, or if that kept nothing."""
     dedup = state['dedup']
-    return (_is_complete('dedup', folder) and bool(dedup['kept_paths'])
-            and not dedup['outdated'])
+    if not (_is_complete('dedup', folder) and dedup['kept_paths']):
+        return None
+    if dedup['outdated']:                    # one note is enough: one Dedup cures both
+        return 'Cull changed'
+    labels = [SETTINGS[name].label for name in outdated_by('dedup', dedup['settings'], settings)]
+    return f"{' and '.join(labels)} changed since Dedup" if labels else ''
 
 
-def range_from(step, folder):
-    """The earlier step whose range of dates this step has to use for the folder, or None if it
-    uses the one that is selected on the page. With another range than Cull had, photos that
-    Cull never saw could get into the TOP N."""
+def _usable_dedup(folder, settings):
+    """Whether a Rank with these settings can build on the last Dedup."""
+    return _changed_since_dedup(folder, settings) == ''
+
+
+def range_from(step, folder, settings):
+    """The earlier step whose range of dates this step has to use for the folder with these
+    settings, or None if it uses the one that is selected on the page. With another range than
+    Cull had, photos that Cull never saw could get into the TOP N."""
     if step != 'cull' and _is_complete('cull', folder):
         return 'cull'
-    return 'dedup' if step == 'rank' and _usable_dedup(folder) else None
+    return 'dedup' if step == 'rank' and _usable_dedup(folder, settings) else None
 
 
-def _range_for(step, folder, selected):
-    source = range_from(step, folder)
+def _range_for(step, folder, settings, selected):
+    source = range_from(step, folder, settings)
     return _range_of(source) if source else dict(selected or ALL_DATES)
 
 
@@ -1188,18 +1200,19 @@ def run_rank(folder, settings, model=None):
                          brighter=store.brighter(folder), kept=store.kept_as_they_are(folder))
             # Prefer a COMPLETED Dedup on this folder, then a COMPLETED Cull on this
             # folder; otherwise rank the whole folder. Never chain off a partial run,
-            # or off a Dedup from before the latest Cull decisions.
+            # or off a Dedup from before the latest Cull decisions, or with another file type or
+            # RAW+JPG setting: what it kept can lack the photos that are asked for now.
             dd = state['dedup']
-            culled = _culled_names(analysis)
-            if _usable_dedup(folder):
+            culled, why = _culled_names(analysis), _changed_since_dedup(folder, settings)
+            if why == '':
                 names, chain = _names_in(analysis, dd['kept_paths']), 'dedup survivors'
                 analysis.use_groups(dd['grouping'])
             elif culled is not None:
                 names, chain = culled, 'sharp photos'
             else:
                 names, chain = list(analysis.photos), 'all photos'
-            if _is_complete('dedup', folder) and dd['kept_paths'] and dd['outdated']:
-                chain += ' · Cull changed, run Dedup again to leave out duplicates'
+            if why:
+                chain += f' · {why}, run Dedup again to leave out duplicates'
             # Honor the Cull file-type filter (RAW / JPG / specific format), and
             # collapse RAW+JPG pairs too (covers ranking straight from Cull/folder).
             before = len(names)
@@ -1883,14 +1896,14 @@ def api_ranges():
     """For the page: for each step after Cull, the range of dates that its results for this
     folder are from, if it has any, and the range that it would use now, with the step that this
     one is from. None is the selected one, which only the page knows."""
-    folder = request.args.get('folder', '')
+    folder, settings = request.args.get('folder', ''), state['settings']
     has_results = {'dedup': _is_complete('dedup', folder),
                    'rank': bool(folder) and ranked_folder() == folder,
                    'people': bool(state['people']['found'])
                    and state['people']['src_folder'] == folder}
 
     def about(step):
-        source = range_from(step, folder)
+        source = range_from(step, folder, settings)
         return {'used': _range_of(step) if has_results[step] else None,
                 'next': _range_of(source) if source else None, 'from': source}
     return jsonify({step: about(step) for step in has_results})
