@@ -38,7 +38,8 @@ Each links to the archived design with the reasons. Those designs are history: w
 - A setting is defined once: its default in `Settings`, and its limits in `SETTINGS`, both in `curator/pipeline.py`. The page and the command line take them from there. The app holds all settings as one value, and refuses a request with one that can't be used before it looks whether a step runs. [one-definition] This replaced the defaults in the page's markup, in [keep-settings] (decisions 2 and 6), the settings that only the page had, in [page-follows-the-app] (proposal, item 4, and decision 1), and the order of the checks in [one-way-to-start] (decisions 3 and 5).
 - A request of the page that only asks for the selection has the settings that were changed in that window, and no others. [one-definition]
 - A result remembers the settings that it was made with, with its dates, and `MAKES_OUTDATED` in `curator/pipeline.py` says for each setting which results a change makes outdated. Only the file type and the RAW+JPG setting do, for Dedup. [results-record-settings] The settings took the place of the range that each step remembered, in [cull-date-range] (decision 7) and [one-way-to-start] (decision 2), and that each function put into its settings itself, in [one-definition] (decision 7).
-- Folders are compared with `same_folder()` in `curator/folders.py`, not by their names, and no name is rewritten. [results-record-settings]
+- Folders are compared with `same_folder()` in `curator/folders.py`, not by their names, and no name is rewritten. A result is of the folder that its name meant when the step started. [results-record-settings]
+- `GET /api/ranges` looks no folder up on the disk, because another page in the browser can send it, and looking up a name can make the system contact another computer. [results-record-settings]
 
 ## Terms
 
@@ -74,16 +75,16 @@ This is about the page. The command line has no session and doesn't use any of i
 Before that, `api_run()` refuses a request with 400 if its folder doesn't exist or one of its settings can't be used. This is the same whether a step runs or not, and changes nothing. Then `start_step()` starts each of them, in this order:
 1. **Claim.** Under `_run_lock`, refuse with 409 if any step runs. Otherwise remember what the request says, and set `running`, `cancel`, `outcome` and `started_for`. From now on a Stop is kept, and a second start is refused.
 2. **Load the models** that the step needs. If that fails, the claim is taken back, and the last results are as before.
-3. **Empty** the entry, except for the fields of the claim, and remember in it the settings that the step runs with. `empty()` puts the dates into them: those of an earlier step that this one builds on, or else the selected ones. Finish gets none, because its photos are those of the ranking.
+3. **Empty** the entry, except for the fields of the claim, and remember in it the folder and the settings that the step runs with. `empty()` puts the dates into them: those of an earlier step that this one builds on, or else the selected ones. Finish gets none, because its photos are those of the ranking.
 4. **Start the thread**, with the function `run_…` of the step.
 
-`_ending()` is around the work of each `run_…` function. Whatever happens, `outcome` is set and then `running` is false. If anything but a Stop ended the step, also something like `SystemExit` that is no `Exception`, its status begins with "Error".
+`_ending()` is around the work of each `run_…` function. Whatever happens, `outcome` is set and then `running` is false. If anything but a Stop ended the step, also something like `SystemExit` that is no `Exception`, its status begins with "Error", and then has the kind of what ended it if that was no `Exception`.
 
 `outcome` and `complete` are different facts. `outcome` says how the last run ended (`finished`, `stopped`, `failed`), for the page and God Mode. `complete`, which Cull, Dedup and Rank set themselves, says whether later steps can build on the results. A Cull that found no photo in the selected dates has finished, but isn't complete. A Rank that was stopped while it scored the photos that are left out is complete.
 
-Rank builds on a Dedup that is complete for the folder and kept something, unless Cull was started again or the user changed there whether a photo is kept since then (`outdated`), or `outdated_by()` finds that Rank has other settings that matter. Otherwise it uses what Cull kept, and its status says why, and to run Dedup again.
+Rank builds on a Dedup that is complete for the folder and kept something, unless Cull was started again or the user changed there whether a photo is kept since then (`outdated`), or `outdated_by()` finds that Rank has other settings that matter. Otherwise it uses what Cull kept, and its status says why, and to run Dedup again. The ranking has the reason too (`without_dedup`), so that Finish and a page that was loaded again show it, as they show `cull_changed`.
 
-The same folder can have several names, for example with a separator at the end or through a link. The app finds the results of a folder under each of them. But an entry and the answers keep the name that the request had, because the script compares names as text.
+The same folder can have several names, for example with a separator at the end or through a link. The app finds the results of a folder under each of them: an entry has the folder itself in `place`, as the name meant it when the step started, because a link can point to another one later. But an entry and the answers keep the name that the request had, because the script compares names as text.
 
 An export, installing the model for People and reading the dates run next to any step. They have their own `running`, and no `outcome`.
 

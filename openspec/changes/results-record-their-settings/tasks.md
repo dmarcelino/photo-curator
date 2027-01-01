@@ -6,7 +6,7 @@ For each commit, run the test files it touches, with the command of `AGENTS.md`.
 
 `tests/test_earlier_results.py` has three cases that are expected to fail, under two markers. A group that makes one pass removes its marker and the `contract()` around its assertions, and keeps the assertions as they are. They are never weakened. After group 7, no `xfail` is left in `tests/`.
 
-The page's script, markup and styles don't change. The page's Python does, so the browser test runs once at the end (9.2).
+The page's markup and styles don't change, and its script only in group 10. The browser test runs at the end (9.2, and again after group 10).
 
 The code runs on Python 3.9.
 
@@ -77,6 +77,16 @@ The code runs on Python 3.9.
 - [x] 9.2 Run the browser test, `tests/browser_smoke.py`, with the command of `AGENTS.md`: it reads Dedup's and Rank's statuses and starts steps with other file types. Verify that it passes with no edit, or correct the line that expected a Rank on a Dedup with another file type and say so in the pull request
 - [x] 9.3 Run `openspec validate results-record-their-settings --strict`. Verify that it says the change is valid
 - [ ] 9.4 Say in the pull request: what was checked by hand (7.5); each test that was corrected and why (3.5, 3.6, 9.2); that Dedup still shows a card for a photo it couldn't read and counts its group in `stats.groups`; that where the system ignores case, the saved marks and accepted crops still belong to one spelling of the folder; and what stays for the owner: the selected dates and the last lists of Cull and People after a reload, a typed folder, a ranking that was replaced while a window stayed open, and answers out of order
+
+## 10. After the review (a commit for each, with its tests)
+
+- [x] 10.1 A test for each step that changes the settings while it runs, and expects the recorded ones to be those it started with. Verify that it fails for Dedup if `run_dedup` ends with `s['settings'] = state['settings']`, and take that line out again
+- [x] 10.2 `_ending()` names the kind of what ended the step, and then its text (design, decision 5). Correct `test_a_step_that_ends_with_more_than_an_error`, which expected the text alone, and add a number and `KeyboardInterrupt`
+- [x] 10.3 Record `place` in each entry, and compare folders with it (design, decision 6). Tests first, in `tests/test_earlier_results.py`, with a link that points to another folder after a step: Rank for the link and for the other folder, for the first folder under its own name, Finish, `replaced` and a mark
+- [x] 10.4 `GET /api/ranges` looks no name up (design, decision 6). Test first: with the functions of `os` and `os.path` that look at the disk replaced by ones that note it, the route uses none, for a name on another computer and for the folder itself
+- [x] 10.5 `without_dedup` in the ranking, and its sentence on the page (design, decision 7). Tests first, in `tests/test_earlier_results.py` and `tests/browser_smoke.py`; the recorded shape in `tests/test_answers.py` gets the field. Try it by hand in the demo: God Mode, a change of the RAW+JPG setting during Dedup, Finish, a reload, and Dedup and Rank again
+- [x] 10.6 The specs, the design, `README.md`, `ARCHITECTURE.md` and the list in `AGENTS.md` of what the browser test runs say all this
+- [ ] 10.7 Run all tests, the linter and the browser test again, on the last commit, and `openspec validate results-record-their-settings --strict`
 
 ## Workflow follow-up
 

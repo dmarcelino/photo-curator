@@ -26,6 +26,14 @@ Rank on the page SHALL use the photos that Dedup kept only if that Dedup ran to 
 - **WHEN** Rank is started with another strictness, similarity, TOP N, weight, People Coverage, or switch for suggestions than the steps before it had
 - **THEN** Rank ranks the photos that Dedup kept, and doesn't say to run Dedup again
 
+#### Scenario: A changed setting that selects the same photos
+- **WHEN** Cull and Dedup ran for all file types in a folder that has only JPG files, and Rank is started for JPG files only
+- **THEN** Rank leaves that Dedup aside too, although the file type selects the same photos, ranks what Cull kept, and says that the file type changed since Dedup, and to run Dedup again
+
+#### Scenario: Settings that change while a step runs
+- **WHEN** Dedup was started for all file types, and the user chooses another file type before it ends
+- **THEN** that Dedup still counts as made for all file types: a Rank for all file types builds on it, and a Rank for the other one doesn't
+
 #### Scenario: Nothing of the file type
 - **WHEN** Dedup ran for all file types, and Rank is started for HEIC files only in a folder without one
 - **THEN** its status says that there are no HEIC images to rank, as before, without a note about Dedup

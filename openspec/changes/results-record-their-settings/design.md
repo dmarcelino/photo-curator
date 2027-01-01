@@ -28,7 +28,7 @@ See `proposal.md` for the reasons. This is how the code is today, by name. Where
 - No step other than Rank gets a new reason to leave a result aside, and no setting other than the file type and the RAW+JPG setting is such a reason.
 - Dedup still hands a photo that it couldn't read to Rank, shows its card and counts its group in `stats.groups`. Only the sentence of the final status changes.
 - The saved data keeps its key for a folder. Nothing in `curator/store.py` changes.
-- The page's script doesn't change. What a typed folder in another spelling looks like on the page is not part of this.
+- The page's script only shows the note of decision 7. What a typed folder in another spelling looks like on the page is not part of this.
 - Nothing in `decide.py`, `dedup.py`, `ranking.py`, `measure.py` or `curator/cli.py`, and no version.
 
 ## Decisions
@@ -83,7 +83,7 @@ In `run_rank`, the three branches stay: Dedup's photos, or what Cull kept, or al
 
 One function, `_changed_since_dedup(folder, settings)`, gives the first part of that note, `''` if Dedup can be built on, and `None` if there is no complete Dedup with photos for the folder. `_usable_dedup()` asks it, and `run_rank` asks it once, for the photos and for the note, so that the two always agree.
 
-The note is a part of the sentence that says what was ranked. A Rank that has nothing to rank says "No RAW images to rank" without it, as it does today without "Cull changed".
+The note is a part of the sentence that says what was ranked. A Rank that has nothing to rank says "No RAW images to rank" without it, as it does today without "Cull changed". Where else the note is shown is decision 7.
 
 One note is enough, because one Dedup cures both. `decide.left_out()` keeps its rule that the half of a pair that was ranked stays "whatever the setting, which can be newer than the last Dedup". On the page that can no longer happen after this change; the function is the core's and is not touched.
 
@@ -101,19 +101,35 @@ The status of a Dedup that was stopped ("Stopped · 3 unique of 5 …") and the 
 
 ### 5. `_ending` sets the status for everything that is no `Exception`
 
-One more branch in `_ending()`, after the one for `Exception`: it logs in the same way, sets the status to `Error: ` and the text of what ended the step, or its class name if it has no text (`Error: SystemExit`), and raises it again. The `finally` sets `outcome` and `running` as today. The thread still ends with what was raised, as the existing test expects.
+One more branch in `_ending()`, after the one for `Exception`: it logs in the same way, sets the status to `Error: `, the class name of what ended the step, and its text if it has one (`Error: KeyboardInterrupt`, `Error: SystemExit: 1`), and raises it again. The text alone would say nothing for an exit code. The `finally` sets `outcome` and `running` as today. The thread still ends with what was raised, as the existing test expects.
 
 ### 6. One function says whether two names are the same folder
 
-`curator/folders.py` gets `same_folder(a, b)`. It is true if the two names are equal as text; or if `os.path.realpath()` of both is equal, which is the store's key and covers a separator at the end, `..` and links; or if `os.path.samefile()` says so, which covers another case where the system ignores it. It is false if one of them is empty or `None`, and if `samefile` can't look (`OSError`), for example because one of the folders is gone, or if no folder can have such a name (`ValueError`): `api_ranges` gets its folder unchecked.
+`curator/folders.py` gets `same_folder(a, b)`. It is true if the two names are equal as text; or if `os.path.realpath()` of both is equal, which is the store's key and covers a separator at the end, `..` and links; or if `os.path.samefile()` says so, which covers another case where the system ignores it. It is false if one of them is empty or `None`, and if `samefile` can't look (`OSError`), for example because one of the folders is gone, or if no folder can have such a name (`ValueError`): a name can have a character that none has.
 
-Every comparison of two folders in `photo_curator.py` uses it: `_is_complete()`, the line for `replaced` in `empty()`, `_outdate_dedup()`, `finish_problem()`, the two in `api_ranges`, and the one in `api_toggle_status` (whose local variable gets another name). Nothing is rewritten: `state['folder']`, `started_for` and `src_folder` keep the text of the request, and so do `running_folder`, `ranked_folder`, the `folder` of a ranking and of a 409, and the path of every photo. The script's comparisons of text go on working.
+**A result remembers the folder itself.** `same_folder()` looks where a name points to now, and a link can point to another folder than when the step started. With only the name, a Rank for the second folder used the Cull of the first one for the photos with the same names. So `empty()` also records `place` in the entry, the `realpath()` of the folder at the start, and a folder that is asked for is compared with that. Each step has its own, because each can have started at another time.
+
+Every comparison of a folder with a result in `photo_curator.py` uses it that way: `_is_complete()`, the line for `replaced` in `empty()`, `_outdate_dedup()`, `finish_problem()`, those for `api_ranges`, and the one in `api_toggle_status` (whose local variable gets another name). `finish_problem()` and `api_ranges` ask `_is_ranked()`. Only `replaced` also counts an equal name: after a Cull for a link that points to another folder since, the page would otherwise show the old ranking as the one of that Cull, because it compares names.
+
+**The request for the ranges looks nothing up.** `GET /api/ranges` gets a folder that nobody checked, and another page in the browser can send it: a GET has no `Origin`, so the guard lets it pass. On Windows, looking up a name such as `//server/share` makes the system contact that computer, which the app must never do. So `empty()` also remembers in `state['places']` where each name pointed when a step was last started for it, and the route takes the folder from there with `_known_place()`. The names are compared after `os.path.normcase(os.path.normpath(…))`, which only changes text. What the route then compares are the recorded folders of the steps. A name that no step was started for has no ranges: for a link, or another case of the name, the page shows the selected dates until then. The start itself does look, and decides which dates are used. The other routes that got a comparison in this change are those that start a step, which looked the folder up before this change too, and the one for a mark, which compares recorded folders.
+
+Nothing is rewritten: `state['folder']`, `started_for` and `src_folder` keep the text of the request, and so do `running_folder`, `ranked_folder`, the `folder` of a ranking and of a 409, and the path of every photo. The script's comparisons of text go on working.
 
 Not changed: the entry of the dates, which the page asks for by name and compares as text; and the recent folders, which can list two spellings as today.
 
-*Why not a normal form that is made once, where the request enters?* That was the first idea: take `realpath()` in `api_run` and keep it next to the page's spelling. It fails for another case of the name: on a system that ignores case, `realpath()` returns the name as it was typed (seen on macOS with Python 3.9 and 3.12), so two keys would differ for one folder. Telling the true case needs code per system. `samefile()` compares what the system says the folder is, on all three systems. The price is that the comparison looks at the disk when the texts differ. When they are equal, which is every case that the page's dialog and the recent folders produce, nothing is looked at and the answer is the one of today.
+*Why not a normal form that is made once, where the request enters?* That was the first idea: take `realpath()` in `api_run` and keep it next to the page's spelling. It fails for another case of the name: on a system that ignores case, `realpath()` returns the name as it was typed (seen on macOS with Python 3.9 and 3.12), so two keys would differ for one folder. Telling the true case needs code per system. `samefile()` compares what the system says the folder is, on all three systems. The price is that the comparison looks at the disk when the texts differ. When they are equal, which is so for the same folder under its own name, nothing is looked at.
 
 *Alternative:* pass `realpath()` of the folder to the steps. Rejected: the photos' paths in the answers, and the folder that the page shows and compares, would change for a link.
+
+### 7. Rank and Finish show why there is no Dedup
+
+The note of decision 3 is in Rank's status, and that is not enough. God Mode sends the settings of the page with every step, and the user can change the file type or the RAW+JPG setting while it runs, so a Rank in God Mode can leave the Dedup before it aside. God Mode then goes on to Finish, where the status of Rank isn't shown, and a page that is loaded again doesn't show it either.
+
+The note about a mark that was changed after Rank has neither problem: it comes from a field of the ranking, `cull_changed`, and the page shows it above the photos in Rank and Finish. The new note goes the same way. Rank's entry gets `without_dedup`, the first part of the note (`_changed_since_dedup()`), or an empty text if Rank built on Dedup, if there was none, or if nothing could be ranked. `ranking()` has it, so all answers with a ranking have it. The page adds one sentence to the same line: "RAW+JPG pairs changed since Dedup, so this TOP N can have duplicates. Run Dedup and then Rank again to leave them out."
+
+It has every reason of decision 3, also "Cull changed", which was only in the status too. So the cases behave the same, and no code has to tell them apart. The message "God mode complete" stays as it is, as with a changed mark.
+
+*Alternative:* disable the settings while God Mode runs. Not done: that is another change of what the user can do.
 
 ### The order of the commits
 
@@ -127,6 +143,7 @@ Moving, changing and adding are separate commits. Each test for new behaviour is
 6. **Adding:** `same_folder()` with its tests. Nothing calls it yet.
 7. **Changing:** the comparisons of decision 6. The last expected failure becomes a passing test; tests for a link, another case, `replaced`, a mark, and the spelling in the answers.
 8. **Documents.**
+9. **After a review:** the status of decision 5, the recorded folder and the ranges of decision 6, and decision 7, each in a commit with its tests, and before them a test that was missing for decision 1.
 
 ### Earlier decisions that this replaces
 
@@ -140,14 +157,14 @@ Moving, changing and adding are separate commits. Each test for new behaviour is
 
 ### What it means for the two front ends
 
-The page: Rank's result in the cases of decision 3, two status texts, and folders in another spelling. `python -m curator run`: nothing. Its options, help, messages and their order, exit codes and JSON result are untouched, and `curator/cli.py` is not edited. Both give the same selection for a folder and settings as before; `tests/test_recorded_results.py` and `tests/test_cli.py::test_the_same_photos_as_god_mode` pass unchanged. God Mode starts every step with the same settings, so it never meets decision 3.
+The page: Rank's result in the cases of decision 3, two status texts, and folders in another spelling. `python -m curator run`: nothing. Its options, help, messages and their order, exit codes and JSON result are untouched, and `curator/cli.py` is not edited. Both give the same selection for a folder and settings as before; `tests/test_recorded_results.py` and `tests/test_cli.py::test_the_same_photos_as_god_mode` pass unchanged. God Mode meets decision 3 only if the user changes the file type or the RAW+JPG setting, or a mark, while it runs; decision 7 is about that.
 
 ### Documents
 
-- `README.md`: where it says that the file type and the RAW+JPG setting carry into Rank, one sentence: after a change of either, Rank uses what Cull kept and asks for Dedup again.
+- `README.md`: where it says that the file type and the RAW+JPG setting carry into Rank, one sentence: after a change of either, Rank uses what Cull kept, or all photos without a Cull, and Rank and Finish ask for Dedup again.
 - `ARCHITECTURE.md`: the index of decisions; in "Starting and ending a step", that the entry records the settings and that `_ending()` also sets the status.
 - `SECURITY.md`: nothing. Nothing more is stored, in memory nothing about faces, and nothing on disk.
-- `AGENTS.md`: nothing. Where a new setting goes is already a field and a line in `curator/pipeline.py`; the test of decision 2 tells whoever adds one about the table.
+- `AGENTS.md`: what the browser test runs. Nothing else: where a new setting goes is already a field and a line in `curator/pipeline.py`; the test of decision 2 tells whoever adds one about the table.
 
 ## What this design decided where the request left it open
 
@@ -159,17 +176,22 @@ Each with the reason and how to undo it.
 4. **Without a complete Cull, a Rank that doesn't build on Dedup uses the selected dates** (decision 3, spec `date-range`). Reason: it is what the rule "the range of the Dedup that it builds on" already says, and what happens today when Dedup is outdated. Undo: let `range_from()` ask only whether Dedup is complete and not outdated.
 5. **`api_ranges` uses the held settings** (decision 3). Reason: they are what the next start sends. Undo: the argument of one call.
 6. **Dedup's numbers leave out every photo with a problem, also one that changed while it was measured, and only in the final status** (decision 4). Reason: Cull's count does the same; the stopped status is not the final one. Undo: the one expression.
-7. **The text for what is no `Exception`** is its own text, or its class name (decision 5). Reason: the spec asks for "Error" and the reason, and such a thing often has no text. Undo: one line.
+7. **The text for what is no `Exception`** is its class name, and then its own text (decision 5). Reason: the spec asks for "Error" and the reason, and such a thing often has no text, or only a number. Undo: one line.
 8. **`finish_problem()` and `api_ranges` compare in the new way too** (decision 6). Reason: one rule for every comparison; "Rank this folder first" would be false for a ranked folder in another spelling. Undo: put the two comparisons of text back.
 9. **The signatures of the `run_…` functions stay** (decision 1). Reason: the smallest change for the tests that call them. Undo: not needed.
+10. **The line above the photos also has the reason "Cull changed"** (decision 7), which was only in Rank's status before. Reason: the cases are meant to behave the same. Undo: fill `without_dedup` only if Dedup isn't `outdated`.
+11. **An equal name still replaces the ranking** (decision 6), also if the link points to another folder since. Reason: the page compares names. Undo: the first half of that condition in `empty()`.
 
 ## Risks / Trade-offs
 
 - [A test builds a Rank on a Dedup with another file type or pair setting without meaning to] → The fixtures `dedup` and `rank` of `tests/conftest.py` make their `Settings` from the held ones and their arguments, and don't put them in place. A test that gives `type` or `pairs` to one and not the other now gets Cull's photos. A search found only `test_the_pair_setting_was_changed_after_dedup`; the whole suite at the end shows others, and each is corrected with the reason in the pull request.
 - [Another case of the folder's name, and the saved data] → Where the system ignores case, the saved data still has a key per spelling, as today: marks and accepted crops that were saved for `…/photos` are not found for `…/PHOTOS`. Rank then uses Cull's list from memory, which has the marks in it, but People Coverage reads the marks of its own spelling. That is no worse than today, where such a Rank ignores Cull altogether, and only a typed folder or another program can spell a folder so. Named in the pull request for the owner; a fix is a change of the store's key, which needs an upgrade of saved data.
+- [A file type that selects the same photos, such as "JPG only" in a folder with only JPG files] → Rank leaves Dedup aside there too, and says so. The comparison is of settings and not of photos, which is what the owner decided; a scenario of the spec says it.
+- [A link that points to another folder while its page is open] → The answers and the photos' paths keep the name, so the pictures of old results that are still shown can be missing or those of the other folder. That is as before this change. No step builds on such a result.
+- [`state['places']` grows with each folder] → One short text per folder that a step was started for, in memory, until the app closes.
 - [`samefile()` and a folder that is gone] → It can't look, so the folders count as different, as today.
 - [A folder that is replaced by another one with the same name between two steps] → Equal text counts as the same folder without a look at the disk, as today.
-- [The comparison looks at the disk] → Only when the texts differ, and then two calls per comparison. No loop over photos compares folders.
+- [The comparison looks at the disk] → Only when the texts differ, which for a folder behind a link is always, and then a few calls per comparison. No loop over photos compares folders.
 - [A mark while a model loads] → Unchanged: the dates are decided in `empty()` and the choice of photos in `run_rank`, as today.
 - [The note is longer than the status line] → It is one of several parts that Rank's status already joins, and shorter than the one for People Coverage.
 - [A reader of `state` in a test expects `range`] → A search found none: the tests read `range` from answers. `tests/step_helpers.py::session()` copies the entry with its new field.
