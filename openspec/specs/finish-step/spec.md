@@ -160,8 +160,13 @@ God Mode SHALL go on to the next step only after a step that finished. After a R
 - **THEN** God Mode says that Finish failed and why, and the TOP N can still be exported
 
 #### Scenario: Another step is running
-- **WHEN** the user starts God Mode on a reloaded page while a step that was started before still runs
+- **WHEN** the user starts God Mode in a window that follows no step, while a step that another window started still runs
 - **THEN** God Mode stops, and the page follows the running step
+
+#### Scenario: Reloaded during God Mode
+- **WHEN** God Mode runs Cull, and the user reloads the page
+- **THEN** the page follows the Cull to its end, and starts no further step, because God Mode belonged to the page from before
+- **AND** both buttons can be used again when the Cull has ended
 
 #### Scenario: Nothing in the selected dates
 - **WHEN** God Mode runs with a range of dates in which no photo was taken
@@ -177,7 +182,7 @@ God Mode SHALL go on to the next step only after a step that finished. After a R
 - **THEN** God Mode stops in Cull, says that the connection was lost, and both buttons can be used again
 
 #### Scenario: God Mode can't ask for what it needs
-- **WHEN** the user starts God Mode with People Coverage or an improvement switched on, and the app was closed or answers with an error
+- **WHEN** the user starts God Mode with People Coverage or an improvement switched on, and the app was closed, answers with an error, or doesn't answer within about 10 seconds
 - **THEN** God Mode starts nothing, and the page says that it couldn't be started and asks whether Photo Curator is still running
 - **AND** both buttons can be used again
 
