@@ -5,6 +5,30 @@ function toast(msg,type){
   setTimeout(()=>{el.classList.remove('show');setTimeout(()=>el.remove(),300);},3600);
 }
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+/* ---- asking the app ---- */
+const ANSWER_LIMIT=10000;                  // milliseconds, for an answer that is complete
+const NOT_SAVED="This couldn't be saved. Is Photo Curator still running?";
+const LOST='The connection to Photo Curator was lost. Is it still running?';
+/* Sends a request: a POST if there is a `body`, which is null for one without content. Resolves to
+   the HTTP `status` and the answer `d`, also if the app refuses something, and never fails: no
+   connection, an answer that is not JSON, or none within the `limit` is the status 0 and the error
+   `failure`. Without a limit, where the user or a model decides how long it takes. */
+function ask(address,{body,limit=ANSWER_LIMIT,failure}={}){
+  const end=new AbortController(),timer=limit&&setTimeout(()=>end.abort(),limit);
+  return fetch(address,{signal:end.signal,...(body===undefined?{}:{method:'POST'}),
+    ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
+    .then(r=>r.json().then(d=>({status:r.status,d})))
+    .catch(()=>({status:0,d:{error:failure}})).finally(()=>clearTimeout(timer));
+}
+/* Asks again and again. `once` asks, as ask() does, and `each` gets the answer and returns whether to
+   go on. `failed` says how many requests in a row had no usable answer. One alone means little, so
+   it tries twice more, after a longer wait each time, and then calls `lost`. */
+function keepAsking(once,each,lost,failed=0){
+  once().then(({status,d})=>{
+    if(status===200){if(each(d))setTimeout(()=>keepAsking(once,each,lost),300);}
+    else if(failed<2)setTimeout(()=>keepAsking(once,each,lost,failed+1),1000*(failed+1));
+    else lost();});
+}
 let folder=null, photos=[], lbList=[], lbIndex=0, currentStep='cull';
 let lastRankSig='', lastStep=null, weightTimer=null, removedCount=0;
 const CATS=[['aesthetic','Aesthetic'],['composition','Composition'],['technical','Technical'],['sharpness','Sharpness'],['color','Color']];
@@ -204,21 +228,19 @@ const chosenOptions=()=>({weights,topn,people_coverage:peopleCoverage,suggest_cr
 function selectAgain(){
   clearTimeout(weightTimer);weightTimer=null;optionsSent=true;
   const n=++selectRequest;
-  return selecting=fetch('/api/weights',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify(chosenOptions())})
-    .then(r=>r.json()).then(d=>{
-      if(n!==selectRequest)return !d.error;   // outdated
+  return selecting=ask('/api/weights',{body:chosenOptions(),failure:"The selection couldn't be updated. Is Photo Curator still running?"})
+    .then(({status,d})=>{
+      if(status&&n!==selectRequest)return !d.error;   // outdated
       if(d.error){toast(d.error,'bad');return false;}
       // The app still has the ranking of the folder before, or none after a restart.
       if(isRunning?d.folder===runFolder:isRanked()&&d.folder===folder)renderRanking(d);
       else if(!isRunning&&isRanked()&&showsRanking(currentStep)){rankedFolder=null;activateStep(currentStep);}
-      return true;})
-    .catch(()=>{toast("The selection couldn't be updated. Is Photo Curator still running?",'bad');return false;});
+      return true;});
 }
 /* ---- installing what People needs ---- */
 /* People and Rank show the same box. Nothing is downloaded before the user presses the button.
    The download runs in the app, so it goes on when this page shows something else. */
-let installTimer=null, installRequest=0;
+let installRequest=0;
 function installPlace(){                     // where the box belongs now, or null
   if(currentStep==='people'&&!isRunning&&!peopleShown){
     const inside=document.querySelector('#gallery .install-place');
@@ -228,21 +250,28 @@ function installPlace(){                     // where the box belongs now, or nu
     return g.querySelector('.install-place');}
   return currentStep==='rank'&&peopleCoverage?document.getElementById('coverageProblem'):null;
 }
-/* Ask the app what is missing, and show it. Returns whether something is. */
-async function checkInstall(){
-  const n=++installRequest;
-  clearTimeout(installTimer);
+/* What is missing (`needs`), and how the download goes. Resolves as ask() does. */
+async function askInstall(){
   // In this order: if the download ends in between, the second answer knows the file.
-  const s=await fetch('/api/progress/install').then(r=>r.json());
-  const d=await fetch('/api/people/problem').then(r=>r.json());
-  if(n===installRequest)showInstall(d,s);
-  return !!d.problem;
+  const s=await ask('/api/progress/install');
+  if(s.status!==200)return s;
+  const {status,d}=await ask('/api/people/problem');
+  return {status,d:{needs:d,download:s.d}};
 }
+/* Ask the app what is missing, and show it. Resolves to whether something is, or to null without an
+   answer. */
+async function checkInstall(){
+  const n=++installRequest,{status,d}=await askInstall();
+  if(status!==200)return null;
+  if(n===installRequest&&showInstall(d.needs,d.download))followInstall(d.needs);
+  return !!d.needs.problem;
+}
+/* Returns whether it shows a download that runs. */
 function showInstall(d,s){
   const old=document.querySelector('.install');
-  if(!d.problem&&!old)return;                // there was nothing to install
+  if(!d.problem&&!old)return false;          // there was nothing to install
   const place=installPlace();
-  if(!place)return;
+  if(!place)return false;
   const state=!d.problem?'done':s.running?'running':!d.can_install?'broken':s.error?'failed':'offer';
   let box=place.querySelector('.install');
   if(!box||box.dataset.state!==state){
@@ -269,20 +298,23 @@ function showInstall(d,s){
   if(state==='running'){
     box.querySelector('.progress-fill').style.width=s.progress+'%';
     box.querySelector('.progress-bar').setAttribute('aria-valuenow',s.progress);
-    box.querySelector('.install-text').textContent=s.status;
-    installTimer=setTimeout(followInstall,400);}
+    box.querySelector('.install-text').textContent=s.status;}
+  return state==='running';
 }
-function followInstall(){
-  if(!document.querySelector('.install'))return;       // the user has opened another step
-  checkInstall().catch(()=>{installTimer=setTimeout(followInstall,2000);});
+/* If the connection is lost, the download may go on. "Try again" then leads back to it. */
+function followInstall(needs){
+  // If not, the user has opened another step.
+  const n=installRequest,isShown=()=>n===installRequest&&!!document.querySelector('.install');
+  keepAsking(askInstall,d=>isShown()&&showInstall(needs=d.needs,d.download),
+    ()=>{if(isShown())showInstall(needs,{error:LOST});});
 }
 function startInstall(d,s){
   installRequest++;                          // an answer from before is outdated
   showInstall(d,{running:true,progress:0,status:'Connecting…'});      // at once, or a quick error looks like nothing happened
-  clearTimeout(installTimer);
   const b=document.querySelector('.install button');
   if(b)b.dataset.busy='1';                   // nothing to stop yet
   fetch('/api/install/people',{method:'POST'}).then(r=>r.json()).then(r=>{if(r.error)toast(r.error,'bad');return checkInstall();})
+    .then(missing=>{if(missing===null)throw new Error('no answer');})
     .catch(()=>{toast("The download couldn't be started. Is Photo Curator still running?",'bad');showInstall(d,s);})
     .finally(()=>{if(b)delete b.dataset.busy;});
 }
@@ -290,18 +322,21 @@ function stopInstall(b){
   b.textContent='Stopping…';
   fetch('/api/stop/install',{method:'POST'}).catch(()=>{delete b.dataset.busy;b.textContent='Stop';});
 }
-/* Without what People Coverage needs, offer to install it. Returns whether it is missing. */
+/* Without what People Coverage needs, offer to install it. Resolves as checkInstall() does. */
 async function checkCoverage(){return peopleCoverage?checkInstall():false;}
 /* What suggestions need is part of the app, so it is only missing if that is damaged. Each
-   switch says why it can't be used. Returns whether one that is on can't. */
+   switch says why it can't be used. Resolves to whether one that is on can't, or to null without an
+   answer. */
 async function checkSuggestions(){
   const check=async(kind,isOn)=>{
     if(!isOn())return false;
-    const {problems}=await fetch(`/api/${kind}/problems`).then(r=>r.json()), box=document.getElementById(kind+'Problem');
+    const {status,d:{problems}}=await ask(`/api/${kind}/problems`), box=document.getElementById(kind+'Problem');
+    if(status!==200)return null;
     if(box&&isOn())box.innerHTML=problems.map(p=>`⚠️ ${esc(p)}`).join('<br>');
     if(box&&problems.length)box.scrollIntoView({block:'nearest'});
     return problems.length>0;};
-  return (await Promise.all([check('crops',()=>suggestCrops),check('brighter',()=>suggestBrighter)])).includes(true);
+  const all=await Promise.all([check('crops',()=>suggestCrops),check('brighter',()=>suggestBrighter)]);
+  return all.includes(null)?null:all.includes(true);
 }
 const suggests=()=>suggestCrops||suggestBrighter;
 function applyStepStats(){
@@ -453,7 +488,7 @@ function loadShortcuts(){fetch('/api/shortcuts').then(r=>r.json()).then(d=>{
 loadShortcuts();
 setInterval(()=>{if(!document.hidden)loadShortcuts();},8000);  // pick up a card inserted later
 document.getElementById('folderInput').oninput=e=>chooseFolder(e.target.value.trim());
-document.getElementById('browseBtn').onclick=()=>fetch('/api/browse',{method:'POST'}).then(r=>r.json()).then(d=>{
+document.getElementById('browseBtn').onclick=()=>ask('/api/browse',{body:null,limit:null,failure:"The folder couldn't be chosen. Is Photo Curator still running?"}).then(({d})=>{
   if(d.error)toast(d.error,'bad');
   if(d.folder){chooseFolder(d.folder);document.getElementById('folderInput').value=folder;loadShortcuts();}});
 
@@ -495,16 +530,16 @@ function startStep(step){
     const tl=cullType.startsWith('ext:')?cullType.slice(4).toUpperCase():cullType.toUpperCase();
     toast('Continuing with '+tl+' files only — switch the Cull filter to "All types" to include everything','');
   }
-  fetch('/api/run/'+step,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({folder,opt:step==='cull'?strictness:step==='dedup'?similarity:0,
+  ask('/api/run/'+step,{limit:null,
+    // No connection, or an error in the app, whose answer is not JSON.
+    failure:`${godMode?'God Mode stopped, because ':''}${stepName(step)} couldn't be started. Is Photo Curator still running?`,
+    body:{folder,opt:step==='cull'?strictness:step==='dedup'?similarity:0,
       adaptive:step==='cull'?adaptive:true, rescue:step==='cull'?rescue:true,
       ftype:step==='cull'?'all':cullType,
       pair:step==='cull'?'both':pairMode,
-      ...selectedRange(),...chosenOptions()})})
-    .then(r=>r.json().then(d=>({d,busy:r.status===409})))
-    // No connection, or an error in the app, whose answer is not JSON.
-    .catch(()=>({d:{error:`${godMode?'God Mode stopped, because ':''}${stepName(step)} couldn't be started. Is Photo Curator still running?`}})).then(({d,busy})=>{
-      if(busy){refuseStep(step,d.error+(d.folder===folder?'':'. Its folder: '+d.folder),before,d);return;}
+      ...selectedRange(),...chosenOptions()}})
+    .then(({status,d})=>{
+      if(status===409){refuseStep(step,d.error+(d.folder===folder?'':'. Its folder: '+d.folder),before,d);return;}
       if(d.error){refuseStep(step,d.error,before);return;}
       if(showsRanking(step))optionsSent=true;
       follow(step);});
@@ -558,11 +593,9 @@ async function godRun(){
   if(isRunning){toast('Stop the current step first.','bad');return;}
   if(datesRefused('cull'))return;
   // Else the user would only find out after Cull and Dedup.
-  let coverageMissing,suggestionsMissing;
-  try{
-    coverageMissing=await checkCoverage();
-    suggestionsMissing=!coverageMissing&&await checkSuggestions();
-  }catch{                                    // no connection, or an answer that is not JSON
+  const coverageMissing=await checkCoverage();
+  const suggestionsMissing=coverageMissing===false&&await checkSuggestions();
+  if(coverageMissing===null||suggestionsMissing===null){
     toast("God Mode couldn't be started. Is Photo Curator still running?",'bad');
     return;}
   if(coverageMissing){
@@ -604,21 +637,14 @@ godBtn.onclick=()=>{
 /* The page can't follow the step any more. It may still run: then the next Start is refused, and
    leads back to it. So nothing counts as done, and what the page shows of it stays. */
 function loseStep(step,joined){
-  const lost='the connection to Photo Curator was lost';
-  toast(godMode?`God Mode stopped, because ${lost} during ${stepName(step)}. Is it still running?`:`${lost[0].toUpperCase()+lost.slice(1)}. Is it still running?`,'bad');
+  toast(godMode?`God Mode stopped, because the connection to Photo Curator was lost during ${stepName(step)}. Is it still running?`:LOST,'bad');
   document.getElementById('progressText').textContent='The connection was lost.';
   runningStep=null;setStartBtn(false);
   if(folder!==runFolder&&!godMode&&(joined||showsRanking(step)))activateStep(step);      // another one is chosen
   if(godResolve){const r=godResolve;godResolve=null;godAbort=true;r();}
 }
-/* `failed` says how many requests in a row had no usable answer. One alone means little, so it
-   tries twice more, after a longer wait each time. */
-function poll(step,joined,failed=0){
-  fetch('/api/progress/'+step).then(r=>r.json()).catch(()=>null).then(d=>{
-    if(!d){
-      if(failed<2)setTimeout(()=>poll(step,joined,failed+1),1000*(failed+1));
-      else loseStep(step,joined);
-      return;}
+function poll(step,joined){
+  keepAsking(()=>ask('/api/progress/'+step),d=>{
     document.getElementById('progressFill').style.width=d.progress+'%';
     document.getElementById('progressText').textContent=d.status;
     if(d.range)sayUsedDates(d.range);
@@ -633,8 +659,7 @@ function poll(step,joined,failed=0){
     else if(showsRanking(step))renderRanking(d);
     else if(step==='cull')renderCullStep(d.photos||[]);
     else renderGallery(d.photos||[]);
-    if(d.running)setTimeout(()=>poll(step,joined),300);
-    else{
+    if(!d.running){
       // Finished: keep the summary line visible (full bar + "Done in … · Sharp
       // N (x%) / Soft … / Blurry …") instead of hiding it.
       document.getElementById('progressFill').style.width='100%';
@@ -651,7 +676,8 @@ function poll(step,joined,failed=0){
       showUsedDates();
       // God mode: let the orchestrator advance to the next step, or stop.
       if(godResolve){const r=godResolve;godResolve=null;r(d);}}
-  });
+    return d.running;
+  },()=>loseStep(step,joined));
 }
 
 /* ---- radar ---- */
@@ -938,18 +964,16 @@ function ignoreButton(box,person,name,show){
   b.onclick=()=>{
     if(busy)return;
     const ignored=!isIgnored(person);busy=true;
-    fetch('/api/people/ignore',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({ignored,faces:person.map(f=>({path:f.path,number:f.number}))})})
-      .then(r=>r.json()).then(d=>{
+    ask('/api/people/ignore',{body:{ignored,faces:person.map(f=>({path:f.path,number:f.number}))},failure:NOT_SAVED})
+      .then(({d})=>{
+        busy=false;
         if(d.error){toast(d.error,'bad');return;}
         box.style.minHeight=box.getBoundingClientRect().height+'px';      // also if what `show` says gets shorter
         person.forEach(f=>{f.ignored=ignored;});update();
         if(box.isConnected)countPeople();
         // Meanwhile the page has asked for something that depends on it.
         else if(showsRanking(currentStep))selectAgain();
-        else if(peopleShown)loadPeople();})
-      .catch(()=>toast("This couldn't be saved. Is Photo Curator still running?",'bad'))
-      .finally(()=>{busy=false;});};
+        else if(peopleShown)loadPeople();});};
   update();return b;
 }
 let countPeople=()=>{};   // the numbers in the People view, without those who are ignored
@@ -1043,8 +1067,7 @@ function renderCullStep(items){
 }
 /* From the gallery and from the large view. Resolves to whether the app has it. */
 function cullSetTier(path,tier){
-  return fetch('/api/toggle-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,tier})}).then(r=>r.json())
-    .catch(()=>({error:"This couldn't be saved. Is Photo Curator still running?"})).then(d=>{
+  return ask('/api/toggle-status',{body:{path,tier},failure:NOT_SAVED}).then(({d})=>{
     if(d.error){toast(d.error,'bad');return false;}
     document.getElementById('sSharp').textContent=d.sharp;document.getElementById('sSoft').textContent=d.soft;document.getElementById('sBlurry').textContent=d.blurry;
     const pp=photos.find(x=>x.path===path);
@@ -1057,9 +1080,15 @@ function setRemoved(n,inFinish=0){removedCount=n;document.getElementById('remove
   document.getElementById('takenOut').textContent=inFinish?` (${inFinish} in Finish, not replaced)`:'';
   document.getElementById('removedBox').style.display=n>0?'block':'none';
   document.getElementById('lbRestore').style.display=(n>0&&showsRanking(currentStep))?'inline-block':'none';}
-function removePhoto(path){fetch('/api/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,step:currentStep})}).then(r=>r.json()).then(renderRanking);}
-function restoreAll(syncLb){fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({all:true})}).then(r=>r.json()).then(d=>{renderRanking(d);
-  if(syncLb&&document.getElementById('lightbox').classList.contains('open'))lbRefresh();});}
+/* Resolves to whether the app has it. */
+function changeRemoved(address,body){
+  return ask(address,{body,failure:NOT_SAVED}).then(({d})=>{
+    if(d.error){toast(d.error,'bad');return false;}
+    renderRanking(d);return true;});
+}
+function removePhoto(path){return changeRemoved('/api/exclude',{path,step:currentStep});}
+function restoreAll(syncLb){changeRemoved('/api/restore',{all:true}).then(saved=>{
+  if(saved&&syncLb&&document.getElementById('lightbox').classList.contains('open'))lbRefresh();});}
 document.getElementById('restoreAll').onclick=()=>restoreAll(false);
 
 /* ---- gallery clicks ---- */
@@ -1314,8 +1343,7 @@ function showPhoto(p){
 function useChoice(address,what,saved){
   if(choiceSaving)return;
   choiceSaving=true;
-  fetch(address,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(what)})
-    .then(r=>r.json()).catch(()=>({error:"This couldn't be saved. Is Photo Curator still running?"})).then(d=>{
+  ask(address,{body:what,failure:NOT_SAVED}).then(({d})=>{
       choiceSaving=false;
       if(d.error){toast(d.error,'bad');return;}
       if(!showsRanking(currentStep))return;
@@ -1353,8 +1381,8 @@ document.getElementById('lbNext').onclick=()=>lbMove(1);
 document.querySelectorAll('#lbParts button').forEach(b=>b.onclick=()=>{lbPart=b.dataset.part;showLb();});
 function lbRemoveCurrent(){const p=lbList[lbIndex];if(!p||p.rank==null)return;   // not in the selection
   lbGone=lbGone||p.path;
-  fetch('/api/exclude',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p.path,step:currentStep})}).then(r=>r.json()).then(d=>{
-    renderRanking(d);lbRefresh();});}
+  removePhoto(p.path).then(saved=>{
+    if(saved)lbRefresh();else if(lbGone===p.path)lbGone=null;});}
 document.getElementById('lbRemove').onclick=lbRemoveCurrent;
 document.getElementById('lbRestore').onclick=()=>restoreAll(true);
 document.getElementById('lbToggle').onclick=()=>{const p=lbList[lbIndex];if(!p)return;
@@ -1411,19 +1439,21 @@ function showExportControls(){
   exportBtn.textContent=exporting?'■ Stop export':`⬇ Export ${n} photo${n===1?'':'s'}`;
 }
 showExportControls();
-document.getElementById('exportBrowse').onclick=()=>fetch('/api/browse-output',{method:'POST'}).then(r=>r.json())
-  .then(d=>{if(d.folder){exportOutput.value=d.folder;showExportFolder();}});
+document.getElementById('exportBrowse').onclick=()=>ask('/api/browse-output',{body:null,limit:null,failure:"The folder couldn't be chosen. Is Photo Curator still running?"})
+  .then(({d})=>{if(d.error)toast(d.error,'bad');if(d.folder){exportOutput.value=d.folder;showExportFolder();}});
 exportBtn.onclick=()=>{
   if(exporting){exportBtn.disabled=true;exportBtn.textContent='Stopping…';
     fetch('/api/stop/export',{method:'POST'});return;}
   const profile=exportProfile.value, output=exportOutput.value.trim();
   exportBtn.disabled=true;
   // First what was changed just now, so that the export has the photos on the page.
-  (weightTimer?selectAgain():selecting.then(ok=>ok||selectAgain())).then(ok=>ok?fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({profile,output,...(optionsSent?{topn}:{})})}).then(r=>r.json()):null)   // else that of the app
-    .catch(()=>({error:"The export couldn't be started. Is Photo Curator still running?"})).then(d=>{
+  (weightTimer?selectAgain():selecting.then(ok=>ok||selectAgain())).then(ok=>ok?ask('/api/export',{
+    body:{profile,output,...(optionsSent?{topn}:{})},   // else that of the app
+    failure:"The export couldn't be started. Is Photo Curator still running?"}):null).then(answer=>{
       exportBtn.disabled=false;
-      if(!d)return;                        // the reason was already shown
+      if(!answer)return;                   // the reason was already shown
+      const {status,d}=answer;
+      if(status===409){toast(d.error,'bad');followExport();return;}        // one runs already
       if(d.missing&&output){               // renamed, deleted or unplugged since, or mistyped
         const old=output===remembered('exportOutput');
         if(old){exportOutput.value='';showExportFolder();}
@@ -1439,13 +1469,15 @@ function followExport(){
   pollExport();
 }
 function pollExport(){
-  fetch('/api/progress/export').then(r=>r.json()).then(d=>{
+  keepAsking(()=>ask('/api/progress/export'),d=>{
     document.getElementById('exportFill').style.width=d.progress+'%';
     document.getElementById('exportStatus').textContent=d.status;
-    if(d.running){setTimeout(pollExport,300);return;}
+    if(d.running)return true;
     exporting=false;exportBtn.disabled=false;showExportControls();
     showExportResult(d.result);
-    toast(d.status,d.result&&!d.result.failed.length?'good':'bad');});
+    toast(d.status,d.result&&!d.result.failed.length?'good':'bad');
+    return false;
+  },()=>{exporting=false;exportBtn.disabled=false;showExportControls();toast(LOST,'bad');});
 }
 function showExportResult(r){
   const list=(title,items,text)=>items.length?`<div style="margin-top:8px"><b>${title}</b></div><ul>`
@@ -1454,4 +1486,4 @@ function showExportResult(r){
     +list('Not exported',r.failed,'reason')+list('Good to know',r.notes,'note')):'';
 }
 /* An export goes on when the page is reloaded. */
-fetch('/api/progress/export').then(r=>r.json()).then(d=>{if(d.running)followExport();});
+ask('/api/progress/export').then(({d})=>{if(d.running)followExport();});

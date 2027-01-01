@@ -418,10 +418,19 @@ def test_a_lost_connection_while_a_step_runs(started):
         window.shows_progress('Culling')
 
         window.expected = {('/api/progress/cull', NO_ANSWER), ('/api/run/cull', 409)}
+        with window.page.expect_event('requestfailed', lambda r: '/progress/cull' in r.url):
+            window.page.route('**/api/progress/cull', lambda route: route.abort(), times=1)
+        for _ in range(2):                   # so the page has used the first of these answers
+            with window.page.expect_response('**/api/progress/cull'):
+                pass
+        window.shows_progress('Culling')
+        window.shows_stop()
+        assert window.page.evaluate('allMessages') == []
+
         window.page.route('**/api/progress/cull', lambda route: route.abort())
         window.says('The connection to Photo Curator was lost. Is it still running?')
         window.is_ready()
-        assert window.failures('/api/progress/cull') == 3       # one alone means little
+        assert window.failures('/api/progress/cull') == 1 + 3
         window.shows_progress('The connection was lost.')
 
         window.page.unroute('**/api/progress/cull')
