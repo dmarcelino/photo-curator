@@ -151,7 +151,7 @@ On the page, each step is a request and a thread, and in God Mode the script sta
 [page-follows-the-app]: openspec/changes/archive/2027-01-01-page-follows-the-app/design.md
 [parallel-analysis]: openspec/changes/archive/2026-12-28-parallel-analysis/design.md
 [people-coverage]: openspec/changes/archive/2026-12-28-people-coverage/design.md
-[photos-per-person]: openspec/changes/photos-per-person/design.md
+[photos-per-person]: openspec/changes/archive/2027-01-02-photos-per-person/design.md
 [read-only-originals]: openspec/changes/archive/2026-12-27-read-only-originals-and-export-profiles/design.md
 [results-record-settings]: openspec/changes/archive/2027-01-01-results-record-their-settings/design.md
 [shared-analysis-core]: openspec/changes/archive/2026-12-28-shared-analysis-core/design.md
