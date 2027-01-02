@@ -82,13 +82,13 @@ def test_rank_does_not_look_for_crops(folder, client, model, body_model):
     assert model.calls == body_model.calls == 0 and marks(answer) == {}
     assert not answer['crop_suggestions']['complete']
     assert 'Press Start' in answer['not_searched']
-    start(client, 'rank', folder, people_coverage=True)
+    start(client, 'rank', folder, people_coverage=2)
     assert model.calls == 4 and body_model.calls == 0
 
 
 @pytest.mark.parametrize('first', ['rank', 'people'])
 def test_known_faces_are_not_looked_for_again(folder, client, model, body_model, first):
-    up_to_rank(client, folder, people_coverage=first == 'rank')
+    up_to_rank(client, folder, people_coverage=2 if first == 'rank' else 0)
     if first == 'people':
         start(client, 'people', folder)
     assert model.calls == 4
@@ -97,7 +97,7 @@ def test_known_faces_are_not_looked_for_again(folder, client, model, body_model,
 
 
 def test_the_selection_stays_the_same(folder, client, held):
-    before = up_to_rank(client, folder, topn=3, people_coverage=True)
+    before = up_to_rank(client, folder, topn=3, people_coverage=2)
     client.post('/api/decision', json={'path': before['photos'][0]['path'], 'choice': 'removed'})
     before = client.get('/api/progress/rank').json
     client.post('/api/run/finish', json={'folder': str(folder), 'suggest_crops': True})
@@ -435,7 +435,7 @@ def test_a_damaged_model(folder, client, monkeypatch, model, body_model, damaged
     assert choose(client)['photos'] == ranked['photos']
 
 
-@pytest.mark.parametrize('coverage', [False, True])
+@pytest.mark.parametrize('coverage', [0, 2])
 def test_people_recognition_is_not_loaded(folder, client, monkeypatch, coverage):
     """Neither if it is missing, nor if it is there."""
     loaded, load = [], models.load
@@ -474,7 +474,7 @@ def test_a_search_for_an_earlier_ranking(folder, client, held, tmp_path):
 
 # ------------------------------------------------------------------- what Rank says about it
 
-@pytest.mark.parametrize('covering', [False, True])
+@pytest.mark.parametrize('covering', [0, 2])
 def test_the_progress_of_rank(folder, client, monkeypatch, covering):
     """Four photos to score, and with People Coverage twice as many steps for faces. Before
     that it reads when they were taken, which is not part of the progress."""
@@ -530,7 +530,7 @@ def test_a_mark_in_another_folder(folder, client, tmp_path):
 
 def test_photos_that_people_coverage_does_not_need_again(folder, client, monkeypatch):
     """Opening Rank or Finish again decodes nothing."""
-    before = up_to_rank(client, folder, topn=2, people_coverage=True, suggest_crops=True)
+    before = up_to_rank(client, folder, topn=2, people_coverage=2, suggest_crops=True)
     start(client, 'finish', folder)
     monkeypatch.setattr(images, 'imread_bgr', None)
     assert selection(choose(client, topn=2)) == selection(before)
@@ -582,7 +582,7 @@ def test_rank_again_fills_the_selection(folder, client):
 
 def test_who_appears_without_a_photo_removed_in_finish(folder, client):
     """Nobody else is chosen for them, and the others keep their photos."""
-    page = up_to_rank(client, folder, topn=4, people_coverage=True)
+    page = up_to_rank(client, folder, topn=4, people_coverage=2)
     assert page['coverage']['missing'] == []
     seen = page['coverage']['covered']
     for path in paths(page):

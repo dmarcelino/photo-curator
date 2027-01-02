@@ -630,7 +630,7 @@ def with_ignored(photos, top, *ignored, left_out=()):
              for name, (_, shown) in photos.items()}
     result, people, _ = with_everyone(
         [PhotoScoreV3(name, name, *[score] * 5) for name, (score, _) in photos.items()], [],
-        DEFAULT_WEIGHTS, top, {}, set(left_out), found,
+        DEFAULT_WEIGHTS, top, 2, {}, set(left_out), found,
         {name: list(shown.values()) for name, (_, shown) in photos.items()}, 0.4, marks)
     return result, [next(who for who in photos[person[0].photo][1]
                          if (a_face(who).vector == person[0].vector).all()) for person in people]

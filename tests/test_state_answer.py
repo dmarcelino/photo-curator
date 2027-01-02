@@ -12,7 +12,7 @@ from curator import faces, models
 from curator.pipeline import DEFAULT_WEIGHTS, SETTINGS
 from web import session as web_session, steps, system
 
-DEFAULTS = {'weights': DEFAULT_WEIGHTS, 'topn': 50, 'people_coverage': False,
+DEFAULTS = {'weights': DEFAULT_WEIGHTS, 'topn': 50, 'people_coverage': 0,
             'suggest_crops': False, 'suggest_brighter': False, 'strictness': 1.0, 'adaptive': True,
             'rescue': True, 'similarity': 0.8, 'type': 'all', 'pairs': 'both'}
 
@@ -66,12 +66,12 @@ def test_a_refused_start_changes_nothing(folder, other, client, threads):
 
 def test_after_rank(folder, client, model):
     weights = {**DEFAULT_WEIGHTS, 'color': 40}
-    start(client, 'rank', folder, topn=20, people_coverage=False, weights=weights)
+    start(client, 'rank', folder, topn=20, people_coverage=0, weights=weights)
     answer = held(client)
     assert (answer['folder'], answer['ranked_folder']) == (str(folder), str(folder))
     assert answer['options'] == {**DEFAULTS, 'topn': 20, 'weights': weights,
                                  'alike': faces.CURRENT.alike}
-    changed = {'weights': {**weights, 'color': 3}, 'topn': 2, 'people_coverage': True,
+    changed = {'weights': {**weights, 'color': 3}, 'topn': 2, 'people_coverage': 2,
                'suggest_crops': True, 'suggest_brighter': True,
                'alike': faces.CURRENT.alike_range[1], 'strictness': 1.3, 'adaptive': False,
                'rescue': False, 'similarity': 0.9, 'type': 'ext:png', 'pairs': 'jpg'}
@@ -134,10 +134,10 @@ def test_a_refused_search_and_a_missing_model(folder, client, app, monkeypatch):
     assert refused.json == {'error': 'Rank this folder first'} and held(client) == before
     monkeypatch.setattr(models, 'is_installed', lambda entry: False)
     refused = client.post('/api/run/rank', json={
-        'folder': str(folder), 'people_coverage': True, 'topn': 7})
+        'folder': str(folder), 'people_coverage': 2, 'topn': 7})
     assert refused.status_code == 400 and 'not installed' in refused.json['error']
     assert held(client) == {**before, 'folder': str(folder), 'options': {
-        **before['options'], 'people_coverage': True, 'topn': 7}}
+        **before['options'], 'people_coverage': 2, 'topn': 7}}
 
 
 @pytest.mark.parametrize('step', ['cull', 'dedup', 'rank', 'people'])

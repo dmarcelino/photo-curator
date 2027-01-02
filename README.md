@@ -238,44 +238,50 @@ An ignored person stays in their place, dimmed, until the view is loaded again, 
 
 ### People Coverage
 
-The TOP N has the photos with the best scores, so someone who was there can be missing from it. Switch **People Coverage** on in the Rank step, and Photo Curator selects photos so that everyone it recognises appears. It works for any gathering, and also in God Mode. It is off by default, and needs [people recognition](#installing-it).
+The TOP N has the photos with the best scores, so someone who was there can be missing from it. With People Coverage, Photo Curator selects photos so that everyone it recognises appears. Move the slider **Photos of each person** in the Rank step to choose in how many photos, from 1 to 10. It works for any gathering, and also in God Mode. At 0 it is off, which is the default. It needs [people recognition](#installing-it).
+
+The number is what Photo Curator aims for, not a limit: someone in many good photos can appear more often, and someone with fewer suitable photos, or if there are not enough places, less often. With 1, it only tries not to leave anyone out, and more places are left for the best scores. The higher the number, the fewer those are.
 
 1. **Everyone once.** Photos that show the most people who are still missing come first. If there are not enough places, people in several photos come before people in only one.
 2. **Similar photos** count once. Another photo of a group can represent it if it shows more people, and a second one is only added for someone who would be missing otherwise.
-3. **Everyone twice**, if there are suitable photos and places.
+3. **Everyone once more**, if you chose 2 or a higher number: a second photo of everyone, then a third one, and so on up to your number, as far as there are suitable photos and places.
 4. **Tidying up.** Photos that nobody needs any more are dropped, and others are replaced by better ones that show the same people.
 5. **The other places** go to the best scores. Photos of people who appear less often than average are slightly preferred, by at most 5 of 100 points.
 
-Photos that were chosen this way have the label **For coverage**. Above the photos, Rank and Finish say how many people appear, and show a face of everyone who doesn't, with the reason: no place left, their only face is blurred, you left out their photos, you removed them in Finish, or a photo couldn't be read. Select the face to open the photo. **Keep TOP N**, the weights, the switch and **✕ Remove** in Rank change the selection at once, and so do **How alike faces must be** and **Ignore** in People. If you ignore people, they also say how many, and show a face of each.
+Photos that were chosen this way have the label **For coverage**. Above the photos, Rank and Finish say how many people appear, and from 2 on also how many of them appear at least that often. They show a face of everyone who doesn't appear at all, with the reason: no place left, their only face is blurred, you left out their photos, you removed them in Finish, or a photo couldn't be read. Select the face to open the photo. **Keep TOP N**, the weights, **Photos of each person** and **✕ Remove** in Rank change the selection at once, and so do **How alike faces must be** and **Ignore** in People. If you ignore people, they also say how many, and show a face of each.
 
 - **Run Dedup before Rank**, as God Mode does. Without it, each photo of a burst counts as another appearance.
+- **"At least 3 times"** can be fewer people than you would count yourself, because similar photos count once, and photos in which someone's face isn't sharp enough don't count for them.
 - A photo counts for someone only if their face is sharp enough, whatever the rest of the photo is like. So a photo that Cull calls blurry can be chosen if a face in it is sharp. For someone in several photos without a sharp face, the least blurred one is used and labelled **Blurred face**.
 - Photos that you marked blurry by hand, removed or left out with the file type or the RAW+JPG setting are never chosen.
 - The first time, Rank takes longer, because it looks for faces in all photos. Until that is done, the page shows the photos with the best scores.
 
-On the command line, `--alike` is the slider of the People view:
+On the command line, give the number after `--people-coverage`. Without one, it means 2. `--alike` is the slider of the People view:
 
 ```bash
+python3 -m curator run ~/Pictures/Christmas --people-coverage 3
 python3 -m curator run ~/Pictures/Christmas --people-coverage
-python3 -m curator run ~/Pictures/Christmas --top 30 --people-coverage --alike 0.45
+python3 -m curator run ~/Pictures/Christmas --top 30 --people-coverage 1 --alike 0.45
 ```
 
-`run` also ignores the people you [ignored](#ignoring-people) on the page for this folder. To change whom, use the page. The result says how many people were found, covered, not covered and ignored, and which photos were chosen so that everyone appears, but not who is in them or which photos show someone you ignore.
+Put the photo folder first, as here. Directly after `--people-coverage`, it would be read as the number, and the command stops with a message.
+
+`run` also ignores the people you [ignored](#ignoring-people) on the page for this folder. To change whom, use the page. The result says how many people were found, covered, not covered and ignored, and how many appear at least as often as you chose. It also says which photos were chosen so that everyone appears, but not who is in them or which photos show someone you ignore.
 
 **Known limits**
 
 - It can only cover people it recognises. Someone whose face is never found, is too small or is only partly visible can still be missing.
-- Strangers count too, until you [ignore them](#ignoring-people). One person who was recognised as two needs places for both, unless you move the slider in People.
+- Strangers count too, until you [ignore them](#ignoring-people). One person who was recognised as two needs places for both, and more of them with a higher number, unless you move the slider in People.
 - Closed eyes and unfortunate expressions are not noticed.
 - A photo can be chosen for someone in the background although people in front are out of focus. The app can't tell whether that was intended.
-- Photos are chosen step by step. In rare cases with few places, other photos could have shown more people.
+- Photos are chosen step by step. In rare cases, other photos could have shown more people, or someone more often. With a higher number, it can even happen that someone is in one photo fewer than with a lower one.
 - Beards, glasses and make-up make a face look sharper to the app, and smooth skin less sharp. In very dark photos, noise can still make a blurred face look sharp.
 
 ### Installing it
 
 People and People Coverage are optional. They need one file that is not part of Photo Curator, because it isn't documented what it was trained with: SFace, which tells people apart. Photo Curator never downloads it by itself.
 
-Open **People**, or switch **People Coverage** on in Rank. The page says what is missing, how large it is, where it comes from and under which licence. Press **Install**, and when it is done, press **Start**. You can stop the download, and use the other steps meanwhile. If you [run from source](#%EF%B8%8F-run-from-source), this command does the same:
+Open **People**, or move **Photos of each person** in Rank to 1 or more. The page says what is missing, how large it is, where it comes from and under which licence. Press **Install**, and when it is done, press **Start**. You can stop the download, and use the other steps meanwhile. If you [run from source](#%EF%B8%8F-run-from-source), this command does the same:
 
 ```bash
 python3 -m curator models install people
@@ -446,7 +452,7 @@ With `--original-names`, the exported files have the names of your photos, as wi
 
 Press Ctrl-C to stop. The same command then continues where it stopped. With `--json`, the standard output is one JSON document with the settings, the decision for every photo and the export; progress and messages go to the standard error output.
 
-`models install people` installs what [People](#people) and [People Coverage](#people-coverage) need, and `models remove people` deletes it and the face data. `models remove crops` deletes what was measured for [crop suggestions](#crop-suggestions) and [brighter faces](#brighter-faces). With `--people-coverage`, `run` selects photos so that everyone appears. With `--suggest-crops`, it says which photos could get a closer crop, and with `--suggest-brighter`, which ones could get a brighter version.
+`models install people` installs what [People](#people) and [People Coverage](#people-coverage) need, and `models remove people` deletes it and the face data. `models remove crops` deletes what was measured for [crop suggestions](#crop-suggestions) and [brighter faces](#brighter-faces). With `--people-coverage`, `run` selects photos so that everyone appears, in as many photos as the number after it says. With `--suggest-crops`, it says which photos could get a closer crop, and with `--suggest-brighter`, which ones could get a brighter version.
 
 To check whether RAW and HEIC photos can be read, the [data folder](#where-your-data-is) can be used, suggestions for crops and brighter faces work, and people recognition is installed:
 

@@ -46,7 +46,7 @@ def test_rank_with_another_setting_than_dedup(raw_and_jpg, client, command, aske
 OTHERS = {'strictness': 0.7, 'adaptive': False, 'rescue': False, 'similarity': 0.9, 'type': 'raw',
           'pairs': 'raw', 'weights': {'color': 50}, 'top': 3, 'profile': 'x',
           'original_names': True,
-          'people_coverage': True, 'alike': 0.31, 'suggest_crops': True, 'suggest_brighter': True,
+          'people_coverage': 2, 'alike': 0.31, 'suggest_crops': True, 'suggest_brighter': True,
           'start': '2024-06-01T12:00', 'end': '2024-06-01T14:00'}
 AGAIN = ' changed since Dedup, run Dedup again to leave out duplicates'
 

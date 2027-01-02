@@ -33,22 +33,25 @@ def missing(answer):
     return sorted((f['name'], f['reason']) for f in answer['coverage']['missing'])
 
 
+@pytest.mark.parametrize('each', [1, 2, 3])
 @pytest.mark.parametrize('top', [1, 2, 4, 6, 50])
-def test_the_page_and_the_command_line_select_the_same(folder, client, model, capsys, top):
-    page = up_to_rank(client, folder, topn=top, people_coverage=True)
+def test_the_page_and_the_command_line_select_the_same(folder, client, model, capsys, top, each):
+    page = up_to_rank(client, folder, topn=top, people_coverage=each)
     capsys.readouterr()
-    assert cli.main(['run', str(folder), '--top', str(top), '--people-coverage', '--json']) == 0
+    assert cli.main(['run', str(folder), '--top', str(top), '--people-coverage', str(each),
+                     '--json']) == 0
     document = json.loads(capsys.readouterr().out)
     chosen = sorted((p for p in document['photos'] if p['rank']), key=lambda p: p['rank'])
     assert names(page) == [p['name'] for p in chosen]
     assert [p['for_coverage'] for p in page['photos']] == [bool(p['detail']) for p in chosen]
     assert document['people'] == {
         'found': page['coverage']['people'], 'covered': page['coverage']['covered'],
-        'not_covered': len(page['coverage']['missing']), 'ignored': 0}
+        'not_covered': len(page['coverage']['missing']), 'ignored': 0,
+        'reached': page['coverage']['reached']}
 
 
 def test_what_the_page_says(folder, client, model):
-    page = up_to_rank(client, folder, topn=6, people_coverage=True)
+    page = up_to_rank(client, folder, topn=6, people_coverage=2)
     assert page['status'].startswith('Done') and page['progress'] == 100
     assert page['coverage']['applied'] and page['coverage']['people'] == 4
     assert missing(page) == [('both.png', 'Only face is blurred')]
@@ -60,24 +63,80 @@ def test_what_the_page_says(folder, client, model):
 def test_off_is_the_standard_selection(folder, client, model, monkeypatch):
     standard = up_to_rank(client, folder, topn=4)
     assert model.calls == 0 and standard['coverage'] is None
-    page = start(client, 'rank', folder, topn=4, people_coverage=True)
+    page = start(client, 'rank', folder, topn=4, people_coverage=2)
     assert names(page) != names(standard) and model.calls == 9
     monkeypatch.setattr(images, 'imread_bgr', None)
-    off = choose(client, topn=4, people_coverage=False)
+    off = choose(client, topn=4, people_coverage=0)
     assert off['photos'] == standard['photos'] and off['coverage'] is None
-    again = choose(client, topn=4, people_coverage=True)
+    again = choose(client, topn=4, people_coverage=2)
     assert again['photos'] == page['photos'] and again['coverage'] == page['coverage']
+
+
+def test_another_number_after_rank(folder, client, model, monkeypatch):
+    """With only the number changed, the last selection doesn't count any more."""
+    def red(page):
+        return sum(name.startswith('red') for name in names(page))
+    once = up_to_rank(client, folder, topn=4, people_coverage=1)
+    monkeypatch.setattr(images, 'imread_bgr', None)
+    monkeypatch.setattr(models, 'load', None)
+    thrice = choose(client, people_coverage=3)
+    assert red(once) < red(thrice) == 3 and model.calls == 9
+    assert choose(client, people_coverage=1)['photos'] == once['photos']
+
+
+# ---------------------------------------------------------------- how often people appear
+
+def how_often(page):
+    return {k: page['coverage'][k] for k in ('people', 'covered', 'reached', 'each')}
+
+
+@pytest.fixture
+def three(tmp_path):
+    """Red is in three photos, green in two and yellow in one."""
+    folder = tmp_path / 'three'
+    for i, who in enumerate((['red'], ['red', 'green'], ['red', 'green', 'yellow'])):
+        face_photo(folder / f'{i}.png', *who, seed=i)
+    return folder
+
+
+def test_some_appear_less_often(three, client, model):
+    page = up_to_rank(client, three, people_coverage=3)
+    assert how_often(page) == {'people': 3, 'covered': 3, 'reached': 1, 'each': 3}
+    assert missing(page) == []
+    assert how_often(choose(client, people_coverage=2))['reached'] == 2
+
+
+def test_everyone_appears_that_often(three, client, model):
+    (three / '0.png').unlink()
+    for i in (3, 4):
+        face_photo(three / f'{i}.png', 'red', 'green', 'yellow', seed=i)
+    page = up_to_rank(client, three, people_coverage=3)
+    assert how_often(page) == {'people': 3, 'covered': 3, 'reached': 3, 'each': 3}
+
+
+def test_once_is_enough(three, client, model):
+    page = up_to_rank(client, three, people_coverage=1)
+    assert how_often(page) == {'people': 3, 'covered': 3, 'reached': 3, 'each': 1}
+
+
+def test_one_of_two_photos_is_removed_in_finish(three, client, model):
+    page = up_to_rank(client, three, people_coverage=2)
+    assert how_often(page)['reached'] == 2
+    page = client.post('/api/decision', json={
+        'path': str(three / '1.png'), 'step': 'finish', 'choice': 'removed'}).json
+    assert how_often(page) == {'people': 3, 'covered': 3, 'reached': 1, 'each': 2}   # green: once
+    assert missing(page) == []
 
 
 def test_switching_on_without_having_looked_for_faces(folder, client, model):
     standard = up_to_rank(client, folder, topn=4)
-    page = choose(client, topn=4, people_coverage=True)
+    page = choose(client, topn=4, people_coverage=2)
     assert page['photos'] == standard['photos'] and model.calls == 0
     assert not page['coverage']['applied'] and 'Press Start' in page['coverage']['message']
 
 
 def test_a_removed_photo_is_replaced(folder, client, model):
-    page = up_to_rank(client, folder, topn=4, people_coverage=True)
+    page = up_to_rank(client, folder, topn=4, people_coverage=2)
     green = [n for n in names(page) if n in ('red2.png', 'red3.png')]
     path = str(folder / green[0])
     page = client.post('/api/decision', json={'path': path, 'choice': 'removed'}).json
@@ -91,17 +150,17 @@ def test_a_removed_photo_is_replaced(folder, client, model):
 
 
 def test_a_photo_marked_blurry_afterwards(folder, client, model):
-    page = up_to_rank(client, folder, topn=6, people_coverage=True)
+    page = up_to_rank(client, folder, topn=6, people_coverage=2)
     assert 'both.png' in names(page)
     client.post('/api/toggle-status', json={'path': str(folder / 'both.png'), 'tier': 'blurry'})
     page = client.get('/api/progress/rank').json
     assert 'both.png' not in names(page)
-    assert 'both.png' not in names(start(client, 'rank', folder, topn=6, people_coverage=True))
+    assert 'both.png' not in names(start(client, 'rank', folder, topn=6, people_coverage=2))
 
 
 def test_a_photo_marked_blurry_and_then_sharp_again(folder, client, model):
     """The button in Cull goes from sharp over blurry back to sharp."""
-    before = up_to_rank(client, folder, topn=6, people_coverage=True)
+    before = up_to_rank(client, folder, topn=6, people_coverage=2)
     for tier in ('blurry', 'sharp'):
         client.post('/api/toggle-status', json={'path': str(folder / 'both.png'), 'tier': tier})
     page = client.get('/api/progress/rank').json
@@ -116,7 +175,7 @@ def test_someone_whose_only_photo_cannot_be_read_any_more(folder, client, model,
         values = measuring(those)
         return lambda path: (None, False) if path.name == 'both.png' else values(path)
     monkeypatch.setattr(faces, 'measuring_sharpness', fails)
-    page = up_to_rank(client, folder, topn=4, people_coverage=True)
+    page = up_to_rank(client, folder, topn=4, people_coverage=2)
     assert len(client.get('/api/people').json['people']) == page['coverage']['people'] == 4
     assert page['coverage']['covered'] == 2
     assert missing(page) == [('both.png', "Photo couldn't be read")] * 2
@@ -130,13 +189,13 @@ def test_a_stopped_run(folder, client, app, model, calls, one_at_a_time):
     def stop(bgr):
         app.state['rank']['cancel'] = model.calls == calls
         return find(model, bgr)
-    choose(client, people_coverage=True)
+    choose(client, people_coverage=2)
     run_here('rank', folder, app.state['settings'], stop)
     page = client.get('/api/progress/rank').json
     assert page['status'].startswith('Stopped') and 'not applied' in page['status']
     assert page['photos'] == standard['photos'] and not page['coverage']['applied']
     done = model.calls
-    page = start(client, 'rank', folder, topn=4, people_coverage=True)
+    page = start(client, 'rank', folder, topn=4, people_coverage=2)
     assert model.calls == 9 and done == calls + 1 and page['coverage']['applied']
 
 
@@ -152,7 +211,7 @@ def test_the_standard_selection_is_shown_meanwhile(folder, client, app, model, m
         assert go_on.wait(30)
         return find(model, bgr)
     monkeypatch.setattr(models, 'load', lambda entry: wait)
-    client.post('/api/run/rank', json={'folder': str(folder), 'topn': 4, 'people_coverage': True})
+    client.post('/api/run/rank', json={'folder': str(folder), 'topn': 4, 'people_coverage': 2})
     assert reached.wait(30)
     page = client.get('/api/progress/rank').json
     go_on.set()
@@ -164,7 +223,7 @@ def test_the_standard_selection_is_shown_meanwhile(folder, client, app, model, m
 
 
 def test_people_shows_the_same_and_decodes_nothing(folder, client, model, monkeypatch):
-    page = up_to_rank(client, folder, people_coverage=True)
+    page = up_to_rank(client, folder, people_coverage=2)
     people = client.get('/api/people').json['people']
     assert len(people) == page['coverage']['people'] == 4 and model.calls == 9
     monkeypatch.setattr(images, 'imread_bgr', None)
@@ -181,7 +240,7 @@ def test_how_alike_faces_must_be(folder, client, monkeypatch, model, one_at_a_ti
         v[0] = v[model.calls] = 0.5 ** 0.5
         return [faces.Face((0.1, 0.1, 0.8, 0.8), (0,) * 10, 100, 1, v)]
     monkeypatch.setattr(models, 'load', lambda entry: someone)
-    page = up_to_rank(client, folder, people_coverage=True, alike=0.45)
+    page = up_to_rank(client, folder, people_coverage=2, alike=0.45)
     assert page['coverage']['people'] == 1
     monkeypatch.setattr(images, 'imread_bgr', None)
     page = choose(client, alike=0.55)
@@ -201,20 +260,20 @@ def test_nobody_in_the_photos(tmp_path, client, model):
     for i in range(3):
         face_photo(tmp_path / 'photos' / f'{i}.png', seed=i)
     standard = up_to_rank(client, tmp_path / 'photos', topn=2)
-    page = start(client, 'rank', tmp_path / 'photos', topn=2, people_coverage=True)
+    page = start(client, 'rank', tmp_path / 'photos', topn=2, people_coverage=2)
     assert page['photos'] == standard['photos']
-    assert page['coverage'] == {'applied': True, 'people': 0, 'covered': 0, 'ignored': [],
-                                'missing': []}
+    assert page['coverage'] == {'applied': True, 'people': 0, 'covered': 0, 'reached': 0,
+                                'each': 2, 'ignored': [], 'missing': []}
 
 
 def test_the_models_are_missing(folder, client, app):
-    response = client.post('/api/run/rank', json={'folder': str(folder), 'people_coverage': True})
+    response = client.post('/api/run/rank', json={'folder': str(folder), 'people_coverage': 2})
     assert response.status_code == 400 and 'Press Install' in response.json['error']
     assert app.state['rank']['status'] == 'Idle' and not models.models_folder().exists()
 
 
 def test_the_export_has_the_photos_of_the_page(folder, client, model, export, tmp_path):
-    up_to_rank(client, folder, topn=50, people_coverage=True)
+    up_to_rank(client, folder, topn=50, people_coverage=2)
     page = choose(client, topn=4)
     (tmp_path / 'exports').mkdir()
     result = export(tmp_path / 'exports', 'originals', topn=4)
@@ -225,14 +284,15 @@ def test_the_export_has_the_photos_of_the_page(folder, client, model, export, tm
 
 def test_the_selection_is_only_made_again_if_something_changed(folder, client, model,
                                                                monkeypatch):
-    up_to_rank(client, folder, people_coverage=True)
+    up_to_rank(client, folder, people_coverage=2)
     calls, function = [], session.with_everyone
     monkeypatch.setattr(session, 'with_everyone', lambda *a: calls.append(a) or function(*a))
     client.get('/api/progress/rank'), client.get('/api/progress/rank')
     assert calls == []
-    for options in ({'topn': 3}, {'alike': 0.5}, {'weights': {'color': 50}}):
+    for options in ({'topn': 3}, {'alike': 0.5}, {'weights': {'color': 50}},
+                    {'people_coverage': 3}):
         choose(client, **options), client.get('/api/progress/rank')
-    assert len(calls) == 3
+    assert len(calls) == 4
 
 
 def test_the_pair_setting_was_changed_after_dedup(tmp_path, client, model):
@@ -243,7 +303,7 @@ def test_the_pair_setting_was_changed_after_dedup(tmp_path, client, model):
     face_photo(tmp_path / 'photos' / 'red.png', 'red')
     start(client, 'dedup', tmp_path / 'photos', pairs='raw')
     standard = start(client, 'rank', tmp_path / 'photos', pairs='jpg')
-    page = start(client, 'rank', tmp_path / 'photos', pairs='jpg', people_coverage=True)
+    page = start(client, 'rank', tmp_path / 'photos', pairs='jpg', people_coverage=2)
     assert page['coverage']['people'] == 1
     assert names(page) == names(standard)
     assert sorted(names(page)) == ['pair.jpg', 'red.png']
@@ -257,7 +317,7 @@ def test_photos_that_only_cull_left_out(tmp_path, client, model):
     face_photo(tmp_path / 'photos' / '2.png', 'red')
     for step in ('cull', 'dedup'):
         start(client, step, tmp_path / 'photos')
-    page = start(client, 'rank', tmp_path / 'photos', topn=5, people_coverage=True)
+    page = start(client, 'rank', tmp_path / 'photos', topn=5, people_coverage=2)
     assert '2.png' in names(page) and page['coverage']['covered'] == 1
 
 
@@ -287,7 +347,7 @@ def without_blue(folder):
 def test_the_selection_follows_at_once(without_blue, client, model, monkeypatch):
     folder = without_blue
     standard = up_to_rank(client, folder, topn=4)
-    page = start(client, 'rank', folder, topn=4, people_coverage=True)
+    page = start(client, 'rank', folder, topn=4, people_coverage=2)
     assert 'both.png' in set(names(page)) - set(names(standard))
     assert page['coverage']['people'] == 3
     monkeypatch.setattr(images, 'imread_bgr', None)
@@ -295,7 +355,7 @@ def test_the_selection_follows_at_once(without_blue, client, model, monkeypatch)
     changed = client.get('/api/progress/rank').json
     (yellow,) = client.get('/api/people').json['ignored']
     assert 'both.png' not in names(changed) and changed['coverage'] == {
-        'applied': True, 'people': 2, 'covered': 2, 'missing': [], 'ignored': [
+        'applied': True, 'people': 2, 'covered': 2, 'reached': 2, 'each': 2, 'missing': [], 'ignored': [
             {**{k: yellow[0][k] for k in ('name', 'path', 'thumb')}, 'reason': 'Ignored'}]}
     ignore(client, 'both.png', ignored=False)
     assert client.get('/api/progress/rank').json == page
@@ -304,13 +364,14 @@ def test_the_selection_follows_at_once(without_blue, client, model, monkeypatch)
     everyone = client.get('/api/progress/rank').json
     assert everyone['photos'] == standard['photos'] and len(everyone['coverage']['ignored']) == 3
     assert {**everyone['coverage'], 'ignored': []} == {
-        'applied': True, 'people': 0, 'covered': 0, 'missing': [], 'ignored': []}
+        'applied': True, 'people': 0, 'covered': 0, 'reached': 0, 'each': 2, 'missing': [],
+        'ignored': []}
 
 
 @pytest.mark.parametrize('top', [1, 4, 50])
 def test_the_same_selection_as_the_command_line_with_ignored_people(without_blue, client, model,
                                                                     capsys, top):
-    up_to_rank(client, without_blue, topn=top, people_coverage=True)
+    up_to_rank(client, without_blue, topn=top, people_coverage=2)
     ignore(client, 'both.png')
     page = client.get('/api/progress/rank').json
     capsys.readouterr()
@@ -321,16 +382,17 @@ def test_the_same_selection_as_the_command_line_with_ignored_people(without_blue
     assert names(page) == [p['name'] for p in chosen]
     assert document['people'] == {
         'found': 3, 'covered': page['coverage']['covered'],
-        'not_covered': len(page['coverage']['missing']), 'ignored': 1}
+        'not_covered': len(page['coverage']['missing']), 'ignored': 1,
+        'reached': page['coverage']['reached']}
     assert len(page['coverage']['ignored']) == 1
     # Rank also uses it when it runs again.
-    again = start(client, 'rank', without_blue, topn=top, people_coverage=True)
+    again = start(client, 'rank', without_blue, topn=top, people_coverage=2)
     assert again['photos'] == page['photos'] and again['coverage'] == page['coverage']
 
 
 def test_the_faces_of_those_who_are_missing(folder, client, model):
     """Their position is among the people who count."""
-    up_to_rank(client, folder, topn=6, people_coverage=True)
+    up_to_rank(client, folder, topn=6, people_coverage=2)
     ignore(client, *GREEN)
     answer = client.get('/api/people').json
     blue = next(f for person in answer['people'] for f in person
@@ -346,7 +408,7 @@ def test_rank_of_another_folder_is_not_affected(folder, client, model, tmp_path)
     """It has the same photos."""
     other = tmp_path / 'other'
     shutil.copytree(folder, other)
-    page = up_to_rank(client, other, topn=4, people_coverage=True)
+    page = up_to_rank(client, other, topn=4, people_coverage=2)
     start(client, 'people', folder)
     ignore(client, *GREEN)
     assert client.get('/api/progress/rank').json == page
@@ -358,7 +420,7 @@ def test_rank_of_another_folder_is_not_affected(folder, client, model, tmp_path)
 
 def test_the_selection_is_only_made_again_if_who_is_ignored_changed(folder, client, model,
                                                                     monkeypatch):
-    up_to_rank(client, folder, people_coverage=True)
+    up_to_rank(client, folder, people_coverage=2)
     calls, function = [], session.with_everyone
     monkeypatch.setattr(session, 'with_everyone', lambda *a: calls.append(a) or function(*a))
     for ignored, count in ((True, 1), (True, 1), (False, 2), (False, 2)):

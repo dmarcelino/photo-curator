@@ -508,13 +508,14 @@ def with_people(topn, settings, included=None, removed=None):
         return None
     if included is None:
         included, removed, _ = _decided_for_ranking()
-    made_from = (known, topn, settings.alike, known['left_out'], settings.weights, known['ignored'],
-                 frozenset(included), frozenset(removed))
+    made_from = (known, topn, settings.people_coverage, settings.alike, known['left_out'],
+                 settings.weights, known['ignored'], frozenset(included), frozenset(removed))
     last = s['covered']
     if last and last[0][0] is known and last[0][1:] == made_from[1:]:
         return last
     s['covered'] = result = (made_from, *with_everyone(
-        s['scores'], s['left_out'], made_from[4], topn, known['groups'], known['left_out'],
+        s['scores'], s['left_out'], settings.weights, topn, settings.people_coverage,
+        known['groups'], known['left_out'],
         {name: those for name, (_, those) in known['found'].items()}, known['sharpness'],
         settings.alike, known['ignored'], included, removed))
     return result
@@ -593,6 +594,7 @@ def who_appears(settings):
         return {'name': photo.name, 'path': str(photo.path),
                 'thumb': pictures._face_url(photo, face.number), 'reason': reason}
     return {'applied': True, 'people': result.people, 'covered': result.covered,
+            'reached': result.reached, 'each': result.each,
             'missing': [as_json(people[person], WHY_MISSING[reason])
                         for person, reason in sorted(result.missing.items())],
             'ignored': [as_json(person, 'Ignored') for person in ignored]}

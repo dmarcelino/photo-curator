@@ -44,7 +44,8 @@ def test_without_people_coverage_nothing_looks_for_faces(folder, command, model,
     monkeypatch.setattr(models, 'load', None)
     code, document, _ = command(folder, '--top', 3)
     assert code == 0 and document == before[1] and model.calls == 0
-    assert document['people'] is None and document['settings']['people_coverage'] is False
+    assert document['people'] is None and document['settings']['people_coverage'] == 0
+    assert command(folder, '--top', 3, '--people-coverage', 0) == before
     assert not any(p['detail'] for p in document['photos'])
     with open_store() as store:
         assert store._query("SELECT * FROM measurement WHERE step LIKE 'faces%'") == []
@@ -54,8 +55,9 @@ def test_everyone_appears(folder, command, model):
     _, standard, _ = command(folder, '--top', 4)
     code, document, err = command(folder, '--top', 4, '--people-coverage')
     assert code == 0 and document['people'] == {
-        'found': 3, 'covered': 2, 'not_covered': 1, 'ignored': 0}
-    assert 'People found: 3, covered: 2, not covered: 1.' in err
+        'found': 3, 'covered': 2, 'not_covered': 1, 'ignored': 0, 'reached': 1}
+    assert 'People found: 3, covered: 2, not covered: 1. ' in err
+    assert 'People who appear at least twice: 1.' in err
     chosen = selected(document)
     assert len(chosen) == 4 and 'both.png' in chosen
     assert sum(name.startswith('red') for name in chosen) >= 2
@@ -65,6 +67,39 @@ def test_everyone_appears(folder, command, model):
             assert p['detail'] in (('',) if in_standard else ('', decide.FOR_COVERAGE))
         else:
             assert (p['reason'] == 'made room') == in_standard
+
+
+def test_a_number(folder, command, model):
+    code, document, err = command(folder, '--top', 6, '--people-coverage', 3)
+    assert code == 0 and document['settings']['people_coverage'] == 3
+    assert document['people'] == {
+        'found': 3, 'covered': 2, 'not_covered': 1, 'ignored': 0, 'reached': 1}
+    assert {'red1.png', 'red2.png', 'red3.png', 'both.png'} <= set(selected(document))
+    assert 'People who appear at least 3 times: 1.' in err
+    # The saved record has the same numbers, and not who it is.
+    with open_store() as store:
+        ((settings, message),) = store._query('SELECT settings, message FROM run')
+    assert json.loads(settings)['people_coverage'] == 3
+    assert message == document['message'] and 'at least 3 times: 1.' in message
+
+    code, document, err = command(folder, '--top', 6, '--people-coverage', 1)
+    assert document['people']['reached'] == document['people']['covered'] == 2
+    assert 'at least' not in err
+
+
+def test_without_a_number_it_means_two(folder, command, model):
+    with_two = command(folder, '--top', 6, '--people-coverage', 2)
+    assert with_two[1]['settings']['people_coverage'] == 2
+    assert command(folder, '--top', 6, '--people-coverage') == with_two      # before --json
+    assert command(folder, '--people-coverage', '--top', 6) == with_two
+
+
+def test_the_folder_directly_after_the_option(folder, capsys, model):
+    with pytest.raises(SystemExit) as end:
+        cli.main(['run', '--people-coverage', str(folder)])
+    said = capsys.readouterr().err
+    assert end.value.code == 2 and model.calls == 0 and not data_folder().exists()
+    assert f'{folder} is not a whole number from 0 to 10' in said
 
 
 def test_a_second_run_measures_nothing(folder, command, model, monkeypatch):
@@ -80,12 +115,12 @@ def test_a_stopped_run_continues(folder, model, step, one_at_a_time):
         if (now, done) == (step, 2):
             raise Stopped
     with pytest.raises(Stopped):
-        process(folder, model, stop, people_coverage=True)
+        process(folder, model, stop, people_coverage=2)
     calls = model.calls
     assert calls == (2 if step == 'faces' else 9)
-    result = process(folder, model, people_coverage=True)
+    result = process(folder, model, people_coverage=2)
     assert model.calls == 9 and result.coverage.people == 3
-    assert process(folder, model, people_coverage=True) == result
+    assert process(folder, model, people_coverage=2) == result
 
 
 def test_nobody_in_the_photos(tmp_path, command, model):
@@ -95,7 +130,8 @@ def test_nobody_in_the_photos(tmp_path, command, model):
     code, document, err = command(tmp_path / 'photos', '--top', 2, '--people-coverage')
     assert code == 0 and 'No people were found.' in err
     assert document['photos'] == standard['photos']
-    assert document['people'] == {'found': 0, 'covered': 0, 'not_covered': 0, 'ignored': 0}
+    assert document['people'] == {'found': 0, 'covered': 0, 'not_covered': 0, 'ignored': 0,
+                                  'reached': 0}
 
 
 def test_how_alike(folder, command, monkeypatch, model):
@@ -120,7 +156,8 @@ def test_a_photo_that_was_marked_blurry(folder, command, model):
         store.set_mark(folder / 'both.png', 'blurry')
     _, document, _ = command(folder, '--people-coverage')
     assert 'both.png' not in selected(document)
-    assert document['people'] == {'found': 3, 'covered': 1, 'not_covered': 2, 'ignored': 0}
+    assert document['people'] == {'found': 3, 'covered': 1, 'not_covered': 2, 'ignored': 0,
+                                  'reached': 1}
 
 
 def test_a_photo_that_cannot_be_searched(folder, command, monkeypatch, model, one_at_a_time):
@@ -164,7 +201,7 @@ def test_no_photo_is_chosen_for_ignored_people(folder, command, model):
     ignore(folder, GREEN, BLUE)
     code, document, err = command(folder, '--top', 4, '--people-coverage')
     assert code == 0 and document['people'] == {
-        'found': 3, 'covered': 1, 'not_covered': 0, 'ignored': 2}
+        'found': 3, 'covered': 1, 'not_covered': 0, 'ignored': 2, 'reached': 1}
     assert 'People found: 3, covered: 1, not covered: 0, ignored: 2.' in err
     assert 'both.png' not in selected(document)
     ignore(folder, *RED[:2])                              # one face of red still counts
@@ -177,7 +214,8 @@ def test_everyone_is_ignored(folder, command, model):
     ignore(folder, GREEN, BLUE, *RED)
     code, document, err = command(folder, '--top', 4, '--people-coverage')
     assert code == 0 and document['photos'] == standard['photos']
-    assert document['people'] == {'found': 3, 'covered': 0, 'not_covered': 0, 'ignored': 3}
+    assert document['people'] == {'found': 3, 'covered': 0, 'not_covered': 0, 'ignored': 3,
+                                  'reached': 0}
     assert 'People found: 3, all of them ignored.' in err and 'No people' not in err
 
 
@@ -235,8 +273,9 @@ def test_the_results_do_not_say_who_is_in_a_photo(tmp_path, command, monkeypatch
 
     numbers, *same = chosen_for('someone', 'someone')
     other_numbers, *different = chosen_for('someone', 'someone else')
-    assert numbers == {'found': 1, 'covered': 1, 'not_covered': 0, 'ignored': 0}
-    assert other_numbers == {'found': 2, 'covered': 2, 'not_covered': 0, 'ignored': 0}
+    assert numbers == {'found': 1, 'covered': 1, 'not_covered': 0, 'ignored': 0, 'reached': 1}
+    assert other_numbers == {'found': 2, 'covered': 2, 'not_covered': 0, 'ignored': 0,
+                             'reached': 0}
     assert same == different
     details = {p['name']: p['detail'] for p in same[0]['photos'] if p['detail']}
     assert details == dict.fromkeys(worst, decide.FOR_COVERAGE)

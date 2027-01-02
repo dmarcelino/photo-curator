@@ -102,9 +102,10 @@ names for the faces, compares only faces of the same photo folder, and never
 writes face data into exports or results.
 
 With People Coverage, the result of a command line run and its saved record have
-the numbers of people who were found, covered and ignored, and say which photos
-were chosen so that everyone appears. They don't say which photos show the same
-person, or someone you ignore.
+the numbers of people who were found, covered, not covered and ignored, and of
+those who appear at least as often as you chose. They say which photos were chosen
+so that everyone appears, but not which photos show the same person, who appears
+less often, or which ones show someone you ignore.
 
 To delete all of it, select **Delete face data…** in People, and confirm. This
 works in every package. It deletes the face data of all photo folders, also where

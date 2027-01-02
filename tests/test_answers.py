@@ -63,7 +63,7 @@ options: object
 options.adaptive: bool
 options.alike: number
 options.pairs: text
-options.people_coverage: bool
+options.people_coverage: number
 options.rescue: bool
 options.similarity: number
 options.strictness: number
@@ -105,12 +105,14 @@ without_dedup: text
 coverage: null or object
 coverage.applied: bool
 coverage.covered: number, not always
+coverage.each: number, not always
 coverage.ignored: list, not always
 coverage.ignored[]: object
 coverage.message: text, not always
 coverage.missing: list, not always
 coverage.missing[]: object
 coverage.people: number, not always
+coverage.reached: number, not always
 
 photos: list
 photos[]: object
@@ -509,13 +511,13 @@ def test_the_fields_of_every_answer(folder, tmp_path, client, monkeypatch, one_a
             return read(path, *options)
         patch.setattr(images, 'imread_bgr', then_stop)
         assert start(client, 'rank', folder)['outcome'] == 'stopped'
-    choose(client, people_coverage=True)
+    choose(client, people_coverage=2)
     look()
     # Included while all dates count. God Mode then leaves it out: it has no date.
     tell_the_selection('/api/decision', path=str(folder / 'undated.png'), choice='included')
 
     # God Mode, with a range of dates, and People.
-    options = {'people_coverage': True, 'suggest_crops': True, 'suggest_brighter': True,
+    options = {'people_coverage': 2, 'suggest_crops': True, 'suggest_brighter': True,
                'topn': 5}
     start(client, 'cull', folder, start='2024-06-01', end='2024-06-01')
     for step in ('dedup', 'rank', 'finish', 'people'):

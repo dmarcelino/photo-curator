@@ -24,7 +24,7 @@ Each links to the archived design with the reasons. Those designs are history: w
 - Only `faces.py` and `bodies.py` know how to use a model. The rest works with their entries. [find-people] That design names only `faces.py`; `bodies.py` came with [suggest-crops].
 - Every model file is checked against a fixed checksum whenever it is loaded. [find-people] The small ones are part of the app, and only the one that tells faces apart is downloaded, on request: from the page or with `models install people`. [include-small-models] Before, all of them had to be installed, and only with a command: those for faces in [find-people], and a separate pack in [suggest-crops].
 - People have no lasting identity. The user ignores faces, and a person is ignored only if all their faces are. [find-people], [ignore-people]
-- People Coverage is an option of the selection. It can miss someone who would have fitted in, so the app says "not covered" and never that it is impossible. [people-coverage]
+- People Coverage is an option of the selection. It can miss someone who would have fitted in, so the app says "not covered" and never that it is impossible. [people-coverage] How many photos of each person it aims for is a number with fixed limits, and 0 is off. [photos-per-person] This replaced the switch (decision 1) and the stop at two appearances (decision 4) in [people-coverage].
 
 **Rank and Finish**
 - Both show one ranking, and a search for improvements belongs to the ranking it was started with. [add-finish-step]
@@ -49,7 +49,7 @@ Each links to the archived design with the reasons. Those designs are history: w
 ## Terms
 
 - **Alike**: how similar faces must be, on average, to count as one person. Not Dedup's `similarity`, which is about photos.
-- **Coverage**: People Coverage, the optional selection that tries to show everyone who was recognised and is not ignored.
+- **Coverage**: People Coverage, the optional selection that tries to show everyone who was recognised and is not ignored, in as many photos as the user chose (`each`). Someone is covered with one photo, and `reached` counts those who appear at least `each` times. Similar photos are one appearance.
 - **Entry**: one or more models that belong together, with an id, a version and their files. `CURRENT` in `faces.py` and `bodies.py` is the one in use.
 - **Finder**: the entry `FINDER` in `faces.py`, which finds faces but can't tell them apart. The search for improvements uses it.
 - **Group**: photos that show the same shot, as found by Dedup. The sharpest one stands for the group, or the included ones in its place (`standing()`). In `people.py`, a group is the faces of one person.
@@ -151,6 +151,7 @@ On the page, each step is a request and a thread, and in God Mode the script sta
 [page-follows-the-app]: openspec/changes/archive/2027-01-01-page-follows-the-app/design.md
 [parallel-analysis]: openspec/changes/archive/2026-12-28-parallel-analysis/design.md
 [people-coverage]: openspec/changes/archive/2026-12-28-people-coverage/design.md
+[photos-per-person]: openspec/changes/photos-per-person/design.md
 [read-only-originals]: openspec/changes/archive/2026-12-27-read-only-originals-and-export-profiles/design.md
 [results-record-settings]: openspec/changes/archive/2027-01-01-results-record-their-settings/design.md
 [shared-analysis-core]: openspec/changes/archive/2026-12-28-shared-analysis-core/design.md

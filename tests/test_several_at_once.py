@@ -292,7 +292,7 @@ def everything(samples, place, monkeypatch, model, count):
             (folder / 'gone.jpg').unlink()
         progress.append((step, done, total, photo.name))
     with open_store() as store:
-        result = run(store, folder, Settings(top=6, people_coverage=True), watch, model)
+        result = run(store, folder, Settings(top=6, people_coverage=2), watch, model)
         rows = store._query('SELECT identity, step, version, "values" FROM measurement '
                             'ORDER BY identity, step')
         photos = store._query('SELECT name, identity FROM photo ORDER BY name')

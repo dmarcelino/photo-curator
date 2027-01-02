@@ -35,6 +35,9 @@ STEPS = {'dates': 'Reading when the photos were taken', 'cull': 'Culling',
          'lightness': 'Checking how light the faces are', 'bodies': 'Looking for whole bodies',
          'export': 'Exporting'}
 
+# What --people-coverage means without a number: what it did when it took none.
+EACH_WITHOUT_NUMBER = 2
+
 CONTINUES = 'Everything that was measured is saved: run the same command again to continue.'
 
 
@@ -149,9 +152,15 @@ def _parser():
                    help='how much a score counts, from {} to {}; repeat it for more than one '
                         '(default: {})'.format(*limits_of('weights'), ' '.join(
                             f'{k}={v}' for k, v in default.weights.items())))
-    p.add_argument('--people-coverage', action='store_true',
-                   help='select photos so that everyone who is recognised appears, except the '
-                        'people you ignored on the page; needs people recognition (see: models)')
+    p.add_argument('--people-coverage', type=_number(int, limits_of('people_coverage')),
+                   nargs='?', const=EACH_WITHOUT_NUMBER, default=default.people_coverage,
+                   metavar='N',
+                   help='select photos so that everyone who is recognised appears, in N photos '
+                        'if possible, except the people you ignored on the page; N is from {} to '
+                        '{}, 0 is off, and without N it is {} (default: %(default)s); put PHOTOS '
+                        'before this option, or it is read as N; needs people recognition '
+                        '(see: models)'.format(*limits_of('people_coverage'),
+                                               EACH_WITHOUT_NUMBER))
     p.add_argument('--alike', type=_number(float, limits_of('alike')), metavar='X',
                    help='with --people-coverage: how alike two faces must be to be the same '
                         'person, from {} to {} (default: {})'.format(
@@ -270,7 +279,8 @@ def _missing_support(folder):
 
 def _refusal(args):
     if args.alike is not None and not args.people_coverage:
-        return '--alike has no effect alone. Add --people-coverage, or leave it out.'
+        return ('--alike has no effect alone. Add --people-coverage, with 1 or more if you give a '
+                'number, or leave --alike out.')
     if args.start and args.end and args.start > args.end:
         return (f'The start, {args.start.replace("T", " ")}, is after the end, '
                 f'{args.end.replace("T", " ")}.')
@@ -442,7 +452,7 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         ignored = result.coverage.ignored
         found = covered + missing + ignored
         document['people'] = {'found': found, 'covered': covered, 'not_covered': missing,
-                              'ignored': ignored}
+                              'ignored': ignored, 'reached': result.coverage.reached}
         if not found:
             message += ' No people were found.'
         elif found == ignored:
@@ -450,6 +460,10 @@ def _process(store, settings, document, interrupt, progress, loaded, warn):
         else:
             message += (f' People found: {found}, covered: {covered}, not covered: {missing}'
                         + (f', ignored: {ignored}.' if ignored else '.'))
+            each = settings.people_coverage
+            if each > 1:
+                message += (f' People who appear at least {"twice" if each == 2 else f"{each} times"}'
+                            f': {result.coverage.reached}.')
     # What the user decided on the page, so that nobody wonders about the selection.
     chosen = {d.name for d in result.decisions if d.rank}
     included = [name for name, choice in result.decided.items() if choice == INCLUDED]

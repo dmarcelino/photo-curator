@@ -855,6 +855,59 @@ def test_a_file_type_that_the_photos_do_not_have(started):
         window.shows_photos()
 
 
+def test_photos_of_each_person(started):
+    with started() as app:
+        window, other = app.open_window(), app.open_window()
+        page, slider, number = window.page, '#peopleCoverage', '#coverageVal'
+
+        def choose(n):
+            with page.expect_response('**/api/weights'):
+                page.fill(slider, str(n))
+            page.evaluate('selecting')       # until the page has used the answer
+            expect(page.locator(number)).to_have_text(str(n) if n else 'off')
+
+        window.open_step('rank')
+        window.set_top(6)
+        expect(page.locator(slider)).to_have_value('0')
+        expect(page.locator(number)).to_have_text('off')
+        choose(1)
+        window.open_step('cull')             # so that Finish has nothing to look for
+        window.run_god_mode()
+        window.open_step('rank')
+        window.shows_photos()
+        once = window.names()
+        # One person is blurred in their only photo.
+        expect(page.locator('#appear p').first).to_have_text('👥 6 of 7 people appear. Not covered:')
+
+        choose(2)
+        twice = window.names()
+        assert set(twice) != set(once) and len(twice) == len(once) == 6
+        expect(page.locator('#appear')).to_contain_text(
+            '6 of 7 people appear, 3 of them at least twice.')
+        choose(3)
+        expect(page.locator('#appear')).to_contain_text(
+            '6 of 7 people appear, none of them at least 3 times.')
+        assert app.options()['people_coverage'] == 3
+        choose(0)
+        standard = window.names()
+        assert set(standard) != set(once)
+        expect(page.locator('#appear')).to_be_hidden()
+        assert app.options()['people_coverage'] == 0
+
+        # Another window shows the number once it gets an answer, and so does a reload.
+        choose(2)
+        assert window.names() == twice
+        other.open_step('rank')
+        other.set_top(6)
+        expect(other.page.locator(slider)).to_have_value('2')
+        expect(other.page.locator(number)).to_have_text('2')
+        window.reload('/api/ranges')
+        window.open_step('rank')
+        expect(page.locator(slider)).to_have_value('2')
+        expect(page.locator(number)).to_have_text('2')
+        expect(page.locator('#gallery .photo-name')).to_have_text(twice)
+
+
 def test_people_follow_what_another_window_changed(started):
     with started() as app:
         window = app.open_window()

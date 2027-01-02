@@ -51,7 +51,7 @@ def rank_starts_after(app, monkeypatch):
 
 @pytest.fixture
 def ranked(folder, client):
-    answer = god_mode(client, folder, people_coverage=True, suggest_crops=True)
+    answer = god_mode(client, folder, people_coverage=2, suggest_crops=True)
     accept_crop(client, folder, 'far1.png')
     return answer
 

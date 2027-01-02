@@ -37,7 +37,7 @@ class Settings:
     top: int = 50
     profile: str = 'whatsapp-hd'
     original_names: bool = False     # an export keeps the photos' names, without the rank
-    people_coverage: bool = False
+    people_coverage: int = 0         # in how many photos everyone should appear; 0 is off
     alike: float = faces.CURRENT.alike      # two faces, to be the same person
     suggest_crops: bool = False
     suggest_brighter: bool = False
@@ -75,7 +75,7 @@ SETTINGS = {setting.name: setting for setting in (
     Setting('pairs', 'RAW+JPG pairs', 'choice', choices=('both', 'raw', 'jpg')),
     Setting('weights', 'The weights', 'weights', (0, 50)),
     Setting('top', 'TOP N', 'whole', (1, 500), asked_as='topn'),
-    Setting('people_coverage', 'People Coverage', 'switch'),
+    Setting('people_coverage', 'People Coverage', 'whole', (0, 10)),
     Setting('alike', 'How alike', 'number'),        # its limits belong to the model
     Setting('suggest_crops', 'Suggest crops', 'switch'),
     Setting('suggest_brighter', 'Suggest brighter faces', 'switch'))}
@@ -426,8 +426,8 @@ class Analysis:
         return PhotoScoreV3(name, str(self.photos[name].path), **values)
 
 
-def with_everyone(scores, others, weights, top, groups, left_out, found, sharpness, alike,
-                  ignored, included=(), removed=()):
+def with_everyone(scores, others, weights, top, each, groups, left_out, found, sharpness,
+                  alike, ignored, included=(), removed=()):
     """The selection with People Coverage, for the page and the command line: its Coverage,
     the people that this is about, and separately those whom the user ignores. For the
     arguments, see choose(); `found` is {name: its faces}, and `ignored` {name: the numbers
@@ -436,8 +436,9 @@ def with_everyone(scores, others, weights, top, groups, left_out, found, sharpne
     people, _, _ = everyone(found, alike, faces.CURRENT.smallest)
     people, not_counted = without_ignored(people, ignored)
     result = choose([s for s in scores if s.filename not in removed],
-                    others + [s for s in scores if s.filename in removed], weights, top, 2, groups,
-                    set(left_out).union(removed), people, sharpness, faces.SHARP_ENOUGH, included)
+                    others + [s for s in scores if s.filename in removed], weights, top, each,
+                    groups, set(left_out).union(removed), people, sharpness, faces.SHARP_ENOUGH,
+                    included)
     return replace(result, ignored=len(not_counted)), people, not_counted
 
 
@@ -536,7 +537,8 @@ def run(store, folder, settings, watch, model=None, loaded=()):
         found, sharpness = {}, {}
         analysis.people(faces.CURRENT, model, found, step('faces'))
         analysis.face_sharpness(faces.CURRENT, found, sharpness, step('sharpness'))
-        covered, *_ = with_everyone(scores, others, settings.weights, settings.top, groups,
+        covered, *_ = with_everyone(scores, others, settings.weights, settings.top,
+                                    settings.people_coverage, groups,
                                     analysis.left_out(sharp_enough, included=included), found,
                                     sharpness, settings.alike,
                                     analysis.ignored_faces(faces.CURRENT), included, removed)

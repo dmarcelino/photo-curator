@@ -91,7 +91,7 @@ def test_people_coverage_changes_nothing_and_exports_no_faces(folder, output, cu
         app.state['rank']['cancel'] = len(seen) == 2
         return [face]
     cull(folder), dedup(folder)
-    steps._put_options({'people_coverage': True})
+    steps._put_options({'people_coverage': 2})
     for expected, applied in (('Stopped', False), ('Done', True)):
         rank(folder, model=find)
         page = client.get('/api/progress/rank').json
@@ -114,7 +114,7 @@ def test_ignoring_people_changes_nothing_and_exports_no_faces(folder, output, cu
     before = snapshot(folder)
     those = [a_face('someone', (0.1, 0.1, 0.3, 0.8)), a_face('stranger', (0.6, 0.1, 0.3, 0.8))]
     cull(folder), dedup(folder)
-    steps._put_options({'people_coverage': True})
+    steps._put_options({'people_coverage': 2})
     run_here('people', folder, app.state['settings'], faces.CURRENT, lambda bgr: those)
     ignored = client.get('/api/people').json['people'][1]
     assert client.post('/api/people/ignore', json={
