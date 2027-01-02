@@ -26,7 +26,7 @@ The app SHALL measure and score every readable photo in the date range, also whe
 - **THEN** the photo is not measured and has no score
 
 ### Requirement: Standard selection
-The standard selection SHALL contain the TOP N photos by weighted score, without blurry photos, with only the best photo of each group of similar photos, and only of the chosen file type and RAW+JPG setting.
+The standard selection SHALL contain the TOP N photos by weighted score, without blurry photos, with only the best photo of each group of similar photos, and only of the chosen file type and RAW+JPG setting. A photo that the user included SHALL be in it also if it is blurry, and SHALL stand for its group in place of the best photo. A photo that the user removed SHALL NOT be in it. Included photos SHALL take their places first, and the selection SHALL be ordered by score.
 
 #### Scenario: Same result as before
 - **WHEN** a folder is culled, deduped and ranked with the default settings
@@ -44,6 +44,18 @@ The standard selection SHALL contain the TOP N photos by weighted score, without
 - **WHEN** every photo in the folder is blurry
 - **THEN** the selection is empty and the app says that there are no photos to rank
 
+#### Scenario: Included photos count inside TOP N
+- **WHEN** TOP N is 50, and the user included 5 photos whose scores are too low for it
+- **THEN** the selection has those 5 and the 45 best other photos, ordered by score
+
+#### Scenario: More included photos than TOP N
+- **WHEN** TOP N is 2, and the user included 3 photos that can be selected
+- **THEN** the selection has these 3 and no others, and the app says that it is larger than TOP N because of them
+
+#### Scenario: Removed photo
+- **WHEN** the user removed the photo with the best score
+- **THEN** it is not in the selection, and the next photo by score is
+
 ### Requirement: Selected photos come first
 Rank SHALL score the photos that can be in the standard selection before the photos that are left out.
 
@@ -52,7 +64,7 @@ Rank SHALL score the photos that can be in the standard selection before the pho
 - **THEN** the TOP N is the same as after a complete run
 
 ### Requirement: Reasons
-For every photo in the folder, the result of a command line run SHALL say whether it was selected and why.
+For every photo in the folder, the result of a command line run SHALL say whether it was selected and why, and whether the user included or removed it.
 
 #### Scenario: Photos that are left out
 - **WHEN** a run leaves out a blurry photo, a similar photo, a photo of another file type and a photo that scored too low
@@ -73,6 +85,18 @@ For every photo in the folder, the result of a command line run SHALL say whethe
 #### Scenario: Outside the dates
 - **WHEN** a run with a date range skips a photo that was taken at another time, and one without a date
 - **THEN** the reason of both is that they are outside the dates, and the result says which one has no date
+
+#### Scenario: Removed by the user
+- **WHEN** a run leaves out a photo that the user removed on the page
+- **THEN** its reason is that it was removed
+
+#### Scenario: Included by the user
+- **WHEN** a run selects a photo that the user included
+- **THEN** the result says that the user included it, and the other photos of its group name it as the photo that represents them
+
+#### Scenario: Included, but not selected
+- **WHEN** an included photo is not of the chosen file type
+- **THEN** its reason is the file type, and the result still says that the user included it
 
 ### Requirement: Saved measurements are reused
 The app SHALL save what it measured and reuse it for as long as the photo's content and the way of measuring are the same, also with other settings, after a restart, and between the page and the command line.

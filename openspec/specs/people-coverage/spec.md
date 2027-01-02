@@ -122,7 +122,7 @@ If someone who appears in several photos has no face that is sharp enough, the s
 - **THEN** no place is used for them, and they are listed as not covered
 
 ### Requirement: The user's decisions win
-People Coverage SHALL NOT choose a photo that the user marked blurry by hand, removed from the selection, or left out with the file type or RAW+JPG setting. If the user removes a photo in Finish, it SHALL NOT choose another one instead.
+People Coverage SHALL NOT choose a photo that the user marked blurry by hand, removed from the selection, or left out with the file type or RAW+JPG setting. If the user removes a photo in Finish, it SHALL NOT choose another one instead. It SHALL keep every photo that the user included and that can be in the standard selection, and SHALL NOT exchange one for another photo. A photo that the user included SHALL count as one that can be chosen also if it is marked blurry by hand.
 
 #### Scenario: Removed photo
 - **WHEN** the user removes a photo in Rank that was chosen for someone
@@ -135,6 +135,14 @@ People Coverage SHALL NOT choose a photo that the user marked blurry by hand, re
 #### Scenario: Marked blurry
 - **WHEN** the only photo of a person was marked blurry by hand
 - **THEN** it is not in the selection, and the person is listed as not covered
+
+#### Scenario: Included photo that shows someone
+- **WHEN** the user included a photo that shows a person well enough
+- **THEN** that person counts as covered by it, and no other photo is chosen only for them
+
+#### Scenario: Included photo of a group
+- **WHEN** an included photo and a photo that shows more people are similar
+- **THEN** the included photo stays in the selection
 
 ### Requirement: Ignored people get no places
 People Coverage SHALL make the selection as if people whom the user ignored had not been recognised. It SHALL NOT exclude photos because they show ignored people.
@@ -160,7 +168,7 @@ People Coverage SHALL make the selection as if people whom the user ignored had 
 - **THEN** the selection is the standard selection, and the app says that everyone is ignored, not that no people were found, and the page shows their faces
 
 ### Requirement: Filling the other places
-The places that are not needed for coverage SHALL be filled by score with photos that can be in the standard selection. Among those, photos of people who appear less often than average SHALL be preferred slightly, and photos of people who appear more often SHALL be put back slightly. Photos without people SHALL keep their score.
+The places that are needed neither for the photos that the user included nor for coverage SHALL be filled by score with photos that can be in the standard selection. Among those, photos of people who appear less often than average SHALL be preferred slightly, and photos of people who appear more often SHALL be put back slightly. Photos without people SHALL keep their score.
 
 #### Scenario: Nearly equal scores
 - **WHEN** two photos have nearly the same score, and one shows someone who appears seldom and the other someone who appears often
@@ -170,8 +178,12 @@ The places that are not needed for coverage SHALL be filled by score with photos
 - **WHEN** a photo of someone who appears often has a much better score
 - **THEN** it is chosen
 
+#### Scenario: Included photos first
+- **WHEN** TOP N is 3, one photo is included, and two people each need a photo
+- **THEN** the selection has the included photo and one photo for each person, and no place is filled by score
+
 ### Requirement: Size, order and repeatability
-The selection SHALL never have more than N photos. It SHALL be ordered by score, like the standard selection. The same photos, marks and settings SHALL always give the same selection.
+The selection SHALL never have more than N photos, unless the user included more than N photos that can be selected: then it SHALL have all of those and no others. It SHALL be ordered by score, like the standard selection. The same photos, marks, decisions and settings SHALL always give the same selection.
 
 #### Scenario: Too few places
 - **WHEN** N places are not enough to show everyone
@@ -180,6 +192,10 @@ The selection SHALL never have more than N photos. It SHALL be ordered by score,
 #### Scenario: Export
 - **WHEN** the user exports the selection
 - **THEN** the export has the photos that the page shows, in the same order
+
+#### Scenario: More included photos than places
+- **WHEN** TOP N is 2, the user included 3 photos that can be selected, and someone is in none of them
+- **THEN** the selection has these 3 photos, and that person is listed as not covered, because no place is left
 
 ### Requirement: Showing what is covered
 The page SHALL say how many people are covered, mark the photos that were chosen for coverage, and show a face of each person who is not covered, with the reason. Selecting such a face SHALL open its photo. If people are ignored, the page SHALL say how many and show a face of each, labelled as ignored, and SHALL NOT count them as covered or not covered.

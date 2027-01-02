@@ -143,7 +143,7 @@ On the page, each step is a request and a thread, and in God Mode the script sta
 [find-people]: openspec/changes/archive/2026-12-28-find-people/design.md
 [finish-suggestion-filters]: openspec/changes/archive/2026-12-30-finish-suggestion-filters/design.md
 [ignore-people]: openspec/changes/archive/2026-12-29-ignore-people/design.md
-[include-and-remember-removals]: openspec/changes/include-and-remember-removals/design.md
+[include-and-remember-removals]: openspec/changes/archive/2027-01-02-include-and-remember-removals/design.md
 [include-small-models]: openspec/changes/archive/2026-12-30-include-small-models/design.md
 [keep-settings]: openspec/changes/archive/2026-12-31-keep-settings-across-tabs-and-god-mode/design.md
 [one-definition]: openspec/changes/archive/2027-01-01-one-definition-of-a-setting/design.md
