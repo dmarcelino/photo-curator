@@ -22,7 +22,7 @@ The command `run` SHALL cull, dedup and rank a photo folder and select the TOP N
 - **THEN** the WhatsApp HD profile is used
 
 ### Requirement: Same settings and results as the page
-The command `run` SHALL offer the page's settings for the date range, strictness, adaptive thresholds, quality rescue, similarity, file type, RAW+JPG pairs, weights, TOP N and export profile, with the same defaults and the same limits, and SHALL apply the tiers that the user set by hand.
+The command `run` SHALL offer the page's settings for the date range, strictness, adaptive thresholds, quality rescue, similarity, file type, RAW+JPG pairs, weights, TOP N, export profile and original file names, with the same defaults and the same limits, and SHALL apply the tiers that the user set by hand and the photos that the user included or removed on the page.
 
 #### Scenario: Default settings
 - **WHEN** the same folder is processed with God Mode and with `run`, both with default settings
@@ -36,6 +36,10 @@ The command `run` SHALL offer the page's settings for the date range, strictness
 - **WHEN** a value for strictness, similarity, a weight, TOP N, the file type or the RAW+JPG pairs is one that the page's controls can't be set to
 - **THEN** `run` refuses it with exit code 2, before it opens any photo
 - **AND** the page's server refuses the same value in a request
+
+#### Scenario: Included and removed photos
+- **WHEN** the user included one photo and removed another on the page, and then uses `run` on that folder
+- **THEN** `run` selects the photos that God Mode selects, with the included photo and without the removed one
 
 ### Requirement: Refusals before the work starts
 The command `run` SHALL check its options, the photo folder and the output folder before it measures any photo. With People Coverage, it SHALL also check that people recognition can be used.
@@ -154,7 +158,7 @@ The command `models remove people` SHALL delete the installed model files, all s
 - **THEN** the command says so and ends with 0
 
 ### Requirement: Run with People Coverage
-The command `run` SHALL offer People Coverage and how alike two faces must be, with the same limits and defaults as the page, and SHALL ignore the people whom the user ignored on the page. The result SHALL say how many people were found, how many are covered, how many are not, and how many are ignored.
+The command `run` SHALL offer People Coverage, with the number of photos of each person, and how alike two faces must be, with the same limits and defaults as the page, and SHALL ignore the people whom the user ignored on the page. The result SHALL say how many people were found, how many are covered, how many are not, and how many are ignored, and with a number of 2 or more how many appear at least that often.
 
 #### Scenario: Someone is not covered
 - **WHEN** a run with People Coverage finishes and two people are not covered
@@ -165,12 +169,24 @@ The command `run` SHALL offer People Coverage and how alike two faces must be, w
 - **THEN** both select the same photos in the same order
 
 #### Scenario: How alike without People Coverage
-- **WHEN** the user sets how alike faces must be, but doesn't switch People Coverage on
+- **WHEN** the user sets how alike faces must be, but doesn't switch People Coverage on, or sets it to 0
 - **THEN** the command stops at once, explains that the option has no effect alone, and the exit code is 2
 
 #### Scenario: People ignored on the page
 - **WHEN** the user ignored three of 15 people on the page and then uses `run` with People Coverage on that folder with the same settings
 - **THEN** no photo is chosen for these three, and the result says that 15 people were found and three are ignored
+
+#### Scenario: A number
+- **WHEN** the user runs the command with `--people-coverage 3`, and 9 of 12 people appear at least 3 times
+- **THEN** the selection is the one of the page with 3, and the message and the JSON document say that it is so for 9 people
+
+#### Scenario: Without a number
+- **WHEN** the option is the last one, or another option follows it
+- **THEN** it means 2
+
+#### Scenario: The folder directly after the option
+- **WHEN** the user runs `run --people-coverage PHOTOS`
+- **THEN** the command stops with exit code 2 before it measures anything, and says that `PHOTOS` is not a whole number from 0 to 10
 
 ### Requirement: Crops in run
 The command `run` SHALL apply the crops that the user accepted on the page when it exports. With the option for suggestions, it SHALL also say which selected photos have a suggestion that was not accepted. It SHALL NOT accept a suggestion.
@@ -296,3 +312,29 @@ The command `run` SHALL refuse a date that it can't understand and a start after
 #### Scenario: Nothing in the range
 - **WHEN** no photo in the folder was taken in the range
 - **THEN** the message says so, no photo is measured, and the exit code is 1
+
+### Requirement: Run says what the user decided
+The message of `run` SHALL say how many of the selected photos the user included, how many photos the user removed, and how many included photos could not be selected, each only if there are any. The result SHALL say for every photo whether the user included or removed it.
+
+#### Scenario: Decisions in the message
+- **WHEN** a run selects two photos that the user included and leaves out one that the user removed
+- **THEN** its message says that two photos were included and one was removed by the user
+
+#### Scenario: No decisions
+- **WHEN** the user decided nothing about the photos of the folder
+- **THEN** the message says nothing about included or removed photos
+
+#### Scenario: Included photo of another file type
+- **WHEN** an included photo is not of the file type that the run asks for
+- **THEN** the message says that one included photo could not be selected
+
+### Requirement: Original file names in run
+The command `run` SHALL have the option `--original-names`, which exports the photos under their original file names, as the switch in Finish does. Without `--output`, it SHALL change nothing.
+
+#### Scenario: Exported with original names
+- **WHEN** `run` exports with `--original-names`
+- **THEN** no exported file name starts with the rank, and the record of the run says that the option was on
+
+#### Scenario: Same name twice
+- **WHEN** two selected photos would get the same name
+- **THEN** the second one gets a number after its name, and the list "Good to know" says so

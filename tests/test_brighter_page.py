@@ -90,7 +90,7 @@ def test_the_same_selection_and_text_without_it(folder, client):
 
 
 def test_both_kinds_at_once(folder, client, model, body_model):
-    answer = god_mode(client, folder, suggest_crops=True, people_coverage=True)
+    answer = god_mode(client, folder, suggest_crops=True, people_coverage=2)
     assert 'looked for brighter versions and crops in 4 photos' in answer['status']
     assert marks(answer) == BOTH and set(crop_marks(answer)) == {'both.png', 'far.png'}
     assert model.calls == 4
@@ -207,7 +207,7 @@ def test_only_the_models_that_are_needed(folder, client, monkeypatch):
 def test_the_same_suggestions_without_people_recognition(folder, client, monkeypatch):
     def numbers():
         return dict(app.state['rank']['search']['brighter'])
-    god_mode(client, folder, people_coverage=True)
+    god_mode(client, folder, people_coverage=2)
     with_people = numbers()
     with open_store() as db:
         db.delete_measurements(''), restart()
@@ -218,7 +218,7 @@ def test_the_same_suggestions_without_people_recognition(folder, client, monkeyp
             raise models.ModelError('it is not installed')
         return load(entry)
     monkeypatch.setattr(models, 'load', without_people)
-    god_mode(client, folder, people_coverage=False)
+    god_mode(client, folder, people_coverage=0)
     assert numbers() == with_people and set(with_people) == set(BOTH)
 
 

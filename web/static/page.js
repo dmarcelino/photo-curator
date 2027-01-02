@@ -219,8 +219,9 @@ function settingsHTML(step){
     <div class="panel-box" id="weightPanel"></div>
     <button class="btn-ghost" id="resetWeights" style="margin-top:8px">↺ Recommended defaults</button>
     <div class="wgroup" style="margin-top:10px"><label>Keep TOP N</label><input type="number" id="topn" ${limits('topn')} autocomplete="off"></div>
-    <label class="check"><input type="checkbox" id="peopleCoverage" aria-describedby="coverageHelp" autocomplete="off"> People Coverage: show everyone</label>
-    <div class="slider-value" id="coverageHelp" style="margin-top:4px">Selects photos so that everyone who is recognised appears, twice if possible. You can ignore people in the People tab. Run Dedup first, so that similar photos count once. Needs people recognition.</div>
+    <div class="wgroup" style="margin-top:10px"><label for="peopleCoverage">Photos of each person <b id="coverageVal"></b></label>
+      <input type="range" id="peopleCoverage" ${limits('people_coverage')} step="1" aria-describedby="coverageHelp" autocomplete="off">
+      <div class="slider-value" id="coverageHelp">People Coverage: selects photos so that everyone who is recognised appears, in this many photos if possible. You can ignore people in the People tab. Run Dedup first, so that similar photos count once. Needs people recognition.</div></div>
     <div class="notice" id="coverageProblem"></div>`;
 }
 function renderWeights(){
@@ -306,7 +307,7 @@ function showChanged(names){
   if(has('type')&&currentStep==='cull'){setupFilterBar();if(photos.length)renderCullStep(photos);}
   // Also if the page has asked for the people but not shown them yet.
   if(has('alike')&&currentStep==='people'&&(peopleShown||folder&&folder===peopleFolder))loadPeople();
-  if(has('people_coverage')&&currentStep==='rank'){document.getElementById('coverageProblem').innerHTML='';checkCoverage();}
+  if(currentStep==='rank')coverageSwitched();
   if(has('suggest_crops','suggest_brighter')&&currentStep==='finish'){
     ['crops','brighter'].forEach(kind=>{document.getElementById(kind+'Problem').innerHTML='';});
     showStartBtn();checkSuggestions();}
@@ -412,6 +413,21 @@ function stopInstall(b){
 }
 /* Without what People Coverage needs, offer to install it. Resolves as checkInstall() does. */
 async function checkCoverage(){return peopleCoverage?checkInstall():false;}
+/* The box for that depends on whether People Coverage is on, and not on the number. `coverageWasOn`
+   is what the box in Rank was made for, so that it stays while the slider only changes the number. */
+let coverageWasOn=false;
+function coverageSwitched(){
+  if(!!peopleCoverage===coverageWasOn)return;
+  coverageWasOn=!!peopleCoverage;
+  document.getElementById('coverageProblem').innerHTML='';
+  checkCoverage();
+}
+/* The number of People Coverage at its slider. */
+function sayCoverage(){
+  const control=document.getElementById('peopleCoverage');if(!control)return;
+  const text=peopleCoverage?String(peopleCoverage):'off';
+  document.getElementById('coverageVal').textContent=text;control.setAttribute('aria-valuetext',text);
+}
 /* What suggestions need is part of the app, so it is only missing if that is damaged. Each
    switch says why it can't be used. Resolves to whether one that is on can't, or to null without an
    answer. */
@@ -445,7 +461,7 @@ function fillControls(){
   fill(document.getElementById('alike'),alike);say(document.getElementById('alikeVal'),alike.toFixed(2));
   CATS.forEach(([k])=>{fill(document.getElementById('w_'+k),weights[k]);say(document.getElementById('wv_'+k),weights[k]);});
   fill(document.getElementById('topn'),topn);
-  fill(document.getElementById('peopleCoverage'),peopleCoverage);
+  fill(document.getElementById('peopleCoverage'),peopleCoverage);sayCoverage();
   fill(document.getElementById('suggestCrops'),suggestCrops);
   fill(document.getElementById('suggestBrighter'),suggestBrighter);
 }
@@ -471,9 +487,8 @@ function renderSettings(){
     const tn=document.getElementById('topn'),pc=document.getElementById('peopleCoverage');
     tn.oninput=()=>{const n=Number(tn.value);if(Number.isInteger(n)&&n>=SETTINGS.topn.min&&n<=SETTINGS.topn.max){topn=n;changedHere.add('topn');scheduleReweight();}};
     tn.onchange=()=>{tn.value=topn;};      // what isn't a number within the limits doesn't count
-    pc.onchange=()=>{peopleCoverage=pc.checked;changedHere.add('people_coverage');document.getElementById('coverageProblem').innerHTML='';
-      checkCoverage();selectAgain();};
-    checkCoverage();
+    pc.oninput=()=>{peopleCoverage=Number(pc.value);changedHere.add('people_coverage');sayCoverage();coverageSwitched();scheduleReweight();};
+    coverageWasOn=!!peopleCoverage;checkCoverage();
     const rw=document.getElementById('resetWeights');if(rw)rw.onclick=()=>{weights=defaultWeights();CATS.forEach(([k])=>changedHere.add(k));renderWeights();scheduleReweight();};}
   if(currentStep==='people')offerDeletingFaces();
   if(currentStep==='finish'){
@@ -1094,8 +1109,12 @@ function renderAppear(c){
     show();return;}
   const people=n=>n===1?'1 person':n+' people';
   const who=c.ignored.length?"you don't ignore":'who was recognised',ignored=c.ignored.length?` You ignore ${people(c.ignored.length)}.`:'';
-  if(!c.missing.length)say((c.people===1?`👥 The only person ${who} appears.`:`👥 Everyone ${who} appears: ${people(c.people)}.`)+ignored);
-  else say(`👥 ${c.covered} of ${people(c.people)} appear${c.covered===1&&c.people===1?'s':''}.${ignored||' Not covered:'}`);
+  // How many appear as often as the user chose. Once is what appearing means.
+  const often=c.each===2?'twice':c.each+' times',some=`${c.reached||'none'} of them at least ${often}`;
+  const all=c.each>1&&c.reached===c.people?' at least '+often:'';
+  if(!c.missing.length)say((c.people===1?`👥 The only person ${who} appears${all||(c.each>1?`, but not ${often}`:'')}.`
+    :`👥 Everyone ${who} appears${all}: ${people(c.people)}.${c.each>1&&!all?` ${some[0].toUpperCase()+some.slice(1)}.`:''}`)+ignored);
+  else say(`👥 ${c.covered} of ${people(c.people)} appear${c.covered===1&&c.people===1?'s':''}${c.each>1&&c.covered?', '+some:''}.${ignored||' Not covered:'}`);
   show();
   say('People who were not recognised can still be missing.','muted');
 }

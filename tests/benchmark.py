@@ -178,7 +178,7 @@ def main():
         entry_of_faces = entry
         faces.CURRENT = dataclasses.replace(entry, id='benchmark')
         decoded.clear()
-        timed('rank', *chosen('all', 'both', people_coverage=True), with_prepared)
+        timed('rank', *chosen('all', 'both', people_coverage=2), with_prepared)
         start = time.perf_counter()
         covered = session.ranking()['coverage']
         print(f'People Coverage decoded {len(decoded)} times. Selecting took '
@@ -199,7 +199,7 @@ def main():
         faces.CURRENT = dataclasses.replace(entry_of_faces, id='benchmark-crops')      # reuse nothing
         # Rank has its scores already. It doesn't look for faces or bodies.
         decoded.clear()
-        timed('rank', *chosen(people_coverage=False, suggest_crops=True))
+        timed('rank', *chosen(people_coverage=0, suggest_crops=True))
         print(f'Rank with suggestions switched on decoded {len(decoded)} times')
         for _ in range(2):                 # the second time says what is reused
             decoded.clear()

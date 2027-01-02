@@ -149,7 +149,7 @@ def test_every_option_is_used(folder, as_json):
         'strictness': 0.6, 'adaptive': False, 'rescue': False, 'similarity': 0.95,
         'type': 'ext:jpg', 'pairs': 'raw', 'top': 2, 'profile': 'originals',
         'original_names': False,
-        'people_coverage': False, 'alike': 0.4, 'suggest_crops': False,
+        'people_coverage': 0, 'alike': 0.4, 'suggest_crops': False,
             'suggest_brighter': False, 'start': None, 'end': None,
         'weights': {**DEFAULT_WEIGHTS, 'sharpness': 50, 'color': 0}}
     assert len(selected(document)) == 2
@@ -216,6 +216,8 @@ def test_original_names_that_clash(tmp_path, output, as_json):
     (['--weight', 'sharpness=51'], 'from 0 to 50'), (['--weight', 'taste=3'], 'aesthetic'),
     (['--profile', 'tiktok'], 'whatsapp-hd'), (['--output', 'missing'], 'does not exist'),
     (['--output', ''], 'output folder'), (['--alike', '0.5'], '--people-coverage'),
+    (['--alike', '0.5', '--people-coverage', '0'], 'no effect alone'),
+    (['--people-coverage', '11'], 'from 0 to 10'), (['--people-coverage', '-1'], 'from 0 to 10'),
     (['--people-coverage', '--alike', '0.29'], 'from 0.3 to 0.6')])
 def test_wrong_options_are_refused_first(folder, command, monkeypatch, options, message):
     monkeypatch.setattr(measure, '_STEPS', {})        # measuring would fail

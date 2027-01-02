@@ -259,5 +259,6 @@ def test_people_coverage_only_covers_who_is_in_the_range(tmp_path, command, mode
                    taken=at(time))
     code, document, _ = command(folder, '--people-coverage', '--to', '2024-06-01 15:00')
     assert code == 0 and inside(document) == {'lunch1', 'lunch2'} and model.calls == 2
-    assert document['people'] == {'found': 2, 'covered': 2, 'not_covered': 0, 'ignored': 0}
+    assert document['people'] == {'found': 2, 'covered': 2, 'not_covered': 0, 'ignored': 0,
+                                  'reached': 0}
     assert command(folder, '--people-coverage')[1]['people']['found'] == 3

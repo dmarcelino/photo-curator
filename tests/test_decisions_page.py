@@ -534,7 +534,7 @@ def with_people(tmp_path):
     return folder
 
 
-@pytest.mark.parametrize('coverage', [False, True])
+@pytest.mark.parametrize('coverage', [0, 2])
 @pytest.mark.parametrize('top', [2, 4, 50])
 def test_the_page_and_the_command_line_select_the_same(with_people, client, model, capsys, top,
                                                        coverage):

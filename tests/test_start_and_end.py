@@ -193,14 +193,14 @@ def test_the_same_step_goes_on_with_its_settings(folder, client, threads):
 # --------------------------------------------------------------- a start that is refused later
 
 # The steps that load a model, and what switches that on.
-WITH_MODEL = {'rank': {'people_coverage': True}, 'finish': {}, 'people': {}}
+WITH_MODEL = {'rank': {'people_coverage': 2}, 'finish': {}, 'people': {}}
 
 
 @pytest.fixture
 def ranked(folder, client):
     """All that the user can lose: a ranking, and the people that were found."""
     start(client, 'people', folder)
-    start(client, 'rank', folder, people_coverage=True, suggest_brighter=True)
+    start(client, 'rank', folder, people_coverage=2, suggest_brighter=True)
 
 
 @pytest.mark.parametrize('step', WITH_MODEL)

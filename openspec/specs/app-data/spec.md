@@ -7,11 +7,11 @@ Keeps the app's own data, such as measurements and the user's decisions, in one 
 ## Requirements
 
 ### Requirement: Permanent data folder
-The app SHALL keep measurements, manual marks and run records in the usual folder for application data of the operating system, and SHALL let the user choose another folder with an environment variable.
+The app SHALL keep measurements, manual marks, the photos that the user included or removed, and run records in the usual folder for application data of the operating system, and SHALL let the user choose another folder with an environment variable.
 
 #### Scenario: Temporary files are cleaned up
 - **WHEN** the system deletes its temporary files
-- **THEN** measurements, manual marks and run records are still there
+- **THEN** measurements, manual marks, included and removed photos and run records are still there
 
 #### Scenario: Other data folder
 - **WHEN** the environment variable names another folder
@@ -41,6 +41,10 @@ A newer version of the app SHALL take over data from older versions. A version t
 #### Scenario: Newer data
 - **WHEN** an older version starts with data from a newer one
 - **THEN** it doesn't start working, the message explains why, and the data is unchanged
+
+#### Scenario: Data from before photos could be included
+- **WHEN** this version starts with data of the format before it
+- **THEN** marks, ignored faces, accepted crops and brighter versions, measurements and run records are as before, and no photo is included or removed
 
 ### Requirement: Use by two programs at once
 The page and the command line SHALL be able to use the saved data at the same time, also for the same photo folder.

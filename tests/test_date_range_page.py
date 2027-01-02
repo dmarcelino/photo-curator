@@ -264,7 +264,7 @@ def test_wrong_dates_matter_if_rank_does_not_build_on_dedup(folder, client, app)
 
 
 def test_the_range_of_another_folder_does_not_count(folder, tmp_path, client, model):
-    god_mode(client, folder, ALL, people_coverage=True)
+    god_mode(client, folder, ALL, people_coverage=2)
     other = tmp_path / 'other'
     for name, taken in (('old', '2020:01:01 10:00:00'), ('new', '2024:06:01 12:00:00')):
         save(other / f'{name}.jpg', scene(len(name) + ord(name[0])), taken=taken)
@@ -300,7 +300,7 @@ def test_nothing_in_the_range(folder, client, app, model, monkeypatch, step):
     monkeypatch.setattr(images, 'imread_bgr', None)
     monkeypatch.setattr(images, 'imread_gray', None)
     between = {'start': '2024-06-01T16:00', 'end': '2024-06-01T18:00'}
-    progress = start(client, step, folder, people_coverage=True, **between)
+    progress = start(client, step, folder, people_coverage=2, **between)
     assert progress['status'].startswith('No photo in this folder was taken in the selected dates')
     assert shown(client, step) == set() and app.state[step]['progress'] == 0
     assert all(about['next'] is None for about in ranges(client, folder).values())
@@ -367,7 +367,7 @@ def mixed(folder):
     return folder
 
 
-@pytest.mark.parametrize('coverage', [False, True])
+@pytest.mark.parametrize('coverage', [0, 2])
 @pytest.mark.parametrize('chosen, options', [
     (LUNCH, ['--to', '2024-06-01 15:10']), (DINNER, ['--from', '2024-06-01 19:02']),
     ({'start': '2024-06-01T13:00', 'end': '2024-06-01T19:20'},
@@ -390,7 +390,7 @@ def test_people_are_the_same_after_rank_and_after_people(folder, client, model):
     def people():
         answer = client.get('/api/people').json
         return [[f['name'] for f in person] for person in answer['people']]
-    god_mode(client, folder, LUNCH, people_coverage=True)
+    god_mode(client, folder, LUNCH, people_coverage=2)
     after_rank, about = people(), ranges(client, folder)['people']
     assert about == {'used': LUNCH, 'next': LUNCH, 'from': 'cull'}
     assert sorted(map(sorted, after_rank)) == [['lunch1.png', 'lunch2.png'],

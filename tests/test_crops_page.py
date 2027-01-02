@@ -76,7 +76,7 @@ def test_weights_n_and_removed_photos(folder, client, body_model):
 
 
 def test_together_with_people_coverage(folder, client, model):
-    answer = god_mode(client, folder, suggest_crops=True, people_coverage=True)
+    answer = god_mode(client, folder, suggest_crops=True, people_coverage=2)
     assert answer['coverage']['applied'] and len(marks(answer)) == 2 and model.calls == 4
 
 
@@ -130,7 +130,7 @@ def test_the_same_suggestions_without_people_recognition(folder, client, capsys,
     def suggested(answer):
         return {p['name']: [(c['kind'], c['zoom'], c['image']) for c in p['crops']]
                 for p in answer['photos'] if 'crops' in p}
-    with_people = suggested(god_mode(client, folder, suggest_crops=True, people_coverage=True))
+    with_people = suggested(god_mode(client, folder, suggest_crops=True, people_coverage=2))
     assert set(with_people) == in_run('--people-coverage') == {'far1.png', 'far2.png'}
     with open_store() as db:
         db.delete_measurements(''), restart()
@@ -142,7 +142,7 @@ def test_the_same_suggestions_without_people_recognition(folder, client, capsys,
         return load(entry)
     monkeypatch.setattr(models, 'load', without_people)
     assert suggested(god_mode(client, folder, suggest_crops=True,
-                              people_coverage=False)) == with_people
+                              people_coverage=0)) == with_people
     assert in_run() == set(with_people)
 
 

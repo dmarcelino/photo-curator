@@ -502,7 +502,7 @@ def test_deleting_face_data_after_rank(folder, client, app, cull, dedup, model):
     cull(folder), dedup(folder)
 
     def ranked():
-        return start(client, 'rank', folder, people_coverage=True)
+        return start(client, 'rank', folder, people_coverage=2)
     before = ranked()
     assert before['coverage']['applied']
     assert delete(client).status_code == 200
@@ -657,7 +657,7 @@ def test_the_people_of_rank_are_in_the_order_of_their_dates(tmp_path, client, mo
     other = photos(tmp_path / 'other', 1, 2, 3)
     folder = photos(tmp_path / 'photos', 3, None, 1)
     run(client, other)
-    start(client, 'rank', folder, people_coverage=True)
+    start(client, 'rank', folder, people_coverage=2)
     answer = client.get('/api/people', query_string={'order': 'date'}).json
     assert (answer['order'], answer['ranked']) == ('date', True)
     assert [[face['name'] for face in person] for person in answer['people']] == [

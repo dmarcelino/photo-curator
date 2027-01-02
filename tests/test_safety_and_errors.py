@@ -201,7 +201,7 @@ def test_a_photo_without_faces_only_because_of_an_error(folder, client, model, m
             return measure(path)
         return failing
     monkeypatch.setattr(faces, 'measuring', fail_for_b)
-    progress = start(client, 'rank', folder, people_coverage=True)
+    progress = start(client, 'rank', folder, people_coverage=2)
     assert sorted(names(progress)) == ['a.jpg', 'b.jpg', 'c.jpg']
     assert "couldn't read 1 file: broken.jpg ·" in progress['status']
     assert "couldn't look for faces in 1 photo ·" in progress['status']

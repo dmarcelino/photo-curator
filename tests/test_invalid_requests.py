@@ -25,6 +25,9 @@ INVALID = {
     **{f'{step}: file type nonsense': (f'/api/run/{step}', {'type': 'nonsense'})
        for step in ('dedup', 'rank')},
     'similarity 0.96': ('/api/run/dedup', {'similarity': 0.96}),
+    **{f'people coverage {value}': ('/api/run/rank', {'people_coverage': value})
+       for value in (-1, 11, 2.5)},
+    'people coverage as a switch': ('/api/weights', {'people_coverage': True}),
     'pairs neither': ('/api/run/dedup', {'pairs': 'neither'}),
     'a weight of 7.5': ('/api/weights', {'weights': {'sharpness': 7.5, 'color': 5}}),
     'weights without names': ('/api/weights', {'weights': [20], 'topn': 7}),
@@ -37,7 +40,7 @@ INVALID = {
     'a decision that is none': ('/api/decision', {'path': 'photos/a.jpg', 'choice': 'kept'}),
 }
 OPTIONS = {'strictness': '--strictness', 'similarity': '--similarity', 'topn': '--top',
-           'type': '--type', 'pairs': '--pairs'}
+           'type': '--type', 'pairs': '--pairs', 'people_coverage': '--people-coverage'}
 
 
 @pytest.fixture
@@ -128,7 +131,8 @@ def test_the_command_line_refuses_the_same_values(tmp_path, command, options):
 @pytest.mark.parametrize('name, allowed, beyond', [
     ('strictness', 0.6, 0.55), ('strictness', 1.6, 1.65), ('similarity', 0.5, 0.45),
     ('similarity', 0.95, 1), ('topn', 1, 0), ('topn', 500, 501), ('weights', 0, -1),
-    ('weights', 50, 51), ('type', 'ext:nef', 'ext:gif'), ('pairs', 'jpg', 'heic')])
+    ('weights', 50, 51), ('people_coverage', 0, -1), ('people_coverage', 10, 11),
+    ('type', 'ext:nef', 'ext:gif'), ('pairs', 'jpg', 'heic')])
 def test_both_have_the_same_limits(tmp_path, client, command, name, allowed, beyond):
     for value, refused in (allowed, False), (beyond, True):
         asked = {name: {'color': value} if name == 'weights' else value}

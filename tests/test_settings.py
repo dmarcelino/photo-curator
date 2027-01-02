@@ -39,7 +39,7 @@ def test_the_limits(other_model):
     assert {name: pipeline.limits_of(name) for name, setting in SETTINGS.items()
             if setting.kind in ('number', 'whole', 'weights')} == {
         'strictness': (0.6, 1.6), 'similarity': (0.5, 0.95), 'weights': (0, 50), 'top': (1, 500),
-        'alike': (0.35, 0.55)}
+        'people_coverage': (0, 10), 'alike': (0.35, 0.55)}
 
 
 def test_what_the_page_gets(other_model):
@@ -53,7 +53,7 @@ def test_what_the_page_gets(other_model):
         'pairs': {'default': 'both', 'choices': ['both', 'raw', 'jpg']},
         'weights': {'default': DEFAULT_WEIGHTS, 'min': 0, 'max': 50},
         'topn': {'default': 50, 'min': 1, 'max': 500},
-        'people_coverage': {'default': False},
+        'people_coverage': {'default': 0, 'min': 0, 'max': 10},
         'alike': {'default': 0.45, 'min': 0.35, 'max': 0.55},
         'suggest_crops': {'default': False},
         'suggest_brighter': {'default': False}}
@@ -71,8 +71,10 @@ HELD = Settings(strictness=1.3, type='raw', top=20, weights={**DEFAULT_WEIGHTS, 
       for value in both),
     ({'strictness': 1}, 'strictness', 1.0),
     ({'topn': 1}, 'top', 1), ({'topn': 500}, 'top', 500), ({'topn': 7.0}, 'top', 7),
+    *(({'people_coverage': value}, 'people_coverage', value) for value in (0, 1, 2, 10)),
+    ({'people_coverage': 3.0}, 'people_coverage', 3),
     *(({name: value}, name, value) for value in (True, False) for name in (
-        'adaptive', 'rescue', 'people_coverage', 'suggest_crops', 'suggest_brighter')),
+        'adaptive', 'rescue', 'suggest_crops', 'suggest_brighter')),
     *(({'pairs': value}, 'pairs', value) for value in ('both', 'raw', 'jpg')),
     *(({'type': value}, 'type', value.lower()) for value in (
         'all', 'RAW', 'jpg', 'heic', 'EXT:NEF', 'ext:heic', 'ext:jpg')),
@@ -101,7 +103,8 @@ def test_a_valid_value_takes_the_place_of_the_held_one(asked, field, value):
     *(({'rescue': value}, 'Quality rescue must be true or false') for value in (
         0, 1, 'yes', '', None, [])),
     ({'adaptive': 1}, 'Adaptive thresholds must be true or false'),
-    ({'people_coverage': 1}, 'People Coverage must be true or false'),
+    *(({'people_coverage': value}, 'People Coverage must be a whole number from 0 to 10')
+      for value in (-1, 11, 2.5, float('nan'), '2', None, True, False)),
     ({'suggest_crops': 1}, 'Suggest crops must be true or false'),
     ({'suggest_brighter': 1}, 'Suggest brighter faces must be true or false'),
     *(({'pairs': value}, 'RAW+JPG pairs must be one of: both, raw, jpg') for value in (
@@ -152,7 +155,7 @@ def test_only_the_file_type_and_the_pairs_make_a_dedup_outdated():
 # Another value than HELD has, for each field.
 OTHERS = {'strictness': 0.7, 'adaptive': False, 'rescue': False, 'similarity': 0.9, 'type': 'jpg',
           'pairs': 'raw', 'weights': {**DEFAULT_WEIGHTS, 'color': 41}, 'top': 21,
-          'profile': 'another', 'people_coverage': True, 'alike': 0.31, 'suggest_crops': True,
+          'profile': 'another', 'people_coverage': 2, 'alike': 0.31, 'suggest_crops': True,
           'suggest_brighter': True, 'start': '2026-05-01T10:00:00', 'end': '2026-05-01T11:00:00'}
 
 
