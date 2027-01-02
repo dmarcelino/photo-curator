@@ -41,6 +41,8 @@ class Coverage:
     missing: dict               # {person who isn't covered: one of the reasons above}
     ignored: int = 0            # how many others the user ignores
     shows: dict = field(default_factory=dict)    # {selected name: the people it stands for}
+    groups: dict = field(default_factory=dict)   # {selected name: the same for similar photos}
+    each: int = 1               # in how many photos everyone should appear
 
     def without(self, names):
         """The same selection without some photos, which nothing replaces."""
@@ -56,12 +58,22 @@ class Coverage:
     def covered(self):
         return self.people - len(self.missing)
 
+    @property
+    def reached(self):
+        """How many people appear at least as often as they should. Similar photos count once."""
+        where = defaultdict(set)
+        for name in self.selected:
+            for person in self.shows.get(name, ()):
+                where[person].add(self.groups[name])
+        return sum(len(groups) >= self.each for groups in where.values())
 
-def choose(scores, others, weights, top, groups, left_out, people, sharpness, sharp_enough,
-           included=()):
+
+def choose(scores, others, weights, top, each, groups, left_out, people, sharpness,
+           sharp_enough, included=()):
     """The Coverage for the scores of the photos that can be in the standard selection,
     and of the `others`.
 
+    each       in how many photos everyone should appear, if possible. At least 1
     groups     {name: something that is the same for similar photos}
     left_out   the names of the photos that the user left out
     people     a list of people.Samples for each person
@@ -77,27 +89,26 @@ def choose(scores, others, weights, top, groups, left_out, people, sharpness, sh
                     standard, s.filename in left_out, faces.get(s.filename, {}),
                     standard and s.filename in included)
               for those, standard in ((scores, True), (others, False)) for s in those]
-    result = cover(photos, top, sharp_enough)
+    result = cover(photos, top, each, sharp_enough)
     # Someone was recognised, but then none of their photos could be measured completely.
     usable = {person for photo in photos for person in photo.people}
     lost = {person: UNREADABLE for person in range(len(people)) if person not in usable}
     return replace(result, people=result.people + len(lost), missing={**result.missing, **lost})
 
 
-def cover(photos, top, sharp_enough, balance=BALANCE_APPEARANCES):
+def cover(photos, top, each, sharp_enough, balance=BALANCE_APPEARANCES):
     """The Coverage of at most `top` of the Photos, or of all that are fixed if those are
-    more. Equal scores keep the order of `photos`, as in the standard selection."""
+    more. It aims to show everyone in `each` photos, which is at least 1. Equal scores keep
+    the order of `photos`, as in the standard selection."""
     standard = _standard(photos, top)
     people = _People(photos, sharp_enough)
     if not people.everyone:
-        return Coverage(standard, set(), set(), set(), 0, {})
-    chosen = _Chosen(photos, people, top)
-    chosen.cover()
-    chosen.fill(balance)
+        return Coverage(standard, set(), set(), set(), 0, {}, each=each)
+    chosen = _best_chosen(photos, people, top, each, balance)
 
     selected = [photos[i].name for i in
                 sorted(chosen.photos, key=lambda i: (-photos[i].score, i))]
-    covered, _, _ = chosen.appearances()
+    covered = chosen.appearances()[0]
     return Coverage(
         selected=selected, chosen={photos[i].name for i in chosen.for_coverage}.difference(standard),
         blurred=people.blurred.intersection(selected),
@@ -106,7 +117,25 @@ def cover(photos, top, sharp_enough, balance=BALANCE_APPEARANCES):
                  if not covered >> people.bit[person] & 1},
         shows={photos[i].name: {person for person in people.everyone
                                 if people.shown[i] >> people.bit[person] & 1}
-               for i in chosen.photos})
+               for i in chosen.photos},
+        groups={photos[i].name: photos[i].group for i in chosen.photos}, each=each)
+
+
+def _best_chosen(photos, people, top, each, balance):
+    """The complete selection. Keeping photos for a third appearance, or a later one, can take
+    away somebody's second one. Not keeping them while someone lacks an earlier appearance
+    avoids that, but often shows fewer people that often. So from 3 on, both are made, and the
+    better one counts."""
+    best = None
+    for in_order in (False, True) if each > 2 else (False,):
+        chosen = _Chosen(photos, people, top, each, in_order)
+        chosen.cover()
+        chosen.fill(balance)
+        if best is None or chosen.reached() > best.reached():
+            best = chosen
+        if best.reached() == people.at_most(each):
+            break                            # nothing can be better
+    return best
 
 
 def _standard(photos, top):
@@ -136,6 +165,7 @@ class _People:
         self._several = {p for p in self.everyone if len(appearances[p]) > 1}
         self.several = sum(1 << self.bit[p] for p in self._several)
 
+        self._groups = [photo.group for photo in photos]
         self.shown = [0] * len(photos)       # whom each photo shows well enough
         self.blurred = set()                 # names of photos with the best of blurred faces
         for person, faces in suitable.items():
@@ -157,6 +187,23 @@ class _People:
             return BLURRED
         return LEFT_OUT
 
+    def can_appear(self, each):
+        """[who can appear at least once, who at least twice, and so on], up to `each` times, if
+        there are enough places."""
+        in_group = defaultdict(int)
+        for group, shown in zip(self._groups, self.shown):
+            in_group[group] |= shown
+        return _times(in_group.values(), each)
+
+    def at_most(self, each):
+        """What _Chosen.reached() can be at most."""
+        return self.reached(self.can_appear(each))
+
+    def reached(self, times):
+        """How good a selection is, to compare it with others: how many people it shows at least
+        once, as in count(), then how many at least twice, and so on, from what _times() says."""
+        return (*self.count(times[0]), *map(_count, times[1:]))
+
     def count(self, some):
         """(how many of them are in several photos, how many in only one)"""
         return _count(some & self.several), _count(some & ~self.several)
@@ -166,14 +213,28 @@ def _count(some):
     return bin(some).count('1')
 
 
+def _times(groups, most):
+    """[who appears at least once, who at least twice, and so on], up to `most` times, from those
+    whom each group of similar photos shows."""
+    times = [0] * most
+    for shown in groups:
+        for more in range(most - 1, 0, -1):
+            times[more] |= times[more - 1] & shown
+        times[0] |= shown
+    return times
+
+
 # --------------------------------------------------------------------------- #
 #  The steps
 # --------------------------------------------------------------------------- #
 class _Chosen:
     """The selection while it is made. Photos are positions in the given list."""
 
-    def __init__(self, photos, people, top):
-        self._photos, self._people, self._top = photos, people, top
+    def __init__(self, photos, people, top, each, in_order):
+        """With `in_order`, nobody needs a further appearance while someone who could have the
+        one before lacks it. Without, that is only so for the first one."""
+        self._photos, self._people, self._top, self._each = photos, people, top, each
+        self._in_order = people.can_appear(each) if in_order else None
         self._shown = people.shown
         self.photos = set()
         self.for_coverage = set()            # those of them that steps 1 to 4 chose
@@ -205,16 +266,19 @@ class _Chosen:
         return self._in_group[self._photos[i].group]
 
     def appearances(self):
-        """Who appears at least once, twice and three times. Similar photos count once."""
-        once = twice = thrice = 0
+        """[who appears at least once, who at least twice, and so on], up to one time more
+        than everyone should. Similar photos count once."""
+        groups = []
         for those in self._in_group.values():
             shown = 0
             for i in those:
                 shown |= self._shown[i]
-            thrice |= twice & shown
-            twice |= once & shown
-            once |= shown
-        return once, twice, thrice
+            groups.append(shown)
+        return _times(groups, self._each + 1)
+
+    def reached(self):
+        """How good the selection is, as _People.reached() says it."""
+        return self._people.reached(self.appearances()[:self._each])
 
     def _needed_for(self, i, no_longer):
         """Those who lose an appearance without photo i, except the people `no_longer`
@@ -232,10 +296,9 @@ class _Chosen:
         while True:
             self._once()
             self._similar()
-            self._twice()
+            self._further()
             self._tidy_up()
-            once, twice, _ = self.appearances()
-            now = (*self._people.count(once), _count(twice))
+            now = self.reached()
             if reached is not None and now <= reached:
                 return
             reached = now
@@ -272,7 +335,7 @@ class _Chosen:
                 return
 
     def _exchange_similar(self, without_loss):
-        once, twice, _ = self.appearances()
+        once, twice, *_ = self.appearances()
         missing = self._people.possible & ~once
         best, most = None, (0, 0)
         for new in self._best_first:
@@ -293,11 +356,13 @@ class _Chosen:
         self._add(best[1])
         return True
 
-    def _twice(self):
-        while not self._missing():
-            once, twice, _ = self.appearances()
-            if not self._add_for(once & ~twice):
-                return
+    def _further(self):
+        """A second photo of everyone, then a third one, and so on."""
+        for more in range(1, self._each):
+            while not self._missing():
+                times = self.appearances()
+                if not self._add_for(times[more - 1] & ~times[more]):
+                    break
 
     def _tidy_up(self):
         """Drop photos that nobody needs any more, and take better ones for others."""
@@ -308,10 +373,14 @@ class _Chosen:
         """[(photo chosen for coverage, who needs it)], the worst first. As long as someone
         is missing, nobody needs a second appearance. A second photo of a group is only
         for those who would be missing otherwise."""
-        once, twice, thrice = self.appearances()
-        missing = self._people.possible & ~once
-        return [(i, self._needed_for(i, no_longer=twice if missing or len(self._of_group(i)) > 1
-                                     else thrice))
+        times = self.appearances()
+        missing = self._people.possible & ~times[0]
+        enough = times[self._each]
+        if self._in_order:
+            enough = next((more for can, now, more in zip(self._in_order, times, times[1:])
+                           if can & ~now), enough)
+        return [(i, self._needed_for(i, no_longer=times[1] if missing or len(self._of_group(i)) > 1
+                                     else enough))
                 for i in sorted(self.for_coverage, key=lambda i: (self._photos[i].score,
                                                                   self._photos[i].name))]
 

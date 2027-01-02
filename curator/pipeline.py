@@ -436,7 +436,7 @@ def with_everyone(scores, others, weights, top, groups, left_out, found, sharpne
     people, _, _ = everyone(found, alike, faces.CURRENT.smallest)
     people, not_counted = without_ignored(people, ignored)
     result = choose([s for s in scores if s.filename not in removed],
-                    others + [s for s in scores if s.filename in removed], weights, top, groups,
+                    others + [s for s in scores if s.filename in removed], weights, top, 2, groups,
                     set(left_out).union(removed), people, sharpness, faces.SHARP_ENOUGH, included)
     return replace(result, ignored=len(not_counted)), people, not_counted
 

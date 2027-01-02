@@ -1,15 +1,17 @@
 """Choosing photos so that everyone appears, with prepared values."""
 
+import hashlib
 import itertools
 import random
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
+from dataclasses import replace
 
 import pytest
 from fake_faces import a_face
 
 from curator import decide
-from curator.coverage import BLURRED, LEFT_OUT, NO_PLACE, Photo, cover
+from curator.coverage import BLURRED, LEFT_OUT, NO_PLACE, REMOVED, Photo, cover
 from curator.pipeline import DEFAULT_WEIGHTS, Settings, with_everyone
 from curator.ranking import PhotoScoreV3
 
@@ -24,8 +26,8 @@ def photo(name, score, *people, group=None, standard=True, left_out=False, fixed
                  {**dict.fromkeys(people, SHARP), **faces}, fixed)
 
 
-def choose(photos, top, **options):
-    return cover(photos, top, LIMIT, **options)
+def choose(photos, top, each=2, **options):
+    return cover(photos, top, each, LIMIT, **options)
 
 
 def scenery(count, score=90):
@@ -121,6 +123,88 @@ def test_nobody_is_shown_twice_while_someone_is_missing():
               photo('5', 50, '5')]
     result = choose(photos, 3)
     assert result.missing == {} and set(result.selected) == {'13', '24', '5'}
+
+
+# ------------------------------------------------------------- as often as the user chose
+
+def several_of(*people, count=4):
+    """`count` photos of each of them alone, with lower scores than the scenery."""
+    return [photo(f'{who}{i}', 30 + i, who) for who in people for i in range(count)]
+
+
+def times(result):
+    """{person: in how many selected photos they are}, for photos that are not similar."""
+    return Counter(person for name in result.selected for person in result.shows[name])
+
+
+def test_three_photos_of_each_person():
+    photos = [*scenery(4), *several_of('ann', 'bob')]
+    assert times(choose(photos, 6, each=3)) == {'ann': 3, 'bob': 3}
+    result = choose(photos, 8, each=3)
+    assert result.selected == ['view0', 'view1', 'ann3', 'bob3', 'ann2', 'bob2', 'ann1', 'bob1']
+
+
+def test_once_leaves_the_other_places_to_the_scores():
+    photos = [*scenery(5), *several_of('ann', 'bob')]
+    result = choose(photos, 5, each=1)
+    assert result.selected == ['view0', 'view1', 'view2', 'ann3', 'bob3']
+    assert result.chosen == {'ann3', 'bob3'} and result.missing == {}
+
+
+def test_not_enough_places_for_the_last_photo():
+    photos = several_of('ann', 'bob', 'cat', 'dan')
+    for each in (3, 10):
+        assert times(choose(photos, 8, each=each)) == dict.fromkeys(('ann', 'bob', 'cat', 'dan'), 2)
+
+
+@pytest.mark.parametrize('each', [1, 2, 3, 10])
+def test_someone_with_only_one_photo(each):
+    photos = [*scenery(10), *several_of('ann'), photo('bob', 20, 'bob')]
+    result = choose(photos, 12, each=each)
+    assert len(result.selected) == 12 and result.missing == {} and 'bob' in result.selected
+    assert times(result) == {'ann': min(each, 4), 'bob': 1}
+
+
+def test_more_often_than_chosen():
+    photos = [*(photo(f'ann{i}', 90 - i, 'ann') for i in range(5)), *scenery(5, score=50)]
+    for each in (1, 2):
+        result = choose(photos, 4, each=each)
+        assert result.selected == ['ann0', 'ann1', 'ann2', 'ann3'] and result.chosen == set()
+
+
+def test_a_third_photo_does_not_take_away_a_second_one():
+    """`bob` is worth more for a third photo of bob, but then cat is only in `all`. There are
+    enough places: what counts is which of the two similar photos is chosen."""
+    photos = [photo('all', 71, 'ann', 'cat', 'dan'), photo('three', 69, 'ann', 'cat', 'dan', group='g'),
+              photo('bob', 56, 'bob', group='g'), photo('abd', 26, 'ann', 'bob', 'dan'),
+              photo('ab', 39, 'ann', 'bob')]
+    for each in (2, 3, 10):
+        result = choose(photos, 5, each)
+        assert result.selected == ['all', 'three', 'ab', 'abd']
+        assert min(times(result).values()) == 2
+
+
+def a_case_with_similar_photos(seed):
+    rng = random.Random(seed)
+    count, people = rng.randint(8, 30), rng.randint(3, 10)
+    return [Photo(f'{i}', rng.randint(200, 800) / 10,
+                  f'g{rng.randint(0, count // 3)}' if rng.random() < 0.6 else f'{i}',
+                  rng.random() < 0.8, rng.random() < 0.05,
+                  {p: rng.randint(5, 90) for p in rng.sample(range(people), rng.randint(0, 3))})
+            for i in range(count)], rng.choice((4, 8, 15, 40))
+
+
+def test_a_higher_number_shows_nobody_less_often_in_many_cases():
+    """Choosing step by step doesn't guarantee it, but it is so in all of these. In some of them,
+    keeping photos for a third appearance alone would show one person fewer twice."""
+    def at_least_twice(result):
+        return replace(result, each=2).reached
+    for seed in range(600):
+        photos, top = a_case_with_similar_photos(seed)
+        two = choose(photos, top, 2)
+        for each in (3, 10):
+            more = choose(photos, top, each)
+            assert more.covered == two.covered and at_least_twice(more) >= at_least_twice(two), seed
 
 
 # ------------------------------------------------------------------------- sharp faces
@@ -272,6 +356,38 @@ def a_case(seed):
     return photos, rng.randint(1, 5)
 
 
+def a_large_case(seed):
+    """Like a folder: more photos and people, groups of three, and some that the user included."""
+    rng = random.Random(seed)
+    count, people = rng.choice((60, 120, 250)), rng.choice((8, 20, 40))
+    photos = []
+    for i in range(count):
+        in_group = rng.random() < 0.5
+        left_out = rng.random() < 0.06
+        standard = not left_out and (not in_group or i % 3 == 0)
+        photos.append(Photo(f'{i}', rng.randint(200, 800) / 10, f'g{i // 3}' if in_group else f'{i}',
+                            standard, left_out,
+                            {p: rng.randint(5, 90) for p in rng.sample(range(people), rng.randint(0, 4))},
+                            fixed=standard and rng.random() < 0.03))
+    return photos, rng.choice((5, 12, 30, 60))
+
+
+def checksum(coverages):
+    """Of everything that a selection says, whatever the order of its sets."""
+    return hashlib.sha256(repr([
+        (c.selected, sorted(c.chosen), sorted(c.blurred), sorted(c.made_room), c.people,
+         sorted(c.missing.items())) for c in coverages]).encode()).hexdigest()[:16]
+
+
+def test_everyone_twice_selects_what_it_did_before_there_was_a_number():
+    """The checksums are of the code when People Coverage was a switch."""
+    small, large = ([choose(*case(seed)) for seed in range(count)]
+                    for case, count in ((a_case, 1500), (a_large_case, 60)))
+    assert large[0].selected == ['97', '81', '21', '22', '28', '52', '10', '51', '76', '72', '108', '3']
+    assert checksum(small) == 'a99a681bfd938c10'
+    assert checksum(large) == 'd9bd9d0198e325f8'
+
+
 def appearances(photos):
     """{person: {group: positions of photos}} as the README describes it, and those who
     are in several photos."""
@@ -330,6 +446,32 @@ def test_every_possible_selection_of_small_cases():
     assert len(short) <= 0.01 * cases and max(short)[0] <= 1
 
 
+@pytest.mark.parametrize('each', [1, 3, 10])
+def test_any_number_in_small_cases(each):
+    for seed in range(500):
+        photos, top = a_case(seed)
+        shown, _ = appearances(photos)
+        result = choose(photos, top, each)
+        selection = {i for i, p in enumerate(photos) if p.name in result.selected}
+        assert len(selection) == len(result.selected) <= top
+        assert not any(photos[i].left_out for i in selection)
+        # Nobody is left out for a further appearance of someone else.
+        assert result.covered == choose(photos, top, 1).covered, seed
+
+        def groups_of(person, among):
+            return {photos[i].group for i in shown.get(person, set()) & among}
+        often = {person: len(groups_of(person, selection)) for person in shown}
+        assert result.reached == sum(count >= each for count in often.values())
+        # No place went to a photo that nobody needs while someone could appear once more.
+        used = {photos[i].group for i in selection}
+        for person in shown if result.covered == len(shown) else ():
+            if often[person] < each and groups_of(person, set(range(len(photos)))) - used:
+                assert all(any(photos[i].group in groups_of(p, selection) and often[p] <= each
+                               for p in shown) for i in selection), seed
+        again = choose(random.Random(seed).sample(photos, len(photos)), top, each)
+        assert set(again.selected) >= result.chosen and again.missing == result.missing
+
+
 def test_someone_who_is_missed_although_there_is_a_way():
     """The photo with four people is chosen first, and then one place is left for 5 and 6."""
     photos = [photo('1234', 50, 1, 2, 3, 4), photo('135', 50, 1, 3, 5), photo('246', 50, 2, 4, 6)]
@@ -337,26 +479,63 @@ def test_someone_who_is_missed_although_there_is_a_way():
     assert list(choose(photos, 2).missing.values()) == [NO_PLACE]
 
 
-def test_the_order_of_the_photos_does_not_matter():
+@pytest.mark.parametrize('each', [1, 2, 3, 10])
+def test_the_order_of_the_photos_does_not_matter(each):
     rng = random.Random(1)
     photos = [Photo(f'{i:03}', rng.gauss(55, 9), f'{i}', True, False,
                     {p: rng.choice((SOFT, SHARP)) for p in rng.sample(range(12), rng.randint(0, 4))})
               for i in range(80)]
-    first = choose(photos, 20)
+    first = choose(photos, 20, each)
     for _ in range(5):
         rng.shuffle(photos)
-        assert choose(photos, 20) == first
+        assert choose(photos, 20, each) == first
 
 
-def test_a_large_folder_is_fast():
+@pytest.mark.parametrize('each', [2, 10])
+def test_a_large_folder_is_fast(each):
     rng = random.Random(1)
     photos = [Photo(f'{i}', rng.gauss(55, 8), f'{i - i % 3}' if i % 5 else f'{i}', i % 3 == 0,
                     i % 17 == 1, {p: rng.uniform(5, 90) for p in rng.sample(range(60), i % 6)})
               for i in range(1000)]
     start = time.perf_counter()
-    result = choose(photos, 50)
+    result = choose(photos, 50, each)
     assert time.perf_counter() - start < 1               # 0.03 s; much more on a busy computer
     assert result.missing == {} and len(result.selected) == 50
+
+
+# -------------------------------------------------------- how many appear that often
+
+def test_similar_photos_count_once():
+    result = choose([*burst('zoe'), *several_of('ann')], 9, each=2)
+    assert (result.covered, result.reached) == (2, 1)
+
+
+def test_two_chosen_photos_of_a_burst_count_once():
+    """Both are needed, for bob and for cat. Ann is in both."""
+    photos = [photo('b', 80, 'ann', 'bob', group='g'),
+              photo('c', 60, 'ann', 'cat', group='g', standard=False)]
+    result = choose(photos, 2, each=2)
+    assert result.selected == ['b', 'c'] and (result.covered, result.reached) == (3, 0)
+    assert choose(photos, 2, each=1).reached == 3
+
+
+def test_a_face_that_is_not_sharp_enough_does_not_count():
+    photos = [photo('sharp', 50, 'ann'), photo('soft', 60, ann=SOFT)]
+    result = choose(photos, 2, each=2)
+    assert len(result.selected) == 2 and (result.covered, result.reached) == (1, 0)
+
+
+def test_a_removed_photo_lowers_the_number():
+    result = choose(several_of('ann', 'bob', count=2), 4, each=2)
+    assert (result.covered, result.reached) == (2, 2)
+    less = result.without({'ann0'})
+    assert (less.covered, less.reached, less.missing) == (2, 1, {})
+    less = less.without({'ann1'})
+    assert (less.covered, less.reached, less.missing) == (1, 1, {'ann': REMOVED})
+
+
+def test_nobody_appears_that_often():
+    assert choose(scenery(3), 2, each=3).reached == 0
 
 
 # ----------------------------------------------------------------- the reasons for photos
